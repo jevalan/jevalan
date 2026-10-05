@@ -1,0 +1,58 @@
+package main
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/jevalon/jevalon/internal/config"
+	"github.com/jevalon/jevalon/internal/engine"
+	"github.com/jevalon/jevalon/internal/events"
+	"github.com/jevalon/jevalon/internal/hooks"
+	"github.com/jevalon/jevalon/internal/pipeline"
+	"github.com/jevalon/jevalon/internal/server"
+)
+
+func buildPipeline(cfg config.Config) *pipeline.Pipeline {
+	th := cfg.Hooks.ConfidenceThreshold
+	to := time.Duration(cfg.Hooks.TimeoutMS) * time.Millisecond
+
+	var jev, laya engine.Client
+	if cfg.Engine.Jev.URL != "" {
+		jev = engine.NewHTTPClient(cfg.Engine.Jev.URL, time.Duration(cfg.Engine.Jev.TimeoutMS)*time.Millisecond)
+	}
+	if cfg.Engine.Laya.URL != "" {
+		laya = engine.NewHTTPClient(cfg.Engine.Laya.URL, time.Duration(cfg.Engine.Laya.TimeoutMS)*time.Millisecond)
+	}
+
+	return pipeline.New(
+		&hooks.Malicious{Engine: jev, Threshold: th, Timeout: to},
+		&hooks.Router{Engine: laya, Threshold: th, Timeout: to},
+		&hooks.Belay{MaxInput: 4000, Engine: laya, Threshold: th, Timeout: to},
+	)
+}
+
+// startServer binds and starts the daemon; returns the bound address and a stop func.
+func startServer(ctx context.Context, bus *events.Bus, cfg config.Config, addr string) (string, func(), error) {
+	hub := server.NewHub(bus)
+	go hub.Run(ctx)
+
+	deps := server.Deps{Bus: bus, Pipe: buildPipeline(cfg), Token: cfg.Token, StartedAt: time.Now()}
+	mux := server.NewMux(deps)
+	mux.Handle("GET /events", hub)
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", nil, err
+	}
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+
+	stop := func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}
+	return ln.Addr().String(), stop, nil
+}
