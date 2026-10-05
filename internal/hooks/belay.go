@@ -2,13 +2,18 @@ package hooks
 
 import (
 	"strings"
+	"time"
 
+	"github.com/jevalon/jevalon/internal/engine"
 	"github.com/jevalon/jevalon/internal/events"
 	"github.com/jevalon/jevalon/internal/pipeline"
 )
 
 type Belay struct {
-	MaxInput int
+	MaxInput  int
+	Engine    engine.Client
+	Threshold float64
+	Timeout   time.Duration
 }
 
 func (h *Belay) Name() string { return "jev-belay" }
@@ -20,5 +25,5 @@ func (h *Belay) Handle(ctx *pipeline.DecisionContext, _ *events.Emitter) pipelin
 	if strings.TrimSpace(ctx.Input) == "" {
 		return pipeline.Result{Hook: h.Name(), Verdict: pipeline.Deny, Score: 0.95, Action: pipeline.Stop, StopsAt: h.Name(), Reason: "empty input"}
 	}
-	return pipeline.Result{Hook: h.Name(), Verdict: pipeline.Allow, Score: 0.85, Action: pipeline.Continue}
+	return escalate(ctx, pipeline.Result{Hook: h.Name(), Verdict: pipeline.Allow, Score: 0.85, Action: pipeline.Continue}, h.Engine, h.Threshold, h.Timeout)
 }
