@@ -35,6 +35,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
+	case "tui":
+		if err := cmdTUI(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 	case "version":
 		fmt.Println("jevalon", version)
 	default:
