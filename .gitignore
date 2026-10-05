@@ -1,0 +1,23 @@
+# Go
+/jevalon
+/jevalon.exe
+bin/
+*.test
+*.out
+
+# Node / TS SDK
+node_modules/
+sdk-ts/dist/
+web/node_modules/
+internal/web/dist/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# Local config / secrets
+config.local.yaml
+.env
+.env.*
