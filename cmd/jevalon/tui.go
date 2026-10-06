@@ -37,14 +37,8 @@ func cmdTUI(ctx context.Context) error {
 		return err
 	}
 
-	if probeDaemon(ctx, cfg.Server.Addr) {
-		// A daemon already serves on the configured address; attach to it so
-		// the TUI observes the real telemetry instead of an isolated one.
-		return runTUI(ctx, cfg.Server.Addr)
-	}
-
 	bus := events.NewBus()
-	addr, stop, err := startServer(ctx, bus, cfg, cfg.Server.Addr)
+	addr, stop, err := resolveDaemon(ctx, bus, cfg)
 	if err != nil {
 		return err
 	}

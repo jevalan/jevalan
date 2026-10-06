@@ -17,6 +17,36 @@ func TestRequireTTYRejectsNonTerminal(t *testing.T) {
 	}
 }
 
+func TestResolveDaemonReusesRunningDaemon(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Engine.Jev.URL = "http://jev"
+	cfg.Engine.Laya.URL = "http://laya"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	existing, stopExisting, err := startServer(ctx, events.NewBus(), cfg, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopExisting()
+	cfg.Server.Addr = existing
+
+	addr, stop, err := resolveDaemon(ctx, events.NewBus(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if addr != existing {
+		t.Fatalf("expected to reuse %s, got %s", existing, addr)
+	}
+	// The reused daemon must still be alive after resolve's stop runs.
+	stop()
+	if !probeDaemon(ctx, existing) {
+		t.Fatal("resolve's stop killed the reused daemon")
+	}
+}
+
 func TestStartServerFallsBackWhenAddrBusy(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Engine.Jev.URL = "http://jev"

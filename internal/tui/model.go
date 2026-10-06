@@ -58,6 +58,10 @@ func (m Model) View() string {
 		hint = fmt.Sprintf("  (b: open http://%s/)", m.dashboardURL)
 	}
 	out := header + hint + "\n" + m.status + "\n\n"
+	if len(m.events) == 0 {
+		out += "waiting for decisions… send one with `jevalon run \"...\"`\n"
+		return out
+	}
 	for _, e := range m.events {
 		out += fmt.Sprintf("%-4d %-18s %s\n", e.Seq, e.Type, e.TraceID)
 	}

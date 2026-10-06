@@ -73,7 +73,7 @@ func cmdRun(ctx context.Context, prompt string) error {
 	if err != nil {
 		return err
 	}
-	addr, stop, err := startServer(ctx, events.NewBus(), cfg, "127.0.0.1:0")
+	addr, stop, err := resolveDaemon(ctx, events.NewBus(), cfg)
 	if err != nil {
 		return err
 	}

@@ -82,6 +82,15 @@ func startServer(ctx context.Context, bus *events.Bus, cfg config.Config, addr s
 	return ln.Addr().String(), stop, nil
 }
 
+// resolveDaemon reuses a jevalon daemon already serving on the configured
+// address, otherwise starts one. The returned stop is a no-op when reusing.
+func resolveDaemon(ctx context.Context, bus *events.Bus, cfg config.Config) (string, func(), error) {
+	if probeDaemon(ctx, cfg.Server.Addr) {
+		return cfg.Server.Addr, func() {}, nil
+	}
+	return startServer(ctx, bus, cfg, cfg.Server.Addr)
+}
+
 // probeDaemon reports whether a jevalon daemon is already answering on addr.
 func probeDaemon(ctx context.Context, addr string) bool {
 	pctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)

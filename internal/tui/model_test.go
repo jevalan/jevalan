@@ -30,6 +30,18 @@ func TestModelBoundedEventBuffer(t *testing.T) {
 	}
 }
 
+func TestModelEmptyStateShowsHint(t *testing.T) {
+	m := NewModel("127.0.0.1:9090")
+	if !strings.Contains(m.View(), "waiting for decisions") {
+		t.Fatalf("empty view lacks a hint: %q", m.View())
+	}
+	tm, _ := m.Update(EventMsg{E: events.NewEvent("t", "p", 1, events.RequestReceived, nil)})
+	m = tm.(Model)
+	if strings.Contains(m.View(), "waiting for decisions") {
+		t.Fatal("hint should disappear once events arrive")
+	}
+}
+
 func TestModelShowsDashboardHint(t *testing.T) {
 	m := NewModel("127.0.0.1:8080")
 	if !strings.Contains(m.View(), "127.0.0.1:8080") {
