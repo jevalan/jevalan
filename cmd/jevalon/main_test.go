@@ -17,6 +17,55 @@ func TestRequireTTYRejectsNonTerminal(t *testing.T) {
 	}
 }
 
+func TestStartServerFallsBackWhenAddrBusy(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Engine.Jev.URL = "http://jev"
+	cfg.Engine.Laya.URL = "http://laya"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	addr1, stop1, err := startServer(ctx, events.NewBus(), cfg, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop1()
+
+	addr2, stop2, err := startServer(ctx, events.NewBus(), cfg, addr1)
+	if err != nil {
+		t.Fatalf("expected fallback when addr busy, got %v", err)
+	}
+	defer stop2()
+	if addr2 == addr1 {
+		t.Fatalf("expected a different addr, got %s", addr2)
+	}
+	if _, err := sendDecide(ctx, addr2, "refactor this", ""); err != nil {
+		t.Fatalf("fallback addr not serving: %v", err)
+	}
+}
+
+func TestProbeDaemon(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if probeDaemon(ctx, "127.0.0.1:1") {
+		t.Fatal("expected no daemon on a dead port")
+	}
+
+	cfg := config.Defaults()
+	cfg.Engine.Jev.URL = "http://jev"
+	cfg.Engine.Laya.URL = "http://laya"
+	addr, stop, err := startServer(ctx, events.NewBus(), cfg, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	if !probeDaemon(ctx, addr) {
+		t.Fatalf("expected to detect the daemon on %s", addr)
+	}
+}
+
 func TestBuildMiddlewaresHonorsConfiguredOrder(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Engine.Jev.URL = "http://jev"

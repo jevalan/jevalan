@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"time"
@@ -63,7 +64,12 @@ func startServer(ctx context.Context, bus *events.Bus, cfg config.Config, addr s
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return "", nil, err
+		// The configured address is taken (by another app); fall back to an
+		// ephemeral loopback port so the daemon still comes up.
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
@@ -74,4 +80,29 @@ func startServer(ctx context.Context, bus *events.Bus, cfg config.Config, addr s
 		_ = srv.Shutdown(sctx)
 	}
 	return ln.Addr().String(), stop, nil
+}
+
+// probeDaemon reports whether a jevalon daemon is already answering on addr.
+func probeDaemon(ctx context.Context, addr string) bool {
+	pctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, "http://"+addr+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+		return false
+	}
+	return body.Status == "ok"
 }
