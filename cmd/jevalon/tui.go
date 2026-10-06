@@ -53,7 +53,7 @@ func cmdTUI(ctx context.Context) error {
 }
 
 func runTUI(ctx context.Context, addr string) error {
-	p := tea.NewProgram(tui.NewModel())
+	p := tea.NewProgram(tui.NewModel(addr))
 	go subscribeEvents(ctx, addr, p)
 
 	_, err := p.Run()

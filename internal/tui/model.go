@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"os/exec"
+	"runtime"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -14,12 +16,15 @@ type EventMsg struct{ E events.Event }
 type StatusMsg struct{ Text string }
 
 type Model struct {
-	events []events.Event
-	status string
+	events       []events.Event
+	status       string
+	dashboardURL string
 }
 
-func NewModel() Model {
-	return Model{status: "connecting…"}
+// NewModel builds the dashboard model. dashboardURL is the web dashboard
+// address (host:port); when set, pressing "b" opens it in the browser.
+func NewModel(dashboardURL string) Model {
+	return Model{status: "connecting…", dashboardURL: dashboardURL}
 }
 
 func (m Model) Init() tea.Cmd { return nil }
@@ -34,8 +39,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case StatusMsg:
 		m.status = msg.Text
 	case tea.KeyMsg:
-		if msg.String() == "q" || msg.String() == "ctrl+c" {
+		switch msg.String() {
+		case "q", "ctrl+c":
 			return m, tea.Quit
+		case "b":
+			if m.dashboardURL != "" {
+				return m, openDashboardCmd(m.dashboardURL)
+			}
 		}
 	}
 	return m, nil
@@ -43,7 +53,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) View() string {
 	header := lipgloss.NewStyle().Bold(true).Render("jevalon telemetry")
-	out := header + "\n" + m.status + "\n\n"
+	hint := ""
+	if m.dashboardURL != "" {
+		hint = fmt.Sprintf("  (b: open http://%s/)", m.dashboardURL)
+	}
+	out := header + hint + "\n" + m.status + "\n\n"
 	for _, e := range m.events {
 		out += fmt.Sprintf("%-4d %-18s %s\n", e.Seq, e.Type, e.TraceID)
 	}
@@ -57,4 +71,28 @@ func (m Model) LastType() events.EventType {
 		return ""
 	}
 	return m.events[len(m.events)-1].Type
+}
+
+func openDashboardCmd(hostPort string) tea.Cmd {
+	return func() tea.Msg {
+		openBrowser("http://" + hostPort + "/")
+		return StatusMsg{Text: "opened http://" + hostPort + "/ in the browser"}
+	}
+}
+
+// browserCommand returns the command used to open url on the given OS.
+func browserCommand(goos, url string) (string, []string) {
+	switch goos {
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", url}
+	case "darwin":
+		return "open", []string{url}
+	default:
+		return "xdg-open", []string{url}
+	}
+}
+
+func openBrowser(url string) {
+	name, args := browserCommand(runtime.GOOS, url)
+	_ = exec.Command(name, args...).Start()
 }
