@@ -6,6 +6,8 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/jevalon/jevalon/internal/config"
+	"github.com/jevalon/jevalon/internal/daemon"
 	"github.com/jevalon/jevalon/internal/store"
 	"github.com/jevalon/jevalon/internal/tui/screen"
 	"github.com/jevalon/jevalon/internal/tui/theme"
@@ -76,10 +78,42 @@ func TestScreenKeysAreNotConsumedGlobally(t *testing.T) {
 	}
 }
 
+type fakeHandle struct {
+	addr  string
+	stops int
+}
+
+func (f *fakeHandle) Addr() string                         { return f.addr }
+func (f *fakeHandle) Stop()                                { f.stops++ }
+func (f *fakeHandle) Reload(_ config.Config) error         { return nil }
+
+func TestContextStartsAndStopsDaemon(t *testing.T) {
+	st := store.New(10)
+	h := &fakeHandle{addr: "127.0.0.1:1234"}
+	ctx := NewContext(st, nil, theme.Default(), func() (daemon.Handle, error) { return h, nil })
+
+	msg := ctx.ControlDaemon(screen.ActionStart)()
+	status, ok := msg.(DaemonStatusMsg)
+	if !ok || !status.Up || status.Addr != "127.0.0.1:1234" {
+		t.Fatalf("start msg = %#v", msg)
+	}
+	if ctx.Daemon().Addr() != "127.0.0.1:1234" {
+		t.Fatal("started handle not adopted")
+	}
+
+	msg = ctx.ControlDaemon(screen.ActionStop)()
+	if status, ok := msg.(DaemonStatusMsg); !ok || status.Up {
+		t.Fatalf("stop msg = %#v", msg)
+	}
+	if h.stops != 1 {
+		t.Fatalf("stop not called: %d", h.stops)
+	}
+}
+
 func TestContextExposesStore(t *testing.T) {
 	th := theme.Default()
 	st := store.New(10)
-	ctx := NewContext(st, nil, th)
+	ctx := NewContext(st, nil, th, nil)
 	if ctx.Store() != st {
 		t.Fatal("store mismatch")
 	}

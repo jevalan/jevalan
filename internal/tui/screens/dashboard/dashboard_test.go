@@ -16,7 +16,7 @@ import (
 func newScreen(t *testing.T, st *store.Store) (*Dashboard, screen.Context) {
 	t.Helper()
 	d := New()
-	ctx := app.NewContext(st, nil, theme.Default())
+	ctx := app.NewContext(st, nil, theme.Default(), nil)
 	d.Init(ctx)
 	return d, ctx
 }

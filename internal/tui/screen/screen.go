@@ -14,7 +14,6 @@ type Action int
 const (
 	ActionStart Action = iota
 	ActionStop
-	ActionReload
 )
 
 type Context interface {

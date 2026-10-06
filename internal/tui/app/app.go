@@ -2,6 +2,7 @@ package app
 
 import (
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -223,19 +224,27 @@ func keyMatches(b key.Binding, m tea.KeyMsg) bool { return key.Matches(m, b) }
 
 // appContext is the concrete screen.Context handed to every screen.
 type appContext struct {
+	mu     sync.Mutex
 	store  *store.Store
 	daemon daemon.Handle
 	theme  theme.Theme
 	app    *App
+	start  func() (daemon.Handle, error)
 }
 
-func NewContext(s *store.Store, d daemon.Handle, th theme.Theme) screen.Context {
-	return &appContext{store: s, daemon: d, theme: th}
+func NewContext(s *store.Store, d daemon.Handle, th theme.Theme, start func() (daemon.Handle, error)) screen.Context {
+	return &appContext{store: s, daemon: d, theme: th, start: start}
 }
 
-func (c *appContext) Store() *store.Store   { return c.store }
-func (c *appContext) Daemon() daemon.Handle { return c.daemon }
-func (c *appContext) Theme() theme.Theme    { return c.theme }
+func (c *appContext) Store() *store.Store { return c.store }
+
+func (c *appContext) Daemon() daemon.Handle {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.daemon
+}
+
+func (c *appContext) Theme() theme.Theme { return c.theme }
 
 func (c *appContext) GoTo(id string) tea.Cmd {
 	return func() tea.Msg {
@@ -248,13 +257,32 @@ func (c *appContext) GoTo(id string) tea.Cmd {
 
 func (c *appContext) ControlDaemon(action screen.Action) tea.Cmd {
 	return func() tea.Msg {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+
+		switch action {
+		case screen.ActionStart:
+			if c.start == nil {
+				return DaemonStatusMsg{}
+			}
+			h, err := c.start()
+			if err != nil {
+				return DaemonStatusMsg{}
+			}
+			c.daemon = h
+			return DaemonStatusMsg{Addr: h.Addr(), Up: true}
+		case screen.ActionStop:
+			if c.daemon == nil {
+				return DaemonStatusMsg{}
+			}
+			addr := c.daemon.Addr()
+			c.daemon.Stop()
+			c.daemon = nil
+			return DaemonStatusMsg{Addr: addr, Up: false}
+		}
 		if c.daemon == nil {
 			return DaemonStatusMsg{}
 		}
-		switch action {
-		case screen.ActionStop:
-			c.daemon.Stop()
-		}
-		return DaemonStatusMsg{Addr: c.daemon.Addr()}
+		return DaemonStatusMsg{Addr: c.daemon.Addr(), Up: true}
 	}
 }

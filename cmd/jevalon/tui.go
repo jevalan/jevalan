@@ -51,7 +51,13 @@ func cmdTUI(ctx context.Context) error {
 	st := store.New(store.DefaultCapacity)
 	go func() { _ = client.Stream(ctx, h.Addr(), st) }()
 
-	screenCtx := app.NewContext(st, h, theme.Default())
+	screenCtx := app.NewContext(st, h, theme.Default(), func() (daemon.Handle, error) {
+		next, err := config.Load(configPath())
+		if err != nil {
+			return nil, err
+		}
+		return daemon.Resolve(ctx, next, bus)
+	})
 	prog := app.New(app.Options{
 		Context:    screenCtx,
 		Screens:    []screen.Screen{dashboard.New()},
