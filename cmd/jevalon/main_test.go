@@ -8,6 +8,15 @@ import (
 	"github.com/jevalon/jevalon/internal/events"
 )
 
+func TestRequireTTYRejectsNonTerminal(t *testing.T) {
+	if err := requireTTY(false); err == nil {
+		t.Fatal("expected error for non-terminal stdin")
+	}
+	if err := requireTTY(true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestBuildPipelineOrderAndWiring(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Engine.Jev.URL = "http://jev"
