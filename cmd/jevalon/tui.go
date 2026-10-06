@@ -2,17 +2,21 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/coder/websocket"
-	"github.com/jevalon/jevalon/internal/config"
-	"github.com/jevalon/jevalon/internal/events"
-	"github.com/jevalon/jevalon/internal/tui"
 	"github.com/mattn/go-isatty"
+
+	"github.com/jevalon/jevalon/internal/client"
+	"github.com/jevalon/jevalon/internal/config"
+	"github.com/jevalon/jevalon/internal/daemon"
+	"github.com/jevalon/jevalon/internal/events"
+	"github.com/jevalon/jevalon/internal/store"
+	"github.com/jevalon/jevalon/internal/tui/app"
+	"github.com/jevalon/jevalon/internal/tui/screen"
+	"github.com/jevalon/jevalon/internal/tui/screens/dashboard"
+	"github.com/jevalon/jevalon/internal/tui/theme"
 )
 
 // requireTTY guards the interactive TUI: without a terminal on stdin,
@@ -38,43 +42,24 @@ func cmdTUI(ctx context.Context) error {
 	}
 
 	bus := events.NewBus()
-	h, err := startDaemon(ctx, bus, cfg)
+	h, err := daemon.Resolve(ctx, cfg, bus)
 	if err != nil {
 		return err
 	}
 	defer h.Stop()
-	return runTUI(ctx, h.Addr())
-}
 
-func runTUI(ctx context.Context, addr string) error {
-	p := tea.NewProgram(tui.NewModel(addr))
-	go subscribeEvents(ctx, addr, p)
+	st := store.New(store.DefaultCapacity)
+	go func() { _ = client.Stream(ctx, h.Addr(), st) }()
 
-	_, err := p.Run()
+	screenCtx := app.NewContext(st, h, theme.Default())
+	prog := app.New(app.Options{
+		Context:    screenCtx,
+		Screens:    []screen.Screen{dashboard.New()},
+		LoadConfig: func() (config.Config, error) { return config.Load(configPath()) },
+		Reload:     func(c config.Config) error { return h.Reload(c) },
+		Probe:      func() bool { return daemon.Probe(ctx, h.Addr()) },
+	})
+
+	_, err = tea.NewProgram(prog).Run()
 	return err
-}
-
-func subscribeEvents(ctx context.Context, addr string, p *tea.Program) {
-	wsURL := "ws://" + addr + "/events"
-	c, _, err := websocket.Dial(ctx, wsURL, nil)
-	if err != nil {
-		p.Send(tui.StatusMsg{Text: "ws error: " + err.Error()})
-		return
-	}
-	defer c.Close(websocket.StatusNormalClosure, "")
-	p.Send(tui.StatusMsg{Text: "connected to " + addr})
-	for {
-		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, data, err := c.Read(rctx)
-		cancel()
-		if err != nil {
-			p.Send(tui.StatusMsg{Text: "disconnected"})
-			return
-		}
-		var e events.Event
-		if json.Unmarshal(data, &e) != nil {
-			continue
-		}
-		p.Send(tui.EventMsg{E: e})
-	}
 }

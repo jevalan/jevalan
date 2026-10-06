@@ -221,24 +221,6 @@ func waitStoreCmd(ch <-chan struct{}) tea.Cmd {
 
 func keyMatches(b key.Binding, m tea.KeyMsg) bool { return key.Matches(m, b) }
 
-func join(parts []string) string {
-	out := ""
-	for i, p := range parts {
-		if i > 0 {
-			out += "   "
-		}
-		out += p
-	}
-	return out
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
 // appContext is the concrete screen.Context handed to every screen.
 type appContext struct {
 	store  *store.Store
