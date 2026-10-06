@@ -13,6 +13,47 @@ import (
 	"github.com/jevalon/jevalon/internal/pipeline"
 )
 
+func TestGUIServesAssetPaths(t *testing.T) {
+	deps := testDeps()
+	var seen string
+	deps.GUI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	})
+	mux := NewMux(deps)
+
+	req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || seen != "/assets/app.js" {
+		t.Fatalf("code=%d served=%q", rec.Code, seen)
+	}
+}
+
+func TestDecideRequiresTokenWhenConfigured(t *testing.T) {
+	deps := testDeps()
+	deps.Token = "secret"
+	mux := NewMux(deps)
+
+	body := `{"input":"hello","client":"cli"}`
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/decide", bytes.NewBufferString(body))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token: status = %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/decide", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid token: status = %d", rec.Code)
+	}
+}
+
 func testDeps() Deps {
 	return Deps{
 		Bus:       events.NewBus(),

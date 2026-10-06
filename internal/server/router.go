@@ -14,11 +14,11 @@ func NewMux(deps Deps) *http.ServeMux {
 
 func rootHandler(deps Deps) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deps.GUI != nil {
+			deps.GUI.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == "/" {
-			if deps.GUI != nil {
-				deps.GUI.ServeHTTP(w, r)
-				return
-			}
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("jevalon: GUI not built\n"))
 			return

@@ -30,6 +30,10 @@ type DecisionResponse struct {
 }
 
 func (h *handlers) decide(w http.ResponseWriter, r *http.Request) {
+	if !h.authorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or missing bearer token"})
+		return
+	}
 	var req decideRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
@@ -70,6 +74,24 @@ func (h *handlers) runPipeline(r *http.Request, traceID, endpoint, client, input
 	return resp
 }
 
+// authorized reports whether the request may reach the decision endpoints.
+// When no token is configured the daemon is open (local-only by default).
+func (h *handlers) authorized(r *http.Request) bool {
+	if h.deps.Token == "" {
+		return true
+	}
+	return bearerToken(r) == h.deps.Token
+}
+
+func bearerToken(r *http.Request) string {
+	header := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(header) > len(prefix) && header[:len(prefix)] == prefix {
+		return header[len(prefix):]
+	}
+	return ""
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -92,6 +114,10 @@ type chatRequest struct {
 }
 
 func (h *handlers) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	if !h.authorized(r) {
+		openAIError(w, http.StatusUnauthorized, "invalid or missing bearer token", "invalid_request_error", "unauthorized")
+		return
+	}
 	var req chatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		openAIError(w, http.StatusBadRequest, "invalid JSON body", "invalid_request_error", "invalid_body")

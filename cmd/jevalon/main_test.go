@@ -17,6 +17,21 @@ func TestRequireTTYRejectsNonTerminal(t *testing.T) {
 	}
 }
 
+func TestBuildMiddlewaresHonorsConfiguredOrder(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Engine.Jev.URL = "http://jev"
+	cfg.Engine.Laya.URL = "http://laya"
+	cfg.Hooks.Order = []string{"jev-belay", "is-malicious"}
+
+	mws := buildMiddlewares(cfg)
+	if len(mws) != 2 {
+		t.Fatalf("expected 2 middlewares, got %d", len(mws))
+	}
+	if mws[0].Name() != "jev-belay" || mws[1].Name() != "is-malicious" {
+		t.Fatalf("order not honored: %s, %s", mws[0].Name(), mws[1].Name())
+	}
+}
+
 func TestBuildPipelineOrderAndWiring(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Engine.Jev.URL = "http://jev"

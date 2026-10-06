@@ -16,6 +16,12 @@ import (
 )
 
 func buildPipeline(cfg config.Config) *pipeline.Pipeline {
+	return pipeline.New(buildMiddlewares(cfg)...)
+}
+
+// buildMiddlewares instantiates the hooks named in cfg.Hooks.Order, skipping
+// unknown names, so the configured order is what the pipeline actually runs.
+func buildMiddlewares(cfg config.Config) []pipeline.Middleware {
 	th := cfg.Hooks.ConfidenceThreshold
 	to := time.Duration(cfg.Hooks.TimeoutMS) * time.Millisecond
 
@@ -27,11 +33,23 @@ func buildPipeline(cfg config.Config) *pipeline.Pipeline {
 		laya = engine.NewHTTPClient(cfg.Engine.Laya.URL, time.Duration(cfg.Engine.Laya.TimeoutMS)*time.Millisecond)
 	}
 
-	return pipeline.New(
-		&hooks.Malicious{Engine: jev, Threshold: th, Timeout: to},
-		&hooks.Router{Engine: laya, Threshold: th, Timeout: to},
-		&hooks.Belay{MaxInput: 4000, Engine: laya, Threshold: th, Timeout: to},
-	)
+	order := cfg.Hooks.Order
+	if len(order) == 0 {
+		order = []string{"is-malicious", "jev-skill-router", "jev-belay"}
+	}
+
+	mws := make([]pipeline.Middleware, 0, len(order))
+	for _, name := range order {
+		switch name {
+		case "is-malicious":
+			mws = append(mws, &hooks.Malicious{Engine: jev, Threshold: th, Timeout: to})
+		case "jev-skill-router":
+			mws = append(mws, &hooks.Router{Engine: laya, Threshold: th, Timeout: to})
+		case "jev-belay":
+			mws = append(mws, &hooks.Belay{MaxInput: 4000, Engine: laya, Threshold: th, Timeout: to})
+		}
+	}
+	return mws
 }
 
 // startServer binds and starts the daemon; returns the bound address and a stop func.
