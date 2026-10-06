@@ -12,6 +12,7 @@ import (
 	"github.com/jevalon/jevalon/internal/hooks"
 	"github.com/jevalon/jevalon/internal/pipeline"
 	"github.com/jevalon/jevalon/internal/server"
+	"github.com/jevalon/jevalon/internal/web"
 )
 
 func buildPipeline(cfg config.Config) *pipeline.Pipeline {
@@ -38,7 +39,7 @@ func startServer(ctx context.Context, bus *events.Bus, cfg config.Config, addr s
 	hub := server.NewHub(bus)
 	go hub.Run(ctx)
 
-	deps := server.Deps{Bus: bus, Pipe: buildPipeline(cfg), Token: cfg.Token, StartedAt: time.Now()}
+	deps := server.Deps{Bus: bus, Pipe: buildPipeline(cfg), Token: cfg.Token, StartedAt: time.Now(), GUI: web.Handler()}
 	mux := server.NewMux(deps)
 	mux.Handle("GET /events", hub)
 

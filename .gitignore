@@ -9,7 +9,6 @@ bin/
 node_modules/
 sdk-ts/dist/
 web/node_modules/
-internal/web/dist/
 
 # Editor / OS
 .DS_Store
