@@ -66,6 +66,6 @@ func cmdTUI(ctx context.Context) error {
 		Probe:      func() bool { return daemon.Probe(ctx, h.Addr()) },
 	})
 
-	_, err = tea.NewProgram(prog).Run()
+	_, err = tea.NewProgram(prog, tea.WithAltScreen()).Run()
 	return err
 }
