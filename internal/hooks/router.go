@@ -12,6 +12,7 @@ import (
 
 type Router struct {
 	Engine    engine.Client
+	EngineID  string
 	Threshold float64
 	Timeout   time.Duration
 }
@@ -45,7 +46,7 @@ func (h *Router) Handle(ctx *pipeline.DecisionContext, em *events.Emitter) pipel
 	}
 	if best == "" {
 		res := pipeline.Result{Hook: h.Name(), Verdict: pipeline.Abstain, Score: 0.1, Action: pipeline.Continue}
-		return escalate(ctx, res, h.Engine, h.Threshold, h.Timeout)
+		return escalate(ctx, res, h.Engine, h.EngineID, h.Threshold, h.Timeout, em)
 	}
 	em.Emit(events.Routed, events.RoutedPayload{Target: best, Reason: "keyword match"})
 	score := math.Min(0.5+0.2*float64(bestHits), 0.95)

@@ -20,34 +20,48 @@ var maliciousPatterns = []*regexp.Regexp{
 
 type Malicious struct {
 	Engine    engine.Client
+	EngineID  string
 	Threshold float64
 	Timeout   time.Duration
 }
 
 func (h *Malicious) Name() string { return "is-malicious" }
 
-func (h *Malicious) Handle(ctx *pipeline.DecisionContext, _ *events.Emitter) pipeline.Result {
+func (h *Malicious) Handle(ctx *pipeline.DecisionContext, em *events.Emitter) pipeline.Result {
 	for _, re := range maliciousPatterns {
 		if re.MatchString(ctx.Input) {
 			return pipeline.Result{Hook: h.Name(), Verdict: pipeline.Deny, Score: 0.98, Action: pipeline.Stop, StopsAt: h.Name(), Reason: "matched malicious pattern"}
 		}
 	}
 	res := pipeline.Result{Hook: h.Name(), Verdict: pipeline.Allow, Score: 0.2, Action: pipeline.Continue}
-	return escalate(ctx, res, h.Engine, h.Threshold, h.Timeout)
+	return escalate(ctx, res, h.Engine, h.EngineID, h.Threshold, h.Timeout, em)
 }
 
 // escalate calls the decision engine when local confidence is below threshold.
-// An engine error abstains, leaving the decision to the remaining hooks.
-func escalate(ctx *pipeline.DecisionContext, res pipeline.Result, c engine.Client, threshold float64, timeout time.Duration) pipeline.Result {
+// It emits ENGINE_REQUEST/ENGINE_RESPONSE so consumers can see real engine
+// traffic. An engine error abstains, leaving the decision to the remaining hooks.
+func escalate(ctx *pipeline.DecisionContext, res pipeline.Result, c engine.Client, engineID string, threshold float64, timeout time.Duration, em *events.Emitter) pipeline.Result {
 	if c == nil || res.Score >= threshold {
 		return res
 	}
 	if timeout <= 0 {
 		timeout = 500 * time.Millisecond
 	}
+	if em != nil {
+		em.Emit(events.EngineRequest, events.EngineRequestPayload{Engine: engineID, Hook: res.Hook})
+	}
+	start := time.Now()
 	cctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	d, err := c.Decide(cctx, engine.Request{TraceID: ctx.TraceID, Hook: res.Hook, Input: ctx.Input})
+	if em != nil {
+		em.Emit(events.EngineResponse, events.EngineResponsePayload{
+			Engine:     engineID,
+			Hook:       res.Hook,
+			OK:         err == nil,
+			DurationMS: time.Since(start).Milliseconds(),
+		})
+	}
 	if err != nil {
 		res.Verdict = pipeline.Abstain
 		return res

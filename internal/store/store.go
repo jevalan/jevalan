@@ -18,12 +18,13 @@ type Decision struct {
 }
 
 type Snapshot struct {
-	Total     int
-	Hooks     int
-	Decisions int
-	Errors    int
-	Traces    int
-	Last      *Decision
+	Total        int
+	Hooks        int
+	EngineCalls  int
+	Decisions    int
+	Errors       int
+	Traces       int
+	Last         *Decision
 }
 
 type Store struct {
@@ -103,13 +104,15 @@ func (s *Store) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap := Snapshot{Total: len(s.events)}
+	snap := Snapshot{Total: len(s.events), Hooks: 0, EngineCalls: 0, Decisions: 0, Errors: 0, Traces: 0}
 	traces := map[string]struct{}{}
 	for _, e := range s.events {
 		traces[e.TraceID] = struct{}{}
 		switch e.Type {
 		case events.HookStart:
 			snap.Hooks++
+		case events.EngineRequest:
+			snap.EngineCalls++
 		case events.DecisionMade:
 			snap.Decisions++
 		case events.Error, events.Lagged:

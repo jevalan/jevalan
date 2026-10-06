@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/jevalon/jevalon/internal/engine"
@@ -16,6 +17,49 @@ type stubEngine struct {
 
 func (s stubEngine) Decide(_ context.Context, _ engine.Request) (engine.Decision, error) {
 	return s.d, s.err
+}
+
+func TestEscalateEmitsEngineEvents(t *testing.T) {
+	bus := events.NewBus()
+	ch, cancel := bus.Subscribe(16)
+	defer cancel()
+	em := events.NewEmitter(bus, "t", "pipeline")
+
+	h := &Malicious{Engine: stubEngine{d: engine.Decision{Score: 0.95, Label: "allow"}}, EngineID: "jev", Threshold: 0.7}
+	h.Handle(&pipeline.DecisionContext{Input: "benign"}, em)
+
+	req := <-ch
+	resp := <-ch
+	if req.Type != events.EngineRequest || resp.Type != events.EngineResponse {
+		t.Fatalf("got %s then %s", req.Type, resp.Type)
+	}
+	var rp events.EngineResponsePayload
+	if err := json.Unmarshal(resp.Payload, &rp); err != nil {
+		t.Fatal(err)
+	}
+	if rp.Engine != "jev" || !rp.OK {
+		t.Fatalf("response = %+v", rp)
+	}
+}
+
+func TestEscalateEmitsFailedResponseOnEngineError(t *testing.T) {
+	bus := events.NewBus()
+	ch, cancel := bus.Subscribe(16)
+	defer cancel()
+	em := events.NewEmitter(bus, "t", "pipeline")
+
+	h := &Malicious{Engine: stubEngine{err: context.DeadlineExceeded}, EngineID: "jev", Threshold: 0.7}
+	h.Handle(&pipeline.DecisionContext{Input: "benign"}, em)
+
+	<-ch
+	resp := <-ch
+	var rp events.EngineResponsePayload
+	if err := json.Unmarshal(resp.Payload, &rp); err != nil {
+		t.Fatal(err)
+	}
+	if rp.OK {
+		t.Fatal("expected ok=false on engine error")
+	}
 }
 
 func TestMaliciousEscalatesWhenLowConfidence(t *testing.T) {

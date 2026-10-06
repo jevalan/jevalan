@@ -120,6 +120,7 @@ func summaryBody(th theme.Theme, snap store.Snapshot) string {
 	return strings.Join([]string{
 		line("eventos", snap.Total),
 		line("hooks", snap.Hooks),
+		line("motor", snap.EngineCalls),
 		line("traces", snap.Traces),
 		line("errores", snap.Errors),
 		line("decisiones", snap.Decisions),
