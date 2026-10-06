@@ -58,12 +58,12 @@ func cmdServe(ctx context.Context) error {
 		return err
 	}
 	bus := events.NewBus()
-	addr, stop, err := startServer(ctx, bus, cfg, cfg.Server.Addr)
+	h, err := startDaemon(ctx, bus, cfg)
 	if err != nil {
 		return err
 	}
-	defer stop()
-	fmt.Println("jevalon listening on", addr)
+	defer h.Stop()
+	fmt.Println("jevalon listening on", h.Addr())
 	<-ctx.Done()
 	return nil
 }
@@ -73,17 +73,17 @@ func cmdRun(ctx context.Context, prompt string) error {
 	if err != nil {
 		return err
 	}
-	addr, stop, err := resolveDaemon(ctx, events.NewBus(), cfg)
+	h, err := startDaemon(ctx, events.NewBus(), cfg)
 	if err != nil {
 		return err
 	}
-	defer stop()
+	defer h.Stop()
 
 	traceID := ulid.Make().String()
 	eventsCtx, cancelEvents := context.WithCancel(ctx)
-	go streamEvents(eventsCtx, addr, traceID)
+	go streamEvents(eventsCtx, h.Addr(), traceID)
 
-	resp, err := sendDecide(ctx, addr, prompt, traceID)
+	resp, err := sendDecide(ctx, h.Addr(), prompt, traceID)
 	if err != nil {
 		cancelEvents()
 		return err

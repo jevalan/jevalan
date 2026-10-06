@@ -13,10 +13,16 @@ import (
 
 type Deps struct {
 	Bus       *events.Bus
-	Pipe      *pipeline.Pipeline
+	Pipe      Runner
 	Token     string
 	StartedAt time.Time
 	GUI       http.Handler
+}
+
+// Runner is what the handlers execute; *pipeline.Pipeline satisfies it, and a
+// swappable implementation lets the daemon reload its pipeline in place.
+type Runner interface {
+	Run(ctx *pipeline.DecisionContext, em *events.Emitter) []pipeline.Result
 }
 
 func newTraceID() string {

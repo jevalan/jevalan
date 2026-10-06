@@ -38,12 +38,12 @@ func cmdTUI(ctx context.Context) error {
 	}
 
 	bus := events.NewBus()
-	addr, stop, err := resolveDaemon(ctx, bus, cfg)
+	h, err := startDaemon(ctx, bus, cfg)
 	if err != nil {
 		return err
 	}
-	defer stop()
-	return runTUI(ctx, addr)
+	defer h.Stop()
+	return runTUI(ctx, h.Addr())
 }
 
 func runTUI(ctx context.Context, addr string) error {
