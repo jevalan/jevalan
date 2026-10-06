@@ -61,3 +61,26 @@ func TestEventTypeValid(t *testing.T) {
 		t.Fatal("unknown type should be invalid")
 	}
 }
+
+func TestEngineEventTypesValid(t *testing.T) {
+	if !EngineRequest.Valid() || !EngineResponse.Valid() {
+		t.Fatal("ENGINE_REQUEST/ENGINE_RESPONSE should be valid")
+	}
+}
+
+func TestEnginePayloadsSerialize(t *testing.T) {
+	bus := NewBus()
+	ch, cancel := bus.Subscribe(4)
+	defer cancel()
+	em := NewEmitter(bus, "t1", "pipeline")
+	em.Emit(EngineRequest, EngineRequestPayload{Engine: "laya", Hook: "jev-belay"})
+
+	e := <-ch
+	var p EngineRequestPayload
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Engine != "laya" || p.Hook != "jev-belay" {
+		t.Fatalf("payload = %+v", p)
+	}
+}

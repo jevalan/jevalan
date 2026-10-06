@@ -18,13 +18,15 @@ const (
 	ConfidenceScore EventType = "CONFIDENCE_SCORE"
 	HookEnd         EventType = "HOOK_END"
 	DecisionMade    EventType = "DECISION_MADE"
+	EngineRequest   EventType = "ENGINE_REQUEST"
+	EngineResponse  EventType = "ENGINE_RESPONSE"
 	Error           EventType = "ERROR"
 	Lagged          EventType = "LAGGED"
 )
 
 func (t EventType) Valid() bool {
 	switch t {
-	case RequestReceived, HookStart, Routed, ConfidenceScore, HookEnd, DecisionMade, Error, Lagged:
+	case RequestReceived, HookStart, Routed, ConfidenceScore, HookEnd, DecisionMade, EngineRequest, EngineResponse, Error, Lagged:
 		return true
 	default:
 		return false
@@ -55,6 +57,18 @@ type HookStartPayload struct {
 type RoutedPayload struct {
 	Target string `json:"target"`
 	Reason string `json:"reason"`
+}
+
+type EngineRequestPayload struct {
+	Engine string `json:"engine"`
+	Hook   string `json:"hook"`
+}
+
+type EngineResponsePayload struct {
+	Engine     string `json:"engine"`
+	Hook       string `json:"hook"`
+	OK         bool   `json:"ok"`
+	DurationMS int64  `json:"duration_ms"`
 }
 
 type ConfidenceScorePayload struct {
