@@ -3,6 +3,7 @@
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
 use crate::widgets::topology::TopologyView;
+use crate::widgets::{feed, metrics};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEventKind};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -26,13 +27,14 @@ pub enum Focus {
 
 pub struct Dashboard {
     pub focus: Focus,
+    pub feed_selected: usize,
     topo_view: TopologyView,
     topo_area: Rect,
 }
 
 impl Dashboard {
     pub fn new() -> Self {
-        Self { focus: Focus::Topology, topo_view: TopologyView::new(), topo_area: Rect::default() }
+        Self { focus: Focus::Topology, feed_selected: 0, topo_view: TopologyView::new(), topo_area: Rect::default() }
     }
 }
 
@@ -94,13 +96,35 @@ fn panel(title: &str, focused: bool) -> Block<'static> {
 }
 
 impl Screen for Dashboard {
-    fn update(&mut self, _ctx: &mut Ctx, msg: &Msg) -> Option<Nav> {
+    fn update(&mut self, ctx: &mut Ctx, msg: &Msg) -> Option<Nav> {
         match msg {
             Msg::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Tab => {
                 self.focus = match self.focus {
                     Focus::Topology => Focus::Feed,
                     Focus::Feed => Focus::Topology,
                 };
+            }
+            Msg::Key(k) if k.kind == KeyEventKind::Press && self.focus == Focus::Feed => {
+                let decision_count = ctx.store.decisions().count();
+                match k.code {
+                    KeyCode::Up => {
+                        if decision_count > 0 {
+                            self.feed_selected = self.feed_selected.saturating_sub(1);
+                        }
+                    }
+                    KeyCode::Down => {
+                        if decision_count > 0 {
+                            let max_idx = decision_count.saturating_sub(1);
+                            if self.feed_selected < max_idx {
+                                self.feed_selected += 1;
+                            }
+                        }
+                    }
+                    KeyCode::Enter => {
+                        // Task 11 adds TraceScreen push; for now, leave it with no effect.
+                    }
+                    _ => {}
+                }
             }
             Msg::Key(_) if self.focus == Focus::Topology => {
                 self.topo_view.handle(msg, self.topo_area);
@@ -114,7 +138,7 @@ impl Screen for Dashboard {
     }
 
     fn draw(&mut self, ctx: &Ctx, f: &mut Frame, area: Rect) {
-        let [head, topo, metrics, feed, foot] = areas(area);
+        let [head, topo, metrics_area, feed_area, foot] = areas(area);
         f.render_widget(Paragraph::new(header(ctx)), head);
         let block = panel("Topología", self.focus == Focus::Topology);
         let inner = block.inner(topo);
@@ -128,9 +152,27 @@ impl Screen for Dashboard {
                 row,
             );
         }
-        f.render_widget(panel("Métricas", false), metrics);
-        f.render_widget(panel("Decisiones", self.focus == Focus::Feed), feed);
-        f.render_widget(Paragraph::new(footer(&KEYS[..1])), foot);
+
+        // Render metrics panel.
+        let block = panel("Métricas", false);
+        let inner = block.inner(metrics_area);
+        f.render_widget(block, metrics_area);
+        metrics::render(ctx, self.topo_view.selected(), inner, f.buffer_mut());
+
+        // Render feed panel.
+        let block = panel("Decisiones", self.focus == Focus::Feed);
+        let inner = block.inner(feed_area);
+        f.render_widget(block, feed_area);
+        feed::render(ctx, self.feed_selected, self.focus == Focus::Feed, inner, f.buffer_mut());
+
+        // Footer: tab key + keys for the focused panel.
+        let panel_keys = match self.focus {
+            Focus::Topology => &KEYS[1..5],
+            Focus::Feed => &KEYS[5..],
+        };
+        let mut footer_keys = vec![KEYS[0]];
+        footer_keys.extend_from_slice(panel_keys);
+        f.render_widget(Paragraph::new(footer(&footer_keys)), foot);
     }
 
     fn keys(&self) -> &'static [KeyHint] {
@@ -192,5 +234,52 @@ mod tests {
     fn skeleton_snapshot() {
         let ctx = Ctx::new(FxMode::Events, Instant::now());
         insta::assert_snapshot!(render(&mut Dashboard::new(), &ctx));
+    }
+
+    #[test]
+    fn enter_on_an_empty_feed_does_nothing() {
+        let mut d = Dashboard::new();
+        let mut ctx = Ctx::new(FxMode::Events, Instant::now());
+        d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        assert!(d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))).is_none());
+        d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+        assert_eq!(d.feed_selected, 0);
+    }
+
+    #[test]
+    fn feed_selection_is_clamped() {
+        let mut d = Dashboard::new();
+        let now = Instant::now();
+        let mut ctx = Ctx::new(FxMode::Events, now);
+        let mut rng = crate::fake::Rng::new(1);
+        for i in 0..2 {
+            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", None) {
+                ctx.store.ingest(e, now);
+            }
+        }
+        d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        for _ in 0..5 {
+            d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+        }
+        assert_eq!(d.feed_selected, 1);
+        d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
+        assert_eq!(d.feed_selected, 0);
+    }
+
+    #[test]
+    fn with_traffic_shows_metrics_and_feed() {
+        let mut d = Dashboard::new();
+        let now = Instant::now();
+        let mut ctx = Ctx::new(FxMode::Events, now);
+        let mut rng = crate::fake::Rng::new(3);
+        for i in 0..3 {
+            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", None) {
+                ctx.topo.reduce(&e, now);
+                ctx.store.ingest(e, now);
+            }
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| d.draw(&ctx, f, f.area())).unwrap();
+        insta::assert_snapshot!(term.backend().to_string());
     }
 }
