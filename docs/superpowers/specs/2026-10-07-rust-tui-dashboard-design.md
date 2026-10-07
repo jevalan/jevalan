@@ -347,7 +347,14 @@ selección. Ningún otro módulo define colores.
 - Hooks como subnodos del hub.
 - Efectos configurables `off | events | full`, por defecto `events`.
 - Interacción: pan, zoom, ajustar y seleccionar; sin arrastrar nodos.
-- Resultado de la prueba de rataflow: *(se completa en la primera tarea del plan)*.
+- Resultado de la prueba de rataflow (0.1.0, con ejemplo compilado y test sobre `TestBackend` 110×40; no se pudo ejecutar el ejemplo interactivo por falta de TTY):
+  1. Contenedor padre/hijo: **sí**. `Node::with_parent("hub")` coloca `is-malicious`, `jev-skill-router` y `jev-belay` dentro del recuadro del hub con posición relativa.
+  2. `EdgeContent` propio con paquete: **sí**. `PacketEdge::render` llama a `ctx.render_path`, interpola con `point_along` sobre `ctx.path.points`, convierte con `ctx.world_to_terminal` y pinta `●` si `ctx.is_in_bounds`; el test lo encuentra a mitad de arista.
+  3. Añadir y quitar en caliente: **sí**. `add_node`, `add_edge` y `remove_node` (que arrastra sus aristas) funcionan entre renders; el test ve `client-3` aparecer y desaparecer.
+  4. Pan, zoom, ajustar y selección: **sí**, juzgado por API y test, no a mano. `pan`, `zoom_in`, `zoom_out`, `request_fit_view`, `select_next_node` y `selected_nodes` existen y se ejercitan en el test; el ratón llega por `handle_mouse_event` (no probado).
+  5. Sub-`Rect`: **sí**. `f.render_widget(&mut flow, rect)` pinta solo dentro del `Rect` (`impl Widget for &mut Flow`).
+  6. `TestBackend`: **sí**. Se lee el buffer y contiene `●`, `is-malicious` y `laya`. Cabe señalar que el ajuste de vista es diferido: conviene dibujar dos veces antes de comparar, y con áreas pequeñas el zoom recorta las etiquetas.
+  - **Decisión: rataflow** (pasan 1, 2 y 3). La Tarea 9 usa `Flow<N, E>` con un `EdgeContent` propio y `widgets::geometry::point_along`.
 
 ## 12. Reparto por modelo
 
