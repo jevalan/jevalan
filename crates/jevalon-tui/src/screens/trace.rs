@@ -1,5 +1,6 @@
 //! Pantalla de traza: línea temporal de eventos.
 
+use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
 use jevalon_events::{EventKind, Verdict};
@@ -12,11 +13,13 @@ use ratatui::widgets::{Block, Paragraph, Row, Table};
 pub struct TraceScreen {
     trace_id: String,
     scroll: usize,
+    fx: FxState,
+    started: bool,
 }
 
 impl TraceScreen {
     pub fn new(trace_id: String) -> Self {
-        Self { trace_id, scroll: 0 }
+        Self { trace_id, scroll: 0, fx: FxState::new(), started: false }
     }
 }
 
@@ -204,6 +207,16 @@ impl Screen for TraceScreen {
             Paragraph::new(footer),
             Rect { x: area.x, y: area.y + area.height.saturating_sub(1), width: area.width, height: 1 },
         );
+
+        if !self.started {
+            self.started = true;
+            self.fx.on_enter_screen(ctx.fx, area);
+        }
+        self.fx.process(ctx.fx, ctx.now, f.buffer_mut(), area);
+    }
+
+    fn animating(&self) -> bool {
+        self.fx.is_running()
     }
 
     fn keys(&self) -> &'static [KeyHint] {
@@ -254,6 +267,20 @@ mod tests {
         assert!(out.contains("REQUEST_RECEIVED"));
         assert!(out.contains("DECISION_MADE"));
         insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn transition_only_animates_in_full() {
+        let now = Instant::now();
+        for (mode, expected) in [(FxMode::Off, false), (FxMode::Events, false), (FxMode::Full, true)] {
+            let mut ctx = Ctx::new(mode, now);
+            for (offset, e) in crate::fake::trace(&mut crate::fake::Rng::new(5), "t1", "crush", None) {
+                ctx.store.ingest(e, now + offset);
+            }
+            let mut s = TraceScreen::new("t1".into());
+            render(&mut s, &ctx);
+            assert_eq!(s.animating(), expected, "modo {mode}");
+        }
     }
 
     #[test]

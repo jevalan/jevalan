@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 ratatui = "0.30"
 rataflow = "0.1"
+tachyonfx = "0.25"
 jevalon-events.workspace = true
 
 [dev-dependencies]

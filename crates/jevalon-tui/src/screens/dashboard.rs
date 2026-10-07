@@ -1,5 +1,6 @@
 //! Pantalla principal: topología, métricas y feed de decisiones.
 
+use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::screens::trace::TraceScreen;
 use crate::theme;
@@ -31,11 +32,20 @@ pub struct Dashboard {
     pub feed_selected: usize,
     topo_view: TopologyView,
     topo_area: Rect,
+    fx: FxState,
+    started: bool,
 }
 
 impl Dashboard {
     pub fn new() -> Self {
-        Self { focus: Focus::Topology, feed_selected: 0, topo_view: TopologyView::new(), topo_area: Rect::default() }
+        Self {
+            focus: Focus::Topology,
+            feed_selected: 0,
+            topo_view: TopologyView::new(),
+            topo_area: Rect::default(),
+            fx: FxState::new(),
+            started: false,
+        }
     }
 }
 
@@ -123,7 +133,8 @@ impl Screen for Dashboard {
                     }
                     KeyCode::Enter => {
                         let decisions: Vec<_> = ctx.store.decisions().collect();
-                        if decision_count > 0 && self.feed_selected < decisions.len()
+                        if decision_count > 0
+                            && self.feed_selected < decisions.len()
                             && let Some(decision) = decisions.get(self.feed_selected)
                         {
                             return Some(Nav::Push(Box::new(TraceScreen::new(decision.trace_id.clone()))));
@@ -137,6 +148,11 @@ impl Screen for Dashboard {
             }
             Msg::Mouse(m) if self.topo_area.contains((m.column, m.row).into()) => {
                 self.topo_view.handle(msg, self.topo_area);
+            }
+            Msg::Tick(_) => {
+                for cue in &ctx.cues {
+                    self.fx.on_cue(cue, ctx.fx, |id| self.topo_view.node_area(id));
+                }
             }
             _ => {}
         }
@@ -179,6 +195,17 @@ impl Screen for Dashboard {
         let mut footer_keys = vec![KEYS[0]];
         footer_keys.extend_from_slice(panel_keys);
         f.render_widget(Paragraph::new(footer(&footer_keys)), foot);
+
+        if !self.started {
+            self.started = true;
+            self.fx.on_start(ctx.fx, area);
+        }
+        self.fx.sync_ambient(ctx.fx, self.topo_area);
+        self.fx.process(ctx.fx, ctx.now, f.buffer_mut(), area);
+    }
+
+    fn animating(&self) -> bool {
+        self.fx.is_running()
     }
 
     fn keys(&self) -> &'static [KeyHint] {
@@ -194,6 +221,11 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
     use std::time::Instant;
+
+    /// Dashboard sin la transición de arranque, para que las capturas no dependan del reloj.
+    fn settled() -> Dashboard {
+        Dashboard { started: true, ..Dashboard::new() }
+    }
 
     fn render(d: &mut Dashboard, ctx: &Ctx) -> String {
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -227,7 +259,7 @@ mod tests {
 
     #[test]
     fn recovers_after_the_terminal_grows_back() {
-        let mut app = crate::app::App::new(Box::new(Dashboard::new()), FxMode::Events, Instant::now());
+        let mut app = crate::app::App::new(Box::new(settled()), FxMode::Events, Instant::now());
         let mut small = Terminal::new(TestBackend::new(40, 10)).unwrap();
         small.draw(|f| app.draw(f)).unwrap();
         assert!(small.backend().to_string().contains("terminal demasiado pequeño"));
@@ -239,7 +271,7 @@ mod tests {
     #[test]
     fn skeleton_snapshot() {
         let ctx = Ctx::new(FxMode::Events, Instant::now());
-        insta::assert_snapshot!(render(&mut Dashboard::new(), &ctx));
+        insta::assert_snapshot!(render(&mut settled(), &ctx));
     }
 
     #[test]
@@ -274,7 +306,7 @@ mod tests {
 
     #[test]
     fn with_traffic_shows_metrics_and_feed() {
-        let mut d = Dashboard::new();
+        let mut d = settled();
         let now = Instant::now();
         let mut ctx = Ctx::new(FxMode::Events, now);
         let mut rng = crate::fake::Rng::new(3);
@@ -301,5 +333,40 @@ mod tests {
         assert_eq!(app.depth(), 2);
         app.update(Msg::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert_eq!(app.depth(), 1);
+    }
+
+    #[test]
+    fn startup_coalesce_runs_once_and_off_never_animates() {
+        let t0 = Instant::now();
+        for (mode, expected) in [(FxMode::Off, false), (FxMode::Events, true)] {
+            let ctx = Ctx::new(mode, t0);
+            let mut d = Dashboard::new();
+            render(&mut d, &ctx);
+            assert_eq!(d.animating(), expected, "modo {mode}");
+        }
+        let mut d = Dashboard::new();
+        let mut ctx = Ctx::new(FxMode::Events, t0);
+        render(&mut d, &ctx);
+        ctx.now = t0 + std::time::Duration::from_secs(2);
+        let out = render(&mut d, &ctx);
+        assert!(!d.animating());
+        assert!(out.contains("jevalon · fake"));
+    }
+
+    #[test]
+    fn a_deny_cue_flashes_the_hook_and_then_settles() {
+        let t0 = Instant::now();
+        let mut d = settled();
+        let mut ctx = Ctx::new(FxMode::Events, t0);
+        render(&mut d, &ctx);
+        assert!(!d.animating());
+        ctx.cues.push(crate::topology::Cue::Denied("is-malicious".into()));
+        d.update(&mut ctx, &Msg::Tick(t0));
+        assert!(d.animating());
+        ctx.cues.clear();
+        render(&mut d, &ctx);
+        ctx.now = t0 + std::time::Duration::from_secs(1);
+        render(&mut d, &ctx);
+        assert!(!d.animating());
     }
 }

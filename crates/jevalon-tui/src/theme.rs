@@ -11,6 +11,7 @@ pub const FAILED: Color = Color::LightRed;
 pub const IDLE: Color = Color::DarkGray;
 pub const ACCENT: Color = Color::Cyan;
 pub const TEXT: Color = Color::Gray;
+pub const BACKDROP: Color = Color::Black;
 
 pub fn verdict(v: Verdict) -> Style {
     Style::new().fg(match v {
