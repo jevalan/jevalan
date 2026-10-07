@@ -44,7 +44,7 @@ cliente ─HTTP─▶ jevalon-daemon ─┬─ /{backend}/v1/systemone ──ree
 - `jevalon-flow` no conoce la red. `Ask` recibe `(backend, model, state, question)` y devuelve la respuesta tipada o un error; el daemon lo implementa con `reqwest`, los tests con un fake.
 - La TUI sigue recibiendo eventos por `mpsc::Receiver<Event>`; la fuente es el generador falso o un hilo que lee el WebSocket del daemon (`tungstenite`, síncrono).
 - `jevalon tui` **no** arranca el daemon: son dos procesos.
-- Dependencias nuevas permitidas: `tokio`, `axum` (con `ws`), `reqwest` (rustls), `serde_yaml`, `tungstenite`, `notify` (vigilar `flows/`). Se suman a las del plan anterior (`serde`, `serde_json`, `ratatui`, `rataflow`, `tachyonfx`, `clap`, `insta`).
+- Dependencias nuevas permitidas: `tokio`, `axum` (con `ws`), `reqwest` (rustls), `serde_yaml`, `tungstenite`, `notify` (vigilar `flows/`); solo para tests: `tokio-tungstenite`, `futures-util`. Se suman a las del plan anterior (`serde`, `serde_json`, `ratatui`, `rataflow`, `tachyonfx`, `clap`, `insta`).
 
 ## 3. Flujos
 
@@ -162,6 +162,8 @@ Validación al arrancar: falla rápido si `default_backend` no existe, si una `u
 |---|---|
 | `POST /{backend}/v1/systemone` | Reenvía el body **byte a byte** a `backends.<backend>.url + /v1/systemone`; añade `Authorization: Bearer <key>` si hay `api_key_env`; devuelve status y body del backend sin tocar. Solo lee `model` del body para telemetría |
 | `POST /v1/systemone` | Igual, contra `default_backend` |
+
+El cliente puede identificarse con la cabecera `X-Jevalon-Client` (en passthrough; en `decide` va en el body); sin ella, `client = "unknown"`. Nombres de backend válidos: `[a-z0-9-]+`, distintos de `v1`.
 | `POST /v1/decide/{flow}` | Sección 3.5 |
 | `GET /v1/flows` | Definición completa de cada flujo cargado (nodos, tipos, puertos, backend, modelo, salidas) y lista de inválidos con motivo |
 | `GET /events` | WebSocket; un mensaje JSON por evento |
@@ -201,7 +203,7 @@ Sobre sin cambios salvo la versión: `{ v: 2, id, ts, trace_id, seq, source, kin
 | `NODE_END` | `flow`, `node`, `answer`, `confidence`, `port` |
 | `DECISION_MADE` | `flow`, `outcome`, `path_len`, `duration_ms` |
 | `PASSTHROUGH_DONE` | `backend`, `model`, `status`, `duration_ms` |
-| `FLOW_LOADED` | `flow`, `nodes` |
+| `FLOW_LOADED` | `flow`, `nodes`, `definition` (el flujo validado en JSON) |
 | `FLOW_INVALID` | `flow`, `reason` |
 | `FLOW_REMOVED` | `flow` |
 | `ERROR` | `stage`, `message` |
@@ -211,6 +213,7 @@ Sobre sin cambios salvo la versión: `{ v: 2, id, ts, trace_id, seq, source, kin
 - En passthrough no se parsean las preguntas: solo `REQUEST_RECEIVED`, `BACKEND_REQUEST` (con `questions` contado si el JSON lo permite, 0 si no), `BACKEND_RESPONSE` y `PASSTHROUGH_DONE`.
 - Desaparecen `HOOK_START`, `HOOK_END`, `ROUTED`, `CONFIDENCE_SCORE`, `ENGINE_REQUEST`, `ENGINE_RESPONSE`.
 - `schema/` se regenera desde el crate.
+- Al abrirse una conexión a `/events`, el daemon envía primero un `FLOW_LOADED` por cada flujo cargado, con `trace_id = flow:<nombre>:<versión>` y `seq = 1`; así la TUI conoce los flujos sin otra petición y una reconexión no duplica nada (la TUI descarta `(trace_id, seq)` ya vistos).
 
 ## 6. TUI
 
@@ -233,7 +236,7 @@ Métricas: req/s, reparto de `outcome`s, latencia por backend, errores. Feed: `h
 - Nodos: caja con `tipo · nombre` y `backend · modelo`; muestra la última respuesta y su confianza.
 - Salidas: caja pequeña con el `outcome`, coloreada por el tema.
 - Aristas etiquetadas con su puerto y un contador de recorridos; los paquetes viajan por las aristas realmente tomadas (`NODE_END.port`).
-- Fuente de la estructura: `GET /v1/flows` al conectar y en cada `FLOW_LOADED`/`FLOW_REMOVED`.
+- Fuente de la estructura: el campo `definition` de `FLOW_LOADED` (reenviado al conectar) y `FLOW_REMOVED`. La TUI no hace peticiones HTTP.
 
 ### 6.3 Pantalla de traza
 
