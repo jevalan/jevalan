@@ -74,6 +74,23 @@ pub enum EventKind {
     },
 }
 
+impl EventKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::RequestReceived { .. } => "REQUEST_RECEIVED",
+            Self::HookStart { .. } => "HOOK_START",
+            Self::Routed { .. } => "ROUTED",
+            Self::ConfidenceScore { .. } => "CONFIDENCE_SCORE",
+            Self::HookEnd { .. } => "HOOK_END",
+            Self::EngineRequest { .. } => "ENGINE_REQUEST",
+            Self::EngineResponse { .. } => "ENGINE_RESPONSE",
+            Self::DecisionMade { .. } => "DECISION_MADE",
+            Self::Error { .. } => "ERROR",
+            Self::Lagged { .. } => "LAGGED",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +173,15 @@ mod tests {
     fn malformed_payload_fails_to_deserialize() {
         let raw = r#"{"v":1,"id":"a","ts":"x","trace_id":"t","seq":1,"type":"LAGGED","source":"s","payload":{"dropped":"many"}}"#;
         assert!(serde_json::from_str::<Event>(raw).is_err());
+    }
+
+    #[test]
+    fn name_matches_the_json_type() {
+        for file in FIXTURES {
+            let raw = fixture(file);
+            let event: Event = serde_json::from_str(&raw).unwrap();
+            let json: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(event.kind.name(), json["type"]);
+        }
     }
 }

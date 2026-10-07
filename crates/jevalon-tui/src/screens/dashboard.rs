@@ -1,6 +1,7 @@
 //! Pantalla principal: topología, métricas y feed de decisiones.
 
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
+use crate::screens::trace::TraceScreen;
 use crate::theme;
 use crate::widgets::topology::TopologyView;
 use crate::widgets::{feed, metrics};
@@ -121,7 +122,12 @@ impl Screen for Dashboard {
                         }
                     }
                     KeyCode::Enter => {
-                        // Task 11 adds TraceScreen push; for now, leave it with no effect.
+                        let decisions: Vec<_> = ctx.store.decisions().collect();
+                        if decision_count > 0 && self.feed_selected < decisions.len()
+                            && let Some(decision) = decisions.get(self.feed_selected)
+                        {
+                            return Some(Nav::Push(Box::new(TraceScreen::new(decision.trace_id.clone()))));
+                        }
                     }
                     _ => {}
                 }
@@ -281,5 +287,19 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
         term.draw(|f| d.draw(&ctx, f, f.area())).unwrap();
         insta::assert_snapshot!(term.backend().to_string());
+    }
+
+    #[test]
+    fn enter_opens_the_trace_and_esc_returns() {
+        let now = Instant::now();
+        let mut app = crate::app::App::new(Box::new(Dashboard::new()), FxMode::Events, now);
+        for (_, e) in crate::fake::trace(&mut crate::fake::Rng::new(2), "t1", "crush", None) {
+            app.update(Msg::Event(e));
+        }
+        app.update(Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
+        app.update(Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        assert_eq!(app.depth(), 2);
+        app.update(Msg::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert_eq!(app.depth(), 1);
     }
 }
