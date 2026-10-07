@@ -182,12 +182,12 @@ Mismo JSON que el daemon Go (envelope v1):
 
 | Evento | Efecto en el modelo | `Cue` |
 |---|---|---|
-| `REQUEST_RECEIVED` | crea o reactiva el cliente; paquete cliente → primer hook | `ClientJoined{name}` si es nuevo |
-| `HOOK_END` con `deny` | paquete `Denied` que termina en ese hook | `Denied{hook}` |
+| `REQUEST_RECEIVED` | crea o reactiva el cliente; paquete cliente → hub | `ClientJoined{name}` si es nuevo |
+| `HOOK_END` con `deny` | sin paquete (el veredicto vuelve con `DECISION_MADE`) | `Denied{hook}` |
 | `HOOK_END` otro | paquete hook → hook siguiente (si lo hay) | — |
 | `ENGINE_REQUEST` | crea la arista si no existe; paquete hook → motor | — |
 | `ENGINE_RESPONSE` | paquete motor → hook (`Failed` si `ok=false`); motor `Down` si falla, `Up` si `ok` | `EngineDown{name}` al pasar de `Up` a `Down` |
-| `DECISION_MADE` | paquete hook final (`stops_at` o el último) → cliente, con estado según el veredicto | — |
+| `DECISION_MADE` | paquete hub → cliente, con estado según el veredicto | — |
 | `ERROR` | — | `Error{stage}` |
 | resto | — | — |
 
