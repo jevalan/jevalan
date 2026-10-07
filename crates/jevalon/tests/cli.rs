@@ -17,3 +17,18 @@ fn unknown_fx_mode_is_rejected() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("fx desconocido"));
 }
+
+#[test]
+fn serve_with_bad_config_exits_2() {
+    let path = std::env::temp_dir().join(format!("jevalon-cli-{}.yaml", std::process::id()));
+    std::fs::write(
+        &path,
+        "default_backend: inexistente
+",
+    )
+    .unwrap();
+    let out = jevalon(&["serve", "--config", path.to_str().unwrap()]);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("inexistente"));
+}

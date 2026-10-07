@@ -1148,7 +1148,9 @@ name = "jevalon"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "jevalon-daemon",
  "jevalon-tui",
+ "tokio",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@
 pub mod auth;
 pub mod bus;
 pub mod config;
+pub mod decide;
+pub mod flows;
 pub mod proxy;
 pub mod ws;
 
@@ -12,6 +14,7 @@ use axum::middleware;
 use axum::routing::{get, post};
 use bus::Bus;
 use config::Config;
+use flows::Registry;
 use std::sync::Arc;
 
 const BODY_LIMIT: usize = 64 * 1024;
@@ -22,11 +25,23 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub bus: Bus,
     pub http: reqwest::Client,
+    pub flows: Arc<Registry>,
 }
 
 impl AppState {
     pub fn new(cfg: Config) -> Self {
-        Self { cfg: Arc::new(cfg), bus: Bus::new(BUS_CAPACITY), http: reqwest::Client::new() }
+        Self {
+            cfg: Arc::new(cfg),
+            bus: Bus::new(BUS_CAPACITY),
+            http: reqwest::Client::new(),
+            flows: Arc::new(Registry::new()),
+        }
+    }
+
+    /// Carga `flows_dir` y vigila los cambios mientras viva el vigilante devuelto.
+    pub fn load_flows(&self) -> notify::Result<notify::RecommendedWatcher> {
+        self.flows.load_dir(&self.cfg.flows_dir, &self.cfg, &self.bus);
+        self.flows.clone().watch(self.cfg.clone(), self.bus.clone())
     }
 }
 
@@ -34,6 +49,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/{backend}/v1/systemone", post(proxy::named))
         .route("/v1/systemone", post(proxy::default))
+        .route("/v1/decide/{flow}", post(decide::decide))
+        .route("/v1/flows", get(decide::flows))
         .route("/events", get(ws::events))
         .route("/healthz", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -43,7 +60,11 @@ pub fn router(state: AppState) -> Router {
 
 pub async fn serve(cfg: Config) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
-    axum::serve(listener, router(AppState::new(cfg)))
+    let addr = listener.local_addr()?;
+    let state = AppState::new(cfg);
+    let _watcher = state.load_flows().map_err(|e| eprintln!("sin recarga en caliente: {e}")).ok();
+    println!("jevalon escuchando en http://{addr}");
+    axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

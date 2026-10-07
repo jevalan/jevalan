@@ -5,5 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+jevalon-daemon = { path = "../jevalon-daemon" }
 jevalon-tui = { path = "../jevalon-tui" }
 clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

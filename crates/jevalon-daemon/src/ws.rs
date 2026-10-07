@@ -36,9 +36,13 @@ async fn pump(mut socket: WebSocket, state: AppState, mut rx: Receiver<Event>) {
     }
 }
 
-/// Gancho de la Tarea 6: aquí se reproducirán los `FLOW_LOADED` vigentes al conectar.
-/// Devuelve `false` si el cliente ya no está.
-async fn send_initial(_socket: &mut WebSocket, _state: &AppState) -> bool {
+/// Reproduce los `FLOW_LOADED` vigentes; devuelve `false` si el cliente ya no está.
+async fn send_initial(socket: &mut WebSocket, state: &AppState) -> bool {
+    for event in state.flows.loaded_events() {
+        if !send(socket, &event).await {
+            return false;
+        }
+    }
     true
 }
 
