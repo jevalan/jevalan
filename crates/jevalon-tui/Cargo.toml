@@ -9,6 +9,7 @@ ratatui = "0.30"
 rataflow = "0.1"
 tachyonfx = "0.25"
 jevalon-events.workspace = true
+jevalon-flow = { path = "../jevalon-flow" }
 
 [dev-dependencies]
 insta = "1"
