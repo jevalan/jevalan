@@ -1,5 +1,7 @@
 //! Contrato de eventos de jevalon (envelope v1); su JSON coincide con el del daemon Go.
 
+pub mod v2;
+
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 1;
