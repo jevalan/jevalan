@@ -2,9 +2,10 @@
 
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
+use crate::widgets::topology::TopologyView;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEventKind};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
@@ -25,11 +26,13 @@ pub enum Focus {
 
 pub struct Dashboard {
     pub focus: Focus,
+    topo_view: TopologyView,
+    topo_area: Rect,
 }
 
 impl Dashboard {
     pub fn new() -> Self {
-        Self { focus: Focus::Topology }
+        Self { focus: Focus::Topology, topo_view: TopologyView::new(), topo_area: Rect::default() }
     }
 }
 
@@ -92,14 +95,20 @@ fn panel(title: &str, focused: bool) -> Block<'static> {
 
 impl Screen for Dashboard {
     fn update(&mut self, _ctx: &mut Ctx, msg: &Msg) -> Option<Nav> {
-        if let Msg::Key(k) = msg
-            && k.kind == KeyEventKind::Press
-            && k.code == KeyCode::Tab
-        {
-            self.focus = match self.focus {
-                Focus::Topology => Focus::Feed,
-                Focus::Feed => Focus::Topology,
-            };
+        match msg {
+            Msg::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Tab => {
+                self.focus = match self.focus {
+                    Focus::Topology => Focus::Feed,
+                    Focus::Feed => Focus::Topology,
+                };
+            }
+            Msg::Key(_) if self.focus == Focus::Topology => {
+                self.topo_view.handle(msg, self.topo_area);
+            }
+            Msg::Mouse(m) if self.topo_area.contains((m.column, m.row).into()) => {
+                self.topo_view.handle(msg, self.topo_area);
+            }
+            _ => {}
         }
         None
     }
@@ -107,7 +116,18 @@ impl Screen for Dashboard {
     fn draw(&mut self, ctx: &Ctx, f: &mut Frame, area: Rect) {
         let [head, topo, metrics, feed, foot] = areas(area);
         f.render_widget(Paragraph::new(header(ctx)), head);
-        f.render_widget(panel("Topología", self.focus == Focus::Topology), topo);
+        let block = panel("Topología", self.focus == Focus::Topology);
+        let inner = block.inner(topo);
+        f.render_widget(block, topo);
+        self.topo_area = inner;
+        self.topo_view.render(&ctx.topo, ctx.now, ctx.fx, inner, f.buffer_mut());
+        if !ctx.topo.has_live_packets() && ctx.topo.visible_clients().is_empty() {
+            let row = Rect::new(inner.x, inner.y + inner.height / 2, inner.width, 1.min(inner.height));
+            f.render_widget(
+                Paragraph::new("esperando consultas…").style(theme::dim()).alignment(Alignment::Center),
+                row,
+            );
+        }
         f.render_widget(panel("Métricas", false), metrics);
         f.render_widget(panel("Decisiones", self.focus == Focus::Feed), feed);
         f.render_widget(Paragraph::new(footer(&KEYS[..1])), foot);

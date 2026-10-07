@@ -1,0 +1,559 @@
+//! Dibujo de la topología sobre rataflow.
+
+use crate::fx::FxMode;
+use crate::screen::Msg;
+use crate::theme;
+use crate::topology::{ClientState, EngineState, NodeId, Placed, Topology, layout, progress};
+use crate::widgets::geometry::point_along;
+use rataflow::{
+    Edge, EdgeContent, EdgePathContext, EdgeRenderContext, EdgeStyle, Flow, Handle, HandlePosition, Node, NodeContent,
+    NodeRenderContext, Path, Position, Viewport,
+};
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Span;
+use ratatui::widgets::{Block, Paragraph, Widget};
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// Paso de las flechas, en celdas.
+const PAN_STEP: f64 = 2.0;
+/// Separación entre los puntos de la estela, en fracción de arista.
+const TRAIL_STEP: f64 = 0.05;
+
+/// Clave estable de un nodo en rataflow: "client:crush", "overflow", "hub", "hook:x", "engine:x".
+fn key(id: &NodeId) -> String {
+    match id {
+        NodeId::Client(n) => format!("client:{n}"),
+        NodeId::Overflow => "overflow".into(),
+        NodeId::Hub => "hub".into(),
+        NodeId::Hook(n) => format!("hook:{n}"),
+        NodeId::Engine(n) => format!("engine:{n}"),
+    }
+}
+
+fn edge_id(from: &NodeId, to: &NodeId) -> String {
+    format!("{}->{}", key(from), key(to))
+}
+
+#[derive(Debug)]
+struct NodeBox {
+    label: String,
+    style: Style,
+    /// El hub lleva la etiqueta como título del marco, para no pisar a sus hooks.
+    titled: bool,
+}
+
+impl NodeContent for NodeBox {
+    fn render(&self, ctx: &NodeRenderContext, buf: &mut Buffer) {
+        let area = ctx.area;
+        let border = if ctx.selected { theme::accent().add_modifier(Modifier::BOLD) } else { self.style };
+        if area.height < 3 || area.width < 3 {
+            Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(area, buf);
+            return;
+        }
+        let mut block = Block::bordered().border_style(border);
+        if self.titled {
+            block = block.title(Span::styled(self.label.as_str(), self.style));
+        }
+        let inner = block.inner(area);
+        block.render(area, buf);
+        if !self.titled {
+            Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(inner, buf);
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct PacketEdge {
+    /// (progreso 0..=1 en el sentido de la arista, +1 si viaja a favor y -1 si en contra, estilo)
+    packets: Vec<(f64, f64, Style)>,
+    trail: bool,
+}
+
+impl PacketEdge {
+    fn put(ctx: &EdgeRenderContext, points: &[(f64, f64)], t: f64, symbol: &str, style: Style, buf: &mut Buffer) {
+        let Some((wx, wy)) = point_along(points, t) else { return };
+        let (x, y) = ctx.world_to_terminal(Position::new(wx, wy));
+        if ctx.is_in_bounds(x, y) && x >= 0 && y >= 0 && buf.area.contains((x as u16, y as u16).into()) {
+            buf[(x as u16, y as u16)].set_symbol(symbol).set_style(style);
+        }
+    }
+}
+
+impl EdgeContent for PacketEdge {
+    fn compute_path(&self, ctx: &EdgePathContext) -> Path {
+        Path::straight_with_direction(ctx.from, ctx.to, ctx.source_position, ctx.target_position)
+    }
+
+    fn render(&self, ctx: &EdgeRenderContext, buf: &mut Buffer) {
+        ctx.render_path(&EdgeStyle::braille().with_no_markers().with_stroke_style(theme::dim()), None, buf);
+        let points: Vec<(f64, f64)> = ctx.path.points.iter().map(|p| (p.x, p.y)).collect();
+        if self.trail {
+            for (t, dir, style) in &self.packets {
+                for k in 1..=2 {
+                    let behind = (t - dir * TRAIL_STEP * f64::from(k)).clamp(0.0, 1.0);
+                    Self::put(ctx, &points, behind, "·", style.add_modifier(Modifier::DIM), buf);
+                }
+            }
+        }
+        for (t, _, style) in &self.packets {
+            Self::put(ctx, &points, *t, "●", *style, buf);
+        }
+    }
+}
+
+/// Posición de un nodo en el mundo de rataflow: los hooks son relativos al hub.
+fn world_position(id: &NodeId, p: Placed, hub: Option<Placed>) -> (f64, f64) {
+    match (id, hub) {
+        (NodeId::Hook(_), Some(h)) => (f64::from(p.x) - f64::from(h.x), f64::from(p.y) - f64::from(h.y)),
+        _ => (f64::from(p.x), f64::from(p.y)),
+    }
+}
+
+/// Un nodo sin asas visibles ni interactivas: aquí nada se conecta ni se arrastra.
+fn new_node(id: &NodeId, p: Placed, hub: Option<Placed>) -> Node<NodeBox> {
+    let handles = vec![
+        Handle::source(HandlePosition::Right).with_id("right"),
+        Handle::source(HandlePosition::Bottom).with_id("bottom"),
+        Handle::target(HandlePosition::Left).with_id("left"),
+        Handle::target(HandlePosition::Top).with_id("top"),
+    ]
+    .into_iter()
+    .map(|h| h.with_hidden(true).with_connectable(false))
+    .collect();
+    let content = NodeBox { label: String::new(), style: theme::text(), titled: false };
+    let mut node = Node::new(key(id), world_position(id, p, hub), (f64::from(p.w), f64::from(p.h)), content)
+        .with_handles(handles)
+        .with_draggable(false)
+        .with_deletable(false)
+        .with_connectable(false)
+        .with_resizable(false);
+    if matches!(id, NodeId::Hook(_)) {
+        node = node.with_parent("hub");
+    }
+    if *id == NodeId::Hub {
+        node = node.with_opaque(false);
+    }
+    node
+}
+
+pub struct TopologyView {
+    flow: Flow<NodeBox, PacketEdge>,
+    selected: Option<NodeId>,
+    boxes: BTreeMap<NodeId, Rect>,
+    last_layout: Vec<(NodeId, Placed)>,
+    drag_from: Option<(u16, u16)>,
+}
+
+impl Default for TopologyView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TopologyView {
+    pub fn new() -> Self {
+        Self { flow: Flow::new(), selected: None, boxes: BTreeMap::new(), last_layout: Vec::new(), drag_from: None }
+    }
+
+    pub fn selected(&self) -> Option<&NodeId> {
+        self.selected.as_ref()
+    }
+
+    /// Caja en pantalla de un nodo según el último `render`.
+    pub fn node_area(&self, id: &NodeId) -> Option<Rect> {
+        self.boxes.get(id).copied()
+    }
+
+    /// Dibuja la topología en `area`. Con `fx == FxMode::Full`, cada paquete deja una estela de dos `·` tenues.
+    pub fn render(&mut self, topo: &Topology, now: Instant, fx: FxMode, area: Rect, buf: &mut Buffer) {
+        let placed = layout(topo, area.width, area.height);
+        self.sync_nodes(&placed);
+        self.sync_content(topo, now);
+        self.sync_edges(topo, &placed);
+        self.sync_packets(topo, now, fx);
+        if let Some(sel) = self.selected.clone() {
+            if self.last_layout.iter().any(|(id, _)| *id == sel) {
+                self.flow.select_node(&key(&sel));
+            } else {
+                self.selected = None;
+                self.flow.clear_selection();
+            }
+        }
+        (&mut self.flow).render(area, buf);
+        self.boxes =
+            self.last_layout.iter().filter_map(|(id, _)| Some((id.clone(), self.screen_box(id, area)?))).collect();
+    }
+
+    fn screen_box(&self, id: &NodeId, area: Rect) -> Option<Rect> {
+        let (l, t, r, b) = self.flow.node_terminal_rect(&key(id))?;
+        let (l, t) = (l.max(i32::from(area.left())), t.max(i32::from(area.top())));
+        let (r, b) = (r.min(i32::from(area.right())), b.min(i32::from(area.bottom())));
+        (r > l && b > t).then(|| Rect::new(l as u16, t as u16, (r - l) as u16, (b - t) as u16))
+    }
+
+    fn sync_nodes(&mut self, placed: &[(NodeId, Placed)]) {
+        for (id, _) in &self.last_layout {
+            if !placed.iter().any(|(n, _)| n == id) {
+                self.flow.remove_node(&key(id));
+            }
+        }
+        let hub = placed.iter().find(|(id, _)| *id == NodeId::Hub).map(|(_, p)| *p);
+        for (id, p) in placed {
+            if self.flow.node(&key(id)).is_none() {
+                let _ = self.flow.add_node(new_node(id, *p, hub));
+            }
+        }
+        if self.last_layout != placed {
+            for (id, p) in placed {
+                let k = key(id);
+                self.flow.set_node_dimensions(&k, f64::from(p.w), f64::from(p.h));
+                self.flow.set_node_positions([(k, world_position(id, *p, hub))]);
+            }
+            self.last_layout = placed.to_vec();
+        }
+    }
+
+    fn sync_content(&mut self, topo: &Topology, now: Instant) {
+        let engines: BTreeMap<&str, EngineState> = topo.engines().collect();
+        for (id, _) in &self.last_layout {
+            let (label, style, titled) = match id {
+                NodeId::Client(name) => {
+                    let idle = topo.client_state(name, now) == Some(ClientState::Idle);
+                    (name.clone(), if idle { theme::dim() } else { theme::text() }, false)
+                }
+                NodeId::Overflow => (format!("+{}", topo.overflow()), theme::text(), false),
+                NodeId::Hub => ("jevalon".into(), theme::text(), true),
+                NodeId::Hook(name) => (name.clone(), theme::text(), false),
+                NodeId::Engine(name) => match engines.get(name.as_str()) {
+                    Some(EngineState::Down) => (format!("{name} ✖ down"), theme::error(), false),
+                    _ => (format!("{name} ● up"), theme::text(), false),
+                },
+            };
+            if let Some(c) = self.flow.node_content_mut(&key(id)) {
+                *c = NodeBox { label, style, titled };
+            }
+        }
+    }
+
+    fn sync_edges(&mut self, topo: &Topology, placed: &[(NodeId, Placed)]) {
+        use HandlePosition::{Bottom, Left, Right, Top};
+        let has = |id: &NodeId| placed.iter().any(|(n, _)| n == id);
+        let mut wanted: Vec<(NodeId, NodeId, HandlePosition, HandlePosition)> = Vec::new();
+        for (id, _) in placed {
+            if matches!(id, NodeId::Client(_) | NodeId::Overflow) {
+                wanted.push((id.clone(), NodeId::Hub, Right, Left));
+            }
+        }
+        for pair in topo.hooks().windows(2) {
+            wanted.push((NodeId::Hook(pair[0].clone()), NodeId::Hook(pair[1].clone()), Right, Left));
+        }
+        for (hook, engine) in topo.engine_edges() {
+            wanted.push((NodeId::Hook(hook.into()), NodeId::Engine(engine.into()), Bottom, Top));
+        }
+        wanted.retain(|(a, b, ..)| has(a) && has(b));
+        let wanted_ids: Vec<String> = wanted.iter().map(|(a, b, ..)| edge_id(a, b)).collect();
+        let stale: Vec<String> =
+            self.flow.edges().iter().map(|e| e.id.clone()).filter(|id| !wanted_ids.contains(id)).collect();
+        for id in stale {
+            self.flow.remove_edge(&id);
+        }
+        for (a, b, from_side, to_side) in wanted {
+            let id = edge_id(&a, &b);
+            if self.flow.edge(&id).is_none() {
+                let edge = Edge::new(id, key(&a), key(&b))
+                    .with_source_side(from_side)
+                    .with_target_side(to_side)
+                    .with_selectable(false)
+                    .with_deletable(false);
+                let _ = self.flow.add_edge(edge);
+            }
+        }
+    }
+
+    fn sync_packets(&mut self, topo: &Topology, now: Instant, fx: FxMode) {
+        for (_, content) in self.flow.edges_content_mut() {
+            content.packets.clear();
+            content.trail = fx == FxMode::Full;
+        }
+        for p in topo.packets() {
+            let (from, to) = (topo.display(&p.from), topo.display(&p.to));
+            let t = progress(p, now);
+            let style = theme::packet(p.status);
+            let (id, t, dir) = if self.flow.edge(&edge_id(&from, &to)).is_some() {
+                (edge_id(&from, &to), t, 1.0)
+            } else if self.flow.edge(&edge_id(&to, &from)).is_some() {
+                (edge_id(&to, &from), 1.0 - t, -1.0)
+            } else {
+                continue;
+            };
+            if let Some(c) = self.flow.edge_content_mut(&id) {
+                c.packets.push((t, dir, style));
+            }
+        }
+    }
+
+    /// Pan/zoom/ajustar/seleccionar. Devuelve `true` si la vista cambió.
+    pub fn handle(&mut self, msg: &Msg, area: Rect) -> bool {
+        match msg {
+            Msg::Key(k) if matches!(k.kind, KeyEventKind::Press | KeyEventKind::Repeat) => self.handle_key(k.code),
+            Msg::Mouse(m) => {
+                let at = (m.column, m.row).into();
+                let inside = area.contains(at);
+                match m.kind {
+                    MouseEventKind::Down(MouseButton::Left) if inside => {
+                        self.drag_from = Some((m.column, m.row));
+                        let hit = self
+                            .last_layout
+                            .iter()
+                            .rev()
+                            .map(|(id, _)| id)
+                            .find(|id| self.boxes.get(id).is_some_and(|b| b.contains(at)))
+                            .cloned();
+                        self.select(hit)
+                    }
+                    MouseEventKind::Drag(MouseButton::Left) => match self.drag_from.replace((m.column, m.row)) {
+                        Some((x, y)) => {
+                            self.flow.pan(f64::from(m.column) - f64::from(x), f64::from(m.row) - f64::from(y));
+                            true
+                        }
+                        None => false,
+                    },
+                    MouseEventKind::Up(MouseButton::Left) => {
+                        self.drag_from = None;
+                        false
+                    }
+                    MouseEventKind::ScrollUp if inside => {
+                        self.flow.zoom_in();
+                        true
+                    }
+                    MouseEventKind::ScrollDown if inside => {
+                        self.flow.zoom_out();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Left | KeyCode::Char('h') => self.flow.pan(PAN_STEP, 0.0),
+            KeyCode::Right | KeyCode::Char('l') => self.flow.pan(-PAN_STEP, 0.0),
+            KeyCode::Up | KeyCode::Char('k') => self.flow.pan(0.0, 1.0),
+            KeyCode::Down | KeyCode::Char('j') => self.flow.pan(0.0, -1.0),
+            KeyCode::Char('+' | '=') => self.flow.zoom_in(),
+            KeyCode::Char('-') => self.flow.zoom_out(),
+            // El layout ya se calcula para caber en el área: ajustar es volver a la vista neutra.
+            KeyCode::Char('0') => self.flow.viewport = Viewport::default_view(),
+            KeyCode::Char('n') => return self.step_selection(1),
+            KeyCode::Char('N') => return self.step_selection(-1),
+            _ => return false,
+        }
+        true
+    }
+
+    fn step_selection(&mut self, delta: isize) -> bool {
+        let n = self.last_layout.len() as isize;
+        if n == 0 {
+            return false;
+        }
+        let current = self.selected.as_ref().and_then(|s| self.last_layout.iter().position(|(id, _)| id == s));
+        let next = match current {
+            Some(i) => (i as isize + delta).rem_euclid(n),
+            None if delta > 0 => 0,
+            None => n - 1,
+        };
+        let id = self.last_layout[next as usize].0.clone();
+        self.select(Some(id))
+    }
+
+    fn select(&mut self, id: Option<NodeId>) -> bool {
+        match &id {
+            Some(id) => self.flow.select_node(&key(id)),
+            None => self.flow.clear_selection(),
+        }
+        let changed = self.selected != id;
+        self.selected = id;
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{ENGINES, HOOKS};
+    use crate::topology::{NodeId, PACKET_TTL, Topology};
+    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use ratatui::buffer::Buffer;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Rect;
+    use std::time::Instant;
+
+    fn req(trace: &str, client: &str) -> Event {
+        Event {
+            v: SCHEMA_VERSION,
+            id: trace.into(),
+            ts: String::new(),
+            trace_id: trace.into(),
+            seq: 1,
+            source: "test".into(),
+            kind: EventKind::RequestReceived { endpoint: "/".into(), client: client.into() },
+        }
+    }
+
+    fn text(buf: &Buffer, area: Rect) -> String {
+        let mut s = String::new();
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                s.push_str(buf[(x, y)].symbol());
+            }
+            s.push('\n');
+        }
+        s
+    }
+
+    #[test]
+    fn draws_nodes_and_a_packet_in_flight() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        let mut view = TopologyView::new();
+        view.render(&topo, now + PACKET_TTL / 2, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        for label in ["crush", "jevalon", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
+            assert!(out.contains(label), "falta {label:?} en\n{out}");
+        }
+        let boxes: Vec<Rect> =
+            [NodeId::Client("crush".into()), NodeId::Hub, NodeId::Engine("jev".into()), NodeId::Engine("laya".into())]
+                .iter()
+                .map(|id| view.node_area(id).expect("caja del nodo"))
+                .collect();
+        let packet_cells = (area.top()..area.bottom())
+            .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                buf[(x, y)].symbol() == "●"
+                    && buf[(x, y)].fg == crate::theme::ALLOW
+                    && !boxes.iter().any(|b| b.contains((x, y).into()))
+            })
+            .count();
+        assert!(packet_cells >= 1, "ningún ● verde fuera de las cajas en\n{out}");
+    }
+
+    #[test]
+    fn long_names_never_draw_outside_the_area() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", &"x".repeat(48)), now);
+        let full = Rect::new(0, 0, 120, 30);
+        let area = Rect::new(10, 5, 90, 16);
+        let mut buf = Buffer::empty(full);
+        TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
+        for y in full.top()..full.bottom() {
+            for x in full.left()..full.right() {
+                if !area.contains((x, y).into()) {
+                    assert_eq!(buf[(x, y)].symbol(), " ", "celda pintada fuera del área en ({x},{y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packet_to_a_departed_client_does_not_panic() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "cron"), now);
+        topo.tick(now + crate::topology::CLIENT_GONE);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now + crate::topology::CLIENT_GONE, FxMode::Events, area, &mut buf);
+    }
+
+    #[test]
+    fn n_cycles_selection_in_layout_order() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut view = TopologyView::new();
+        let mut buf = Buffer::empty(area);
+        view.render(&topo, now, FxMode::Events, area, &mut buf);
+        let n = Msg::Key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(view.handle(&n, area));
+        assert_eq!(view.selected(), Some(&NodeId::Client("crush".into())));
+        view.handle(&n, area);
+        assert_eq!(view.selected(), Some(&NodeId::Hub));
+        assert!(view.node_area(&NodeId::Hub).is_some());
+    }
+
+    #[test]
+    fn snapshot_with_traffic() {
+        let t0 = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut rng = crate::fake::Rng::new(3);
+        for (i, client) in ["crush", "vscode", "cli"].iter().enumerate() {
+            for (offset, e) in crate::fake::trace(&mut rng, &format!("t{i}"), client, None) {
+                topo.reduce(&e, t0 + offset);
+            }
+        }
+        let area = Rect::new(0, 0, 100, 18);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, t0 + PACKET_TTL / 3, FxMode::Events, area, &mut buf);
+        insta::assert_snapshot!(text(&buf, area));
+    }
+
+    #[test]
+    fn idle_topology_draws_no_connection_handles() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now + PACKET_TTL * 2, FxMode::Events, area, &mut buf);
+        let dots = text(&buf, area).matches('●').count();
+        assert_eq!(dots, ENGINES.len(), "solo deben quedar los ● de las etiquetas de los motores");
+    }
+
+    #[test]
+    fn full_fx_leaves_a_trail_behind_packets() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let area = Rect::new(0, 0, 100, 20);
+        let at = now + PACKET_TTL / 2;
+        let count = |fx| {
+            let mut buf = Buffer::empty(area);
+            TopologyView::new().render(&topo, at, fx, area, &mut buf);
+            text(&buf, area).matches('·').count()
+        };
+        assert_eq!(count(FxMode::Events), 0);
+        assert!(count(FxMode::Full) >= 1);
+    }
+
+    #[test]
+    fn click_selects_the_node_under_the_pointer() {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut view = TopologyView::new();
+        view.render(&topo, now, FxMode::Events, area, &mut Buffer::empty(area));
+        let b = view.node_area(&NodeId::Hook("jev-belay".into())).expect("caja");
+        let click = Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: b.x + 1,
+            row: b.y + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(view.handle(&click, area));
+        assert_eq!(view.selected(), Some(&NodeId::Hook("jev-belay".into())));
+    }
+}
