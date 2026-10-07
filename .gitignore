@@ -20,3 +20,6 @@ web/node_modules/
 config.local.yaml
 .env
 .env.*
+
+# Rust
+/target
