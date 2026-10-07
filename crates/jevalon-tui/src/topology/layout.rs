@@ -1,0 +1,164 @@
+use super::model::{NodeId, Topology};
+
+/// Caja de un nodo en celdas, relativa al área de la topología.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+const CLIENT_W: u16 = 14;
+const ENGINE_W: u16 = 14;
+const HOOK_MAX_W: u16 = 20;
+const HUB_X: u16 = CLIENT_W + 4;
+const HUB_H: u16 = 5;
+const ENGINE_GAP: u16 = 2;
+const BOX_H: u16 = 3;
+
+/// Posiciones fijas: clientes en columna a la izquierda, hub con los hooks en fila,
+/// motores debajo del hub. Pensado para áreas de al menos 60×10; más pequeñas no
+/// entran en pánico, pero pueden solapar.
+pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
+    let mut out = Vec::new();
+
+    let mut slots: Vec<NodeId> = t.visible_clients().iter().map(|c| NodeId::Client(c.clone())).collect();
+    if t.overflow() > 0 {
+        slots.push(NodeId::Overflow);
+    }
+    let n = slots.len() as u16;
+    if n > 0 {
+        let h = if n * BOX_H <= height { BOX_H } else { 1 };
+        let gap = height.saturating_sub(n * h) / (n + 1);
+        for (i, id) in slots.into_iter().enumerate() {
+            let y = gap + i as u16 * (h + gap);
+            out.push((id, Placed { x: 0, y, w: CLIENT_W.min(width), h }));
+        }
+    }
+
+    let hub_w = width.saturating_sub(HUB_X + 1);
+    let hub_y = height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2;
+    out.push((NodeId::Hub, Placed { x: HUB_X, y: hub_y, w: hub_w, h: HUB_H }));
+
+    let hooks = t.hooks();
+    let k = hooks.len() as u16;
+    if k > 0 {
+        let inner = hub_w.saturating_sub(2);
+        let hook_w = (inner.saturating_sub(2 * (k - 1)) / k).min(HOOK_MAX_W);
+        let used = k * hook_w + 2 * (k - 1);
+        let start = HUB_X + 1 + inner.saturating_sub(used) / 2;
+        for (i, hook) in hooks.iter().enumerate() {
+            let x = start + i as u16 * (hook_w + 2);
+            out.push((NodeId::Hook(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
+        }
+    }
+
+    let engines: Vec<&str> = t.engines().map(|(name, _)| name).collect();
+    let m = engines.len() as u16;
+    let engine_y = hub_y + HUB_H + ENGINE_GAP;
+    for (i, name) in engines.into_iter().enumerate() {
+        let center = HUB_X + hub_w * (i as u16 + 1) / (m + 1);
+        let x = center.saturating_sub(ENGINE_W / 2);
+        out.push((NodeId::Engine(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: BOX_H }));
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use std::time::{Duration, Instant};
+
+    fn topo_with_clients(n: usize) -> Topology {
+        let mut t = Topology::new(&["is-malicious", "jev-skill-router", "jev-belay"], &["jev", "laya"]);
+        let t0 = Instant::now();
+        for i in 0..n {
+            let e = Event {
+                v: SCHEMA_VERSION,
+                id: "x".into(),
+                ts: String::new(),
+                trace_id: format!("t{i}"),
+                seq: 1,
+                source: "test".into(),
+                kind: EventKind::RequestReceived { endpoint: "/".into(), client: format!("client-{i}") },
+            };
+            t.reduce(&e, t0 + Duration::from_millis(i as u64));
+        }
+        t
+    }
+
+    fn get(placed: &[(NodeId, Placed)], id: &NodeId) -> Placed {
+        placed.iter().find(|(n, _)| n == id).map(|(_, p)| *p).expect("nodo colocado")
+    }
+
+    fn overlaps(a: Placed, b: Placed) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    #[test]
+    fn everything_fits_inside_the_area() {
+        for clients in 0..=8 {
+            let t = topo_with_clients(clients);
+            for (w, h) in [(60, 10), (80, 13), (120, 30), (200, 60)] {
+                let placed = layout(&t, w, h);
+                for (id, p) in &placed {
+                    assert!(p.x + p.w <= w && p.y + p.h <= h, "{id:?} {p:?} fuera de {w}x{h} con {clients} clientes");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn places_every_node_once() {
+        let t = topo_with_clients(7);
+        let placed = layout(&t, 120, 30);
+        let ids: Vec<&NodeId> = placed.iter().map(|(n, _)| n).collect();
+        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Client(_))).count(), 5);
+        assert!(ids.contains(&&NodeId::Overflow));
+        assert!(ids.contains(&&NodeId::Hub));
+        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Hook(_))).count(), 3);
+        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Engine(_))).count(), 2);
+    }
+
+    #[test]
+    fn hooks_sit_inside_the_hub_and_nothing_else_overlaps() {
+        let t = topo_with_clients(8);
+        for (w, h) in [(80, 13), (120, 30)] {
+            let placed = layout(&t, w, h);
+            let hub = get(&placed, &NodeId::Hub);
+            for (id, p) in &placed {
+                match id {
+                    NodeId::Hook(_) => {
+                        assert!(p.x > hub.x && p.x + p.w < hub.x + hub.w && p.y > hub.y && p.y + p.h < hub.y + hub.h)
+                    }
+                    NodeId::Hub => {}
+                    _ => assert!(!overlaps(*p, hub), "{id:?} pisa el hub en {w}x{h}"),
+                }
+            }
+            let others: Vec<Placed> =
+                placed.iter().filter(|(n, _)| !matches!(n, NodeId::Hub)).map(|(_, p)| *p).collect();
+            for (i, a) in others.iter().enumerate() {
+                for b in &others[i + 1..] {
+                    assert!(!overlaps(*a, *b), "{a:?} y {b:?} se solapan en {w}x{h}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_areas_do_not_panic() {
+        let t = topo_with_clients(8);
+        for (w, h) in [(0, 0), (1, 1), (10, 3)] {
+            let _ = layout(&t, w, h);
+        }
+    }
+
+    #[test]
+    fn layout_is_stable_when_nothing_changes() {
+        let t = topo_with_clients(3);
+        assert_eq!(layout(&t, 100, 20), layout(&t, 100, 20));
+    }
+}
