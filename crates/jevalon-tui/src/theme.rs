@@ -38,6 +38,10 @@ pub fn dim() -> Style {
     Style::new().fg(IDLE)
 }
 
+pub fn led_off() -> Style {
+    Style::new().fg(IDLE)
+}
+
 pub fn accent() -> Style {
     Style::new().fg(ACCENT)
 }

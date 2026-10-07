@@ -3,7 +3,9 @@
 use crate::fx::FxMode;
 use crate::screen::Msg;
 use crate::theme;
-use crate::topology::{ClientState, EngineState, NodeId, Placed, Topology, layout, progress};
+use crate::topology::{
+    CHIP_H, ClientState, EngineState, NodeId, Packet, PacketStatus, Placed, SWITCH_H, Topology, layout, progress,
+};
 use crate::widgets::geometry::point_along;
 use rataflow::{
     Edge, EdgeContent, EdgePathContext, EdgeRenderContext, EdgeStyle, Flow, Handle, HandlePosition, Node, NodeContent,
@@ -14,7 +16,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKi
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
-use ratatui::widgets::{Block, Paragraph, Widget};
+use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -38,30 +40,114 @@ fn edge_id(from: &NodeId, to: &NodeId) -> String {
     format!("{}->{}", key(from), key(to))
 }
 
+/// Aspecto de un nodo: caja lisa, marco con título, switch de rack, chip DIP o hook con LED de puerto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeKind {
+    Plain,
+    /// El hub plano lleva la etiqueta como título del marco, para no pisar a sus hooks.
+    Titled,
+    Switch {
+        act: bool,
+    },
+    Chip,
+    Port,
+}
+
 #[derive(Debug)]
 struct NodeBox {
     label: String,
     style: Style,
-    /// El hub lleva la etiqueta como título del marco, para no pisar a sus hooks.
-    titled: bool,
+    kind: NodeKind,
+    /// LED del puerto de un hook: `Some` si hay un paquete vivo que lo toca.
+    led: Option<Style>,
+}
+
+/// Escribe `s` en (x, y) solo si la celda cae dentro de `area` y del búfer.
+fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, s: &str, style: Style) {
+    if area.contains((x, y).into()) && buf.area.contains((x, y).into()) {
+        buf[(x, y)].set_symbol(s).set_style(style);
+    }
+}
+
+impl NodeBox {
+    fn plain(&self, border: Style, area: Rect, buf: &mut Buffer) {
+        let titled = self.kind == NodeKind::Titled || matches!(self.kind, NodeKind::Switch { .. });
+        let mut block = Block::bordered().border_style(border);
+        if titled {
+            block = block.title(Span::styled(self.label.as_str(), self.style));
+        }
+        let inner = block.inner(area);
+        block.render(area, buf);
+        if !titled {
+            Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(inner, buf);
+        }
+    }
+
+    fn port(&self, border: Style, area: Rect, buf: &mut Buffer) {
+        self.plain(border, area, buf);
+        let (led, style) = match self.led {
+            Some(style) => ("[●]", style),
+            None => ("[○]", theme::led_off()),
+        };
+        for (i, c) in led.chars().enumerate() {
+            put(buf, area, area.x + 1 + i as u16, area.y, &c.to_string(), style);
+        }
+    }
+
+    fn switch(&self, act: bool, border: Style, area: Rect, buf: &mut Buffer) {
+        let frame = Rect { height: SWITCH_H - 1, ..area };
+        let title = format!("═[ {} ]", self.label.to_uppercase());
+        Block::bordered()
+            .border_type(BorderType::Double)
+            .border_style(border)
+            .title(Span::styled(title, border))
+            .render(frame, buf);
+        let act_led = if act { theme::accent() } else { theme::led_off() };
+        for (row, (name, led)) in [("PWR", theme::packet(PacketStatus::Ok)), ("ACT", act_led)].into_iter().enumerate() {
+            let y = area.y + 1 + row as u16;
+            put(buf, area, area.x + 2, y, "▣", led);
+            for (i, c) in name.chars().enumerate() {
+                put(buf, area, area.x + 4 + i as u16, y, &c.to_string(), theme::text());
+            }
+        }
+        for x in [area.x + 2, area.right().saturating_sub(3)] {
+            put(buf, area, x, area.y + SWITCH_H - 2, "╤", border);
+            put(buf, area, x, area.y + SWITCH_H - 1, "╧", border);
+        }
+    }
+
+    fn chip(&self, border: Style, area: Rect, buf: &mut Buffer) {
+        let body = Rect { y: area.y + 1, height: CHIP_H - 2, ..area };
+        let block = Block::bordered().border_type(BorderType::Rounded).border_style(border);
+        let inner = block.inner(body);
+        block.render(body, buf);
+        Paragraph::new(Span::styled(format!("◖ {}", self.label), self.style)).render(inner, buf);
+        for x in (area.x + 1..area.right().saturating_sub(1)).step_by(2) {
+            put(buf, area, x, area.y, "╷", border);
+            put(buf, area, x, area.y + 1, "┴", border);
+            put(buf, area, x, area.y + CHIP_H - 2, "┬", border);
+            put(buf, area, x, area.y + CHIP_H - 1, "╵", border);
+        }
+    }
 }
 
 impl NodeContent for NodeBox {
     fn render(&self, ctx: &NodeRenderContext, buf: &mut Buffer) {
-        let area = ctx.area;
+        let area = ctx.area.intersection(buf.area);
         let border = if ctx.selected { theme::accent().add_modifier(Modifier::BOLD) } else { self.style };
         if area.height < 3 || area.width < 3 {
             Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(area, buf);
             return;
         }
-        let mut block = Block::bordered().border_style(border);
-        if self.titled {
-            block = block.title(Span::styled(self.label.as_str(), self.style));
-        }
-        let inner = block.inner(area);
-        block.render(area, buf);
-        if !self.titled {
-            Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(inner, buf);
+        // Si el rect dibujado no da para el aparato completo (zoom, recorte), se cae a la caja lisa.
+        let fits = area == ctx.area;
+        match self.kind {
+            NodeKind::Switch { act } if fits && area.height >= SWITCH_H && area.width >= 12 => {
+                self.switch(act, border, area, buf);
+            }
+            NodeKind::Chip if fits && area.height >= CHIP_H && area.width >= 5 => self.chip(border, area, buf),
+            NodeKind::Port => self.port(border, area, buf),
+            _ => self.plain(border, area, buf),
         }
     }
 }
@@ -124,7 +210,7 @@ fn new_node(id: &NodeId, p: Placed, hub: Option<Placed>) -> Node<NodeBox> {
     .into_iter()
     .map(|h| h.with_hidden(true).with_connectable(false))
     .collect();
-    let content = NodeBox { label: String::new(), style: theme::text(), titled: false };
+    let content = NodeBox { label: String::new(), style: theme::text(), kind: NodeKind::Plain, led: None };
     let mut node = Node::new(key(id), world_position(id, p, hub), (f64::from(p.w), f64::from(p.h)), content)
         .with_handles(handles)
         .with_draggable(false)
@@ -219,22 +305,39 @@ impl TopologyView {
 
     fn sync_content(&mut self, topo: &Topology, now: Instant) {
         let engines: BTreeMap<&str, EngineState> = topo.engines().collect();
-        for (id, _) in &self.last_layout {
-            let (label, style, titled) = match id {
+        let hardware = self.last_layout.iter().any(|(id, p)| *id == NodeId::Hub && p.h == SWITCH_H);
+        let port_led = |name: &str| {
+            let hook = NodeId::Hook(name.into());
+            let touches = |p: &&Packet| topo.display(&p.from) == hook || topo.display(&p.to) == hook;
+            topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| theme::packet(p.status))
+        };
+        for (id, p) in &self.last_layout {
+            let mut led = None;
+            let (label, style, kind) = match id {
                 NodeId::Client(name) => {
                     let idle = topo.client_state(name, now) == Some(ClientState::Idle);
-                    (name.clone(), if idle { theme::dim() } else { theme::text() }, false)
+                    (name.clone(), if idle { theme::dim() } else { theme::text() }, NodeKind::Plain)
                 }
-                NodeId::Overflow => (format!("+{}", topo.overflow()), theme::text(), false),
-                NodeId::Hub => ("jevalon".into(), theme::text(), true),
-                NodeId::Hook(name) => (name.clone(), theme::text(), false),
-                NodeId::Engine(name) => match engines.get(name.as_str()) {
-                    Some(EngineState::Down) => (format!("{name} ✖ down"), theme::error(), false),
-                    _ => (format!("{name} ● up"), theme::text(), false),
-                },
+                NodeId::Overflow => (format!("+{}", topo.overflow()), theme::text(), NodeKind::Plain),
+                NodeId::Hub if p.h == SWITCH_H => {
+                    ("jevalon".into(), theme::text(), NodeKind::Switch { act: topo.has_live_packets() })
+                }
+                NodeId::Hub => ("jevalon".into(), theme::text(), NodeKind::Titled),
+                NodeId::Hook(name) if hardware => {
+                    led = port_led(name);
+                    (name.clone(), theme::text(), NodeKind::Port)
+                }
+                NodeId::Hook(name) => (name.clone(), theme::text(), NodeKind::Plain),
+                NodeId::Engine(name) => {
+                    let kind = if p.h == CHIP_H { NodeKind::Chip } else { NodeKind::Plain };
+                    match engines.get(name.as_str()) {
+                        Some(EngineState::Down) => (format!("{name} ✖ down"), theme::error(), kind),
+                        _ => (format!("{name} ● up"), theme::text(), kind),
+                    }
+                }
             };
             if let Some(c) = self.flow.node_content_mut(&key(id)) {
-                *c = NodeBox { label, style, titled };
+                *c = NodeBox { label, style, kind, led };
             }
         }
     }
@@ -428,7 +531,7 @@ mod tests {
         let mut view = TopologyView::new();
         view.render(&topo, now + PACKET_TTL / 2, FxMode::Events, area, &mut buf);
         let out = text(&buf, area);
-        for label in ["crush", "jevalon", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
+        for label in ["crush", "JEVALON", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
             assert!(out.contains(label), "falta {label:?} en\n{out}");
         }
         let boxes: Vec<Rect> =
@@ -519,6 +622,54 @@ mod tests {
         TopologyView::new().render(&topo, now + PACKET_TTL * 2, FxMode::Events, area, &mut buf);
         let dots = text(&buf, area).matches('●').count();
         assert_eq!(dots, ENGINES.len(), "solo deben quedar los ● de las etiquetas de los motores");
+    }
+
+    #[test]
+    fn switch_shows_title_power_and_port_leds() {
+        let now = Instant::now();
+        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        topo.reduce(&req("a", "crush"), now);
+        let hook_call = EventKind::EngineRequest { engine: "jev".into(), hook: "jev-belay".into() };
+        topo.reduce(&Event { kind: hook_call, ..req("b", "crush") }, now);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        let mut view = TopologyView::new();
+        view.render(&topo, now + PACKET_TTL / 2, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        for label in ["[ JEVALON ]", "PWR", "ACT", "[○]"] {
+            assert!(out.contains(label), "falta {label:?} en\n{out}");
+        }
+        let lit = HOOKS.iter().any(|h| {
+            let b = view.node_area(&NodeId::Hook((*h).into())).expect("caja del hook");
+            (b.left()..b.right()).any(|x| buf[(x, b.y)].symbol() == "●" && buf[(x, b.y)].fg == crate::theme::ALLOW)
+        });
+        assert!(lit, "ningún [●] verde en un hook en\n{out}");
+    }
+
+    #[test]
+    fn engines_are_drawn_as_dip_chips() {
+        let now = Instant::now();
+        let topo = Topology::new(&HOOKS, &ENGINES);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        let mut view = TopologyView::new();
+        view.render(&topo, now, FxMode::Events, area, &mut buf);
+        let b = view.node_area(&NodeId::Engine("jev".into())).expect("caja del motor");
+        let out = text(&buf, b);
+        for sym in ["┴", "┬", "◖"] {
+            assert!(out.contains(sym), "falta {sym:?} en\n{out}");
+        }
+    }
+
+    #[test]
+    fn short_area_draws_flat_boxes() {
+        let now = Instant::now();
+        let topo = Topology::new(&HOOKS, &ENGINES);
+        let area = Rect::new(0, 0, 100, 12);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        assert!(!out.contains('╔') && !out.contains('◖'), "se dibujó hardware en\n{out}");
     }
 
     #[test]

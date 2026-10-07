@@ -17,6 +17,13 @@ const HUB_H: u16 = 5;
 const ENGINE_GAP: u16 = 2;
 const BOX_H: u16 = 3;
 
+/// Alto del hub dibujado como switch: marco, tres filas de puertos, marco y patas.
+pub const SWITCH_H: u16 = 6;
+/// Alto de un motor dibujado como chip DIP: patitas, cuerpo de tres filas, patitas.
+pub const CHIP_H: u16 = 5;
+/// Columnas reservadas a la izquierda del switch para los LED de PWR/ACT.
+pub const LED_PANEL_W: u16 = 8;
+
 /// Posiciones fijas: clientes en columna a la izquierda, hub con los hooks en fila,
 /// motores debajo del hub. Pensado para áreas de al menos 60×10; más pequeñas no
 /// entran en pánico, pero pueden solapar.
@@ -38,16 +45,29 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     }
 
     let hub_w = width.saturating_sub(HUB_X + 1);
-    let hub_y = height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2;
-    out.push((NodeId::Hub, Placed { x: HUB_X, y: hub_y, w: hub_w, h: HUB_H }));
+    let hardware_mode = height >= SWITCH_H + ENGINE_GAP + CHIP_H;
+
+    // ponytail: por debajo de 13 filas no caben switch y chips; se vuelve a las cajas planas.
+    let (hub_h, engine_h) = if hardware_mode { (SWITCH_H, CHIP_H) } else { (HUB_H, BOX_H) };
+
+    let hub_y = if hardware_mode {
+        height.saturating_sub(SWITCH_H + ENGINE_GAP + CHIP_H) / 2
+    } else {
+        height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2
+    };
+    out.push((NodeId::Hub, Placed { x: HUB_X, y: hub_y, w: hub_w, h: hub_h }));
 
     let hooks = t.hooks();
     let k = hooks.len() as u16;
     if k > 0 {
-        let inner = hub_w.saturating_sub(2);
+        let inner = if hardware_mode { hub_w.saturating_sub(2 + LED_PANEL_W) } else { hub_w.saturating_sub(2) };
         let hook_w = (inner.saturating_sub(2 * (k - 1)) / k).min(HOOK_MAX_W);
         let used = k * hook_w + 2 * (k - 1);
-        let start = HUB_X + 1 + inner.saturating_sub(used) / 2;
+        let start = if hardware_mode {
+            HUB_X + 1 + LED_PANEL_W + inner.saturating_sub(used) / 2
+        } else {
+            HUB_X + 1 + inner.saturating_sub(used) / 2
+        };
         for (i, hook) in hooks.iter().enumerate() {
             let x = start + i as u16 * (hook_w + 2);
             out.push((NodeId::Hook(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
@@ -56,11 +76,11 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
 
     let engines: Vec<&str> = t.engines().map(|(name, _)| name).collect();
     let m = engines.len() as u16;
-    let engine_y = hub_y + HUB_H + ENGINE_GAP;
+    let engine_y = hub_y + hub_h + ENGINE_GAP;
     for (i, name) in engines.into_iter().enumerate() {
         let center = HUB_X + hub_w * (i as u16 + 1) / (m + 1);
         let x = center.saturating_sub(ENGINE_W / 2);
-        out.push((NodeId::Engine(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: BOX_H }));
+        out.push((NodeId::Engine(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: engine_h }));
     }
 
     out
@@ -160,5 +180,37 @@ mod tests {
     fn layout_is_stable_when_nothing_changes() {
         let t = topo_with_clients(3);
         assert_eq!(layout(&t, 100, 20), layout(&t, 100, 20));
+    }
+
+    #[test]
+    fn hardware_mode_uses_switch_and_chip_heights() {
+        let t = topo_with_clients(2);
+        let placed = layout(&t, 120, 30);
+        let hub = get(&placed, &NodeId::Hub);
+        assert_eq!(hub.h, SWITCH_H, "hub debe usar SWITCH_H en hardware mode");
+
+        for (id, p) in &placed {
+            if matches!(id, NodeId::Engine(_)) {
+                assert_eq!(p.h, CHIP_H, "motor debe usar CHIP_H en hardware mode");
+                assert!(p.y >= hub.y + hub.h, "motor no debe solapar con hub");
+            }
+            if matches!(id, NodeId::Hook(_)) {
+                assert!(p.x >= hub.x + 1 + LED_PANEL_W, "hook debe estar después del LED panel");
+            }
+        }
+    }
+
+    #[test]
+    fn short_areas_fall_back_to_flat_boxes() {
+        let t = topo_with_clients(2);
+        let placed = layout(&t, 120, 12);
+        let hub = get(&placed, &NodeId::Hub);
+        assert_eq!(hub.h, 5, "hub debe usar HUB_H en modo plano");
+
+        for (id, p) in &placed {
+            if matches!(id, NodeId::Engine(_)) {
+                assert_eq!(p.h, 3, "motor debe usar BOX_H en modo plano");
+            }
+        }
     }
 }
