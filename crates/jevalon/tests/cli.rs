@@ -1,0 +1,19 @@
+use std::process::Command;
+
+fn jevalon(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_jevalon")).args(args).env_remove("JEVALON_FX").output().unwrap()
+}
+
+#[test]
+fn tui_without_a_source_exits_with_2() {
+    let out = jevalon(&["tui"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--fake"));
+}
+
+#[test]
+fn unknown_fx_mode_is_rejected() {
+    let out = jevalon(&["tui", "--fake", "--fx", "loud"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fx desconocido"));
+}

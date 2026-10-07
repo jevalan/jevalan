@@ -1,7 +1,9 @@
 //! Generador de trazas ficticias: una parte pura y determinista, y otra con hilo.
 
 use jevalon_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const HOOKS: [&str; 3] = ["is-malicious", "jev-skill-router", "jev-belay"];
 pub const ENGINES: [&str; 2] = ["jev", "laya"];
@@ -175,6 +177,62 @@ pub fn trace(rng: &mut Rng, trace_id: &str, client: &str, down: Option<&str>) ->
     out
 }
 
+/// Fecha UTC en RFC3339 con precisión de segundos.
+pub fn rfc3339(t: SystemTime) -> String {
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // civil_from_days, de Howard Hinnant.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Lanza un hilo que emite trazas ficticias a `rate` peticiones por segundo, cada
+/// evento en su momento. El hilo termina cuando se suelta el `Receiver`.
+pub fn spawn(rate: f64, seed: u64) -> Receiver<Event> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || emit(tx, rate.max(0.1), seed));
+    rx
+}
+
+fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
+    let mut rng = Rng::new(seed);
+    let start = Instant::now();
+    let mut next = start;
+    let mut n = 0u64;
+    let mut pending: Vec<(Instant, Event)> = Vec::new();
+    loop {
+        let now = Instant::now();
+        if now >= next {
+            let elapsed = now - start;
+            let client = pick_client(&mut rng, elapsed);
+            n += 1;
+            for (offset, e) in trace(&mut rng, &format!("t{n:06}"), client, down_engine(elapsed)) {
+                pending.push((now + offset, e));
+            }
+            next += Duration::from_secs_f64((0.5 + rng.unit()) / rate);
+        }
+        let (mut due, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|(at, _)| *at <= now);
+        pending = rest;
+        due.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.seq.cmp(&b.1.seq)));
+        for (_, mut e) in due {
+            e.ts = rfc3339(SystemTime::now());
+            if tx.send(e).is_err() {
+                return;
+            }
+        }
+        let wake = pending.iter().map(|(at, _)| *at).min().map_or(next, |at| at.min(next));
+        thread::sleep(wake.saturating_duration_since(Instant::now()).min(Duration::from_millis(50)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +344,24 @@ mod tests {
         assert_eq!(down_engine(Duration::from_secs(95)), Some("jev"));
         assert_eq!(down_engine(Duration::from_secs(44)), Some("laya"));
         assert_eq!(down_engine(Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn rfc3339_formats_utc() {
+        assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(1_778_414_400)), "2026-05-10T12:00:00Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(951_868_799)), "2000-02-29T23:59:59Z");
+    }
+
+    #[test]
+    fn spawn_streams_ordered_traces() {
+        let rx = spawn(50.0, 1);
+        let mut last_seq = std::collections::HashMap::new();
+        for _ in 0..40 {
+            let e = rx.recv_timeout(Duration::from_secs(5)).expect("el generador emite");
+            assert!(e.ts.ends_with('Z'));
+            let prev = last_seq.insert(e.trace_id.clone(), e.seq).unwrap_or(0);
+            assert_eq!(e.seq, prev + 1, "{} llega en orden", e.trace_id);
+        }
     }
 }
