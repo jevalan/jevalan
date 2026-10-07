@@ -1,0 +1,345 @@
+//! Shell de la TUI al estilo Elm: un estado, mensajes, `update` y `draw`.
+
+use crate::fx::FxMode;
+use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
+use crate::theme;
+use jevalon_events::Event;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use ratatui::layout::{Alignment, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+pub const MIN_WIDTH: u16 = 80;
+pub const MIN_HEIGHT: u16 = 24;
+/// Eventos que se guardan en pausa; al pasarse se descartan los más antiguos.
+pub const MAX_PAUSED: usize = 10_000;
+
+pub const GLOBAL_KEYS: &[KeyHint] = &[
+    KeyHint { key: "q", desc: "salir" },
+    KeyHint { key: "?", desc: "ayuda" },
+    KeyHint { key: "f", desc: "efectos off / events / full" },
+    KeyHint { key: "p", desc: "pausar / reanudar" },
+    KeyHint { key: "esc", desc: "atrás" },
+];
+
+pub struct App {
+    pub ctx: Ctx,
+    stack: Vec<Box<dyn Screen>>,
+    pub help: bool,
+    pub quit: bool,
+    queued: VecDeque<Event>,
+    dirty: bool,
+}
+
+impl App {
+    pub fn new(root: Box<dyn Screen>, fx: FxMode, now: Instant) -> Self {
+        Self {
+            ctx: Ctx::new(fx, now),
+            stack: vec![root],
+            help: false,
+            quit: false,
+            queued: VecDeque::new(),
+            dirty: true,
+        }
+    }
+
+    pub fn depth(&self) -> usize {
+        self.stack.len()
+    }
+
+    pub fn queued(&self) -> usize {
+        self.queued.len()
+    }
+
+    pub fn update(&mut self, msg: Msg) {
+        match &msg {
+            Msg::Key(k) if k.kind != KeyEventKind::Press => return,
+            Msg::Key(k) => {
+                self.dirty = true;
+                if self.global_key(k) {
+                    return;
+                }
+            }
+            Msg::Event(e) => {
+                if self.ctx.paused {
+                    if self.queued.len() == MAX_PAUSED {
+                        self.queued.pop_front();
+                        self.ctx.store.note_dropped();
+                    }
+                    self.queued.push_back(e.clone());
+                } else {
+                    self.apply(e.clone());
+                }
+                self.dirty = true;
+                return;
+            }
+            Msg::Tick(now) => {
+                self.ctx.now = *now;
+                let cues = self.ctx.topo.tick(*now);
+                self.dirty |= !cues.is_empty();
+                self.ctx.cues.extend(cues);
+            }
+            Msg::Mouse(_) | Msg::Resize(..) => self.dirty = true,
+        }
+        let top = self.stack.last_mut().expect("siempre hay pantalla raíz");
+        match top.update(&mut self.ctx, &msg) {
+            Some(Nav::Push(screen)) => {
+                self.stack.push(screen);
+                self.dirty = true;
+            }
+            Some(Nav::Pop) => self.pop(),
+            None => {}
+        }
+        if matches!(msg, Msg::Tick(_)) {
+            self.ctx.cues.clear();
+        }
+    }
+
+    /// Teclas globales; devuelve `true` si la tecla quedó atendida.
+    fn global_key(&mut self, k: &KeyEvent) -> bool {
+        if self.help {
+            if matches!(k.code, KeyCode::Esc | KeyCode::Char('?')) {
+                self.help = false;
+            }
+            return true;
+        }
+        match k.code {
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('f') => self.ctx.fx = self.ctx.fx.next(),
+            KeyCode::Char('p') => {
+                self.ctx.paused = !self.ctx.paused;
+                if !self.ctx.paused {
+                    while let Some(e) = self.queued.pop_front() {
+                        self.apply(e);
+                    }
+                }
+            }
+            KeyCode::Esc if self.stack.len() > 1 => self.pop(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn pop(&mut self) {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.dirty = true;
+        }
+    }
+
+    fn apply(&mut self, e: Event) {
+        let now = self.ctx.now;
+        if self.ctx.store.ingest(e.clone(), now) {
+            let cues = self.ctx.topo.reduce(&e, now);
+            self.ctx.cues.extend(cues);
+        }
+    }
+
+    /// La fuente de eventos se cerró; se avisa en la cabecera.
+    pub fn mark_source_closed(&mut self) {
+        if !self.ctx.source_closed {
+            self.ctx.source_closed = true;
+            self.dirty = true;
+        }
+    }
+
+    /// Hay que pintar si cambió algo, hay paquetes en vuelo, la pantalla anima o los efectos van a tope.
+    pub fn needs_redraw(&self) -> bool {
+        self.dirty
+            || self.ctx.topo.has_live_packets()
+            || self.ctx.fx == FxMode::Full
+            || self.stack.last().is_some_and(|s| s.animating())
+    }
+
+    pub fn draw(&mut self, f: &mut Frame) {
+        let area = f.area();
+        self.dirty = false;
+        if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+            let msg = Paragraph::new("terminal demasiado pequeño").alignment(Alignment::Center);
+            f.render_widget(msg, area);
+            return;
+        }
+        let top = self.stack.last_mut().expect("siempre hay pantalla raíz");
+        top.draw(&self.ctx, f, area);
+        if self.help {
+            draw_help(f, area, top.keys());
+        }
+    }
+}
+
+fn draw_help(f: &mut Frame, area: Rect, keys: &[KeyHint]) {
+    let lines: Vec<Line> = GLOBAL_KEYS
+        .iter()
+        .chain(keys)
+        .map(|k| Line::from(vec![Span::styled(format!("{:>9}  ", k.key), theme::accent()), Span::raw(k.desc)]))
+        .collect();
+    let w = 48.min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let popup = Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h };
+    f.render_widget(Clear, popup);
+    f.render_widget(Paragraph::new(lines).block(Block::bordered().title(" ayuda ").title_style(theme::title())), popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::topology::Cue;
+    use jevalon_events::{EventKind, SCHEMA_VERSION};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyModifiers;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Pantalla de prueba: apunta lo que recibe; `x` apila otra igual, `z` pide salir.
+    struct Probe {
+        seen: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Screen for Probe {
+        fn update(&mut self, _ctx: &mut Ctx, msg: &Msg) -> Option<Nav> {
+            if let Msg::Key(k) = msg {
+                self.seen.borrow_mut().push(format!("{:?}", k.code));
+                return match k.code {
+                    KeyCode::Char('x') => Some(Nav::Push(Box::new(Probe { seen: self.seen.clone() }))),
+                    KeyCode::Char('z') => Some(Nav::Pop),
+                    _ => None,
+                };
+            }
+            None
+        }
+
+        fn draw(&mut self, _ctx: &Ctx, f: &mut Frame, area: Rect) {
+            f.render_widget(Paragraph::new("probe"), area);
+        }
+
+        fn keys(&self) -> &'static [KeyHint] {
+            &[KeyHint { key: "x", desc: "apilar" }]
+        }
+    }
+
+    fn app() -> (App, Rc<RefCell<Vec<String>>>) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        (App::new(Box::new(Probe { seen: seen.clone() }), FxMode::Events, Instant::now()), seen)
+    }
+
+    fn key(c: KeyCode) -> Msg {
+        Msg::Key(KeyEvent::new(c, KeyModifiers::NONE))
+    }
+
+    fn req(trace: &str) -> Msg {
+        Msg::Event(Event {
+            v: SCHEMA_VERSION,
+            id: trace.into(),
+            ts: String::new(),
+            trace_id: trace.into(),
+            seq: 1,
+            source: "test".into(),
+            kind: EventKind::RequestReceived { endpoint: "/".into(), client: "crush".into() },
+        })
+    }
+
+    #[test]
+    fn push_and_pop_screens() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Char('x')));
+        assert_eq!(a.depth(), 2);
+        a.update(key(KeyCode::Esc));
+        assert_eq!(a.depth(), 1);
+        a.update(key(KeyCode::Esc));
+        assert_eq!(a.depth(), 1, "esc en la raíz no hace nada");
+        a.update(key(KeyCode::Char('z')));
+        assert_eq!(a.depth(), 1, "la raíz no se puede sacar");
+    }
+
+    #[test]
+    fn global_keys_are_not_forwarded() {
+        let (mut a, seen) = app();
+        a.update(key(KeyCode::Char('f')));
+        assert_eq!(a.ctx.fx, FxMode::Full);
+        a.update(key(KeyCode::Char('n')));
+        assert_eq!(*seen.borrow(), vec!["Char('n')"]);
+        a.update(key(KeyCode::Char('q')));
+        assert!(a.quit);
+    }
+
+    #[test]
+    fn help_swallows_keys_until_closed() {
+        let (mut a, seen) = app();
+        a.update(key(KeyCode::Char('?')));
+        assert!(a.help);
+        a.update(key(KeyCode::Char('q')));
+        assert!(!a.quit, "con la ayuda abierta, q no sale");
+        a.update(key(KeyCode::Esc));
+        assert!(!a.help);
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn pause_queues_events_and_resume_applies_them() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Char('p')));
+        a.update(req("t1"));
+        assert_eq!(a.queued(), 1);
+        assert!(a.ctx.store.trace("t1").is_none());
+        a.update(key(KeyCode::Char('p')));
+        assert_eq!(a.queued(), 0);
+        assert!(a.ctx.store.trace("t1").is_some());
+        assert_eq!(a.ctx.cues, vec![Cue::ClientJoined("crush".into())]);
+        a.update(Msg::Tick(a.ctx.now));
+        assert!(a.ctx.cues.is_empty(), "los cues caducan con el tick");
+    }
+
+    #[test]
+    fn long_pause_drops_oldest_events() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Char('p')));
+        for i in 0..MAX_PAUSED + 3 {
+            a.update(req(&format!("t{i}")));
+        }
+        assert_eq!(a.queued(), MAX_PAUSED);
+        assert_eq!(a.ctx.store.dropped(), 3);
+    }
+
+    #[test]
+    fn redraw_only_when_needed() {
+        let (mut a, _) = app();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| a.draw(f)).unwrap();
+        assert!(!a.needs_redraw(), "en reposo no se pinta");
+        a.update(req("t1"));
+        assert!(a.needs_redraw());
+        term.draw(|f| a.draw(f)).unwrap();
+        assert!(a.needs_redraw(), "hay un paquete en vuelo");
+        a.update(Msg::Tick(a.ctx.now + crate::topology::PACKET_TTL));
+        term.draw(|f| a.draw(f)).unwrap();
+        assert!(!a.needs_redraw());
+        a.update(key(KeyCode::Char('f')));
+        term.draw(|f| a.draw(f)).unwrap();
+        assert!(a.needs_redraw(), "fx=full pinta siempre");
+    }
+
+    #[test]
+    fn tiny_terminal_shows_a_notice() {
+        let (mut a, _) = app();
+        let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        term.draw(|f| a.draw(f)).unwrap();
+        let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("terminal demasiado pequeño"));
+    }
+
+    #[test]
+    fn help_overlay_lists_global_and_screen_keys() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Char('?')));
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| a.draw(f)).unwrap();
+        let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("pausar / reanudar"));
+        assert!(text.contains("apilar"));
+    }
+}

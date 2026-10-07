@@ -1,0 +1,71 @@
+//! Contrato de pantalla y contexto compartido.
+
+use crate::fake;
+use crate::fx::FxMode;
+use crate::store::Store;
+use crate::topology::{Cue, Topology};
+use jevalon_events::Event;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyEvent, MouseEvent};
+use ratatui::layout::Rect;
+use std::time::Instant;
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    Key(KeyEvent),
+    Mouse(MouseEvent),
+    Resize(u16, u16),
+    Tick(Instant),
+    Event(Event),
+}
+
+pub enum Nav {
+    Push(Box<dyn Screen>),
+    Pop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyHint {
+    pub key: &'static str,
+    pub desc: &'static str,
+}
+
+/// Estado compartido por todas las pantallas.
+pub struct Ctx {
+    pub store: Store,
+    pub topo: Topology,
+    pub fx: FxMode,
+    pub now: Instant,
+    pub paused: bool,
+    pub source: &'static str,
+    pub source_closed: bool,
+    /// Cues del último tick; caducan al terminar el tick.
+    pub cues: Vec<Cue>,
+}
+
+impl Ctx {
+    pub fn new(fx: FxMode, now: Instant) -> Self {
+        Self {
+            store: Store::new(),
+            // ponytail: hooks y motores fijos del generador; el daemon real los dará por config
+            topo: Topology::new(&fake::HOOKS, &fake::ENGINES),
+            fx,
+            now,
+            paused: false,
+            source: "fake",
+            source_closed: false,
+            cues: Vec::new(),
+        }
+    }
+}
+
+pub trait Screen {
+    fn update(&mut self, ctx: &mut Ctx, msg: &Msg) -> Option<Nav>;
+    fn draw(&mut self, ctx: &Ctx, f: &mut Frame, area: Rect);
+    fn keys(&self) -> &'static [KeyHint];
+
+    /// `true` mientras la pantalla tenga una animación propia en curso (efectos).
+    fn animating(&self) -> bool {
+        false
+    }
+}
