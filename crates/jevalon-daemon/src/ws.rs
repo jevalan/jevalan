@@ -1,0 +1,50 @@
+//! `GET /events`: un mensaje JSON de texto por evento del bus.
+
+use crate::AppState;
+use crate::bus::lagged_event;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use jevalon_events::v2::Event;
+use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+pub async fn events(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+    // Suscribirse antes de aceptar evita perder lo ocurrido durante el handshake.
+    let rx = state.bus.subscribe();
+    upgrade.on_upgrade(move |socket| pump(socket, state, rx))
+}
+
+async fn pump(mut socket: WebSocket, state: AppState, mut rx: Receiver<Event>) {
+    if !send_initial(&mut socket, &state).await {
+        return;
+    }
+    loop {
+        let event = tokio::select! {
+            received = rx.recv() => match received {
+                Ok(event) => event,
+                Err(RecvError::Lagged(n)) => lagged_event(n),
+                Err(RecvError::Closed) => return,
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => continue,
+            },
+        };
+        if !send(&mut socket, &event).await {
+            return;
+        }
+    }
+}
+
+/// Gancho de la Tarea 6: aquí se reproducirán los `FLOW_LOADED` vigentes al conectar.
+/// Devuelve `false` si el cliente ya no está.
+async fn send_initial(_socket: &mut WebSocket, _state: &AppState) -> bool {
+    true
+}
+
+pub async fn send(socket: &mut WebSocket, event: &Event) -> bool {
+    match serde_json::to_string(event) {
+        Ok(json) => socket.send(Message::Text(json.into())).await.is_ok(),
+        Err(_) => true,
+    }
+}
