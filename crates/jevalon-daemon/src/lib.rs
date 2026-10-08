@@ -32,6 +32,8 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub bus: Bus,
     pub http: reqwest::Client,
+    /// Cliente de los proveedores `http` del hub: jamás sigue redirecciones.
+    pub hub_http: reqwest::Client,
     pub flows: Arc<Registry>,
     pub capabilities: Arc<hub::CapRegistry>,
     /// Identifica este arranque del proceso en el `trace_id` de `BACKENDS`.
@@ -44,7 +46,9 @@ impl AppState {
         let (flows, capabilities) = (Arc::new(Registry::new()), Arc::new(hub::CapRegistry::new()));
         let hook = (capabilities.clone(), cfg.clone(), bus.clone());
         flows.set_on_change(move |flows| hook.0.revalidate(&hook.1.hub.capabilities_dir, flows, &hook.2));
-        Self { cfg, bus, http: reqwest::Client::new(), flows, capabilities, boot: bus::new_trace_id().into() }
+        let hub_http =
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+        Self { cfg, bus, http: reqwest::Client::new(), hub_http, flows, capabilities, boot: bus::new_trace_id().into() }
     }
 
     /// Carga `capabilities_dir` y vigila los cambios mientras viva el vigilante devuelto.

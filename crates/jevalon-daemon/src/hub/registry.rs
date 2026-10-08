@@ -85,7 +85,10 @@ impl CapRegistry {
                 inner.texts.remove(&name);
                 let reason = CapError::BadProvider(format!("flujo desconocido: {flow}")).to_string();
                 inner.invalid.insert(name.clone(), reason.clone());
-                bus.publish(self.invalid_event(name, reason));
+                // Ya no se sirve: tras explicar el motivo, el puerto debe desaparecer del tablero.
+                let removed = format!("capability:{name}:removed:{}", self.tick());
+                bus.publish(self.invalid_event(name.clone(), reason));
+                bus.publish(new_event(&removed, 1, SOURCE, EventKind::CapabilityRemoved { capability: name }));
             }
         }
         self.load_dir(dir, flows, bus);

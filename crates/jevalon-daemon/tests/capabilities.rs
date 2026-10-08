@@ -172,6 +172,7 @@ async fn deleted_capability_stops_serving() {
 #[tokio::test]
 async fn removing_its_flow_invalidates_a_capability() {
     let daemon = start(&[("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml"))]).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.url.trim_start_matches("http://"))).await.unwrap();
 
     std::fs::remove_file(daemon.flows.0.join("agent-wakeup.yaml")).unwrap();
 
@@ -180,6 +181,14 @@ async fn removing_its_flow_invalidates_a_capability() {
     );
     let listing = daemon.listing().await;
     assert!(listing["invalid"]["agent.wakeup"].as_str().unwrap().contains("agent-wakeup"), "{listing}");
+    // El tablero debe enterarse de que ya no se sirve.
+    let mut seen = Vec::new();
+    while !seen.iter().any(|t| t == "CAPABILITY_REMOVED") {
+        let next = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.expect("sin CAPABILITY_REMOVED");
+        if let Message::Text(text) = next.unwrap().unwrap() {
+            seen.push(serde_json::from_str::<Value>(&text).unwrap()["type"].as_str().unwrap_or_default().to_string());
+        }
+    }
 
     // Al volver el flujo, la capacidad vuelve sin tocar su fichero.
     std::fs::write(daemon.flows.0.join("agent-wakeup.yaml"), WAKE_FLOW).unwrap();

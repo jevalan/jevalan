@@ -109,6 +109,8 @@ pub struct Topology {
     /// Flujos cargados; los que sirven a una capacidad no tienen puerto propio.
     pub(super) loaded_flows: BTreeSet<String>,
     pub(super) capabilities: BTreeMap<String, CapabilityInfo>,
+    /// Capacidades conocidas cuya última edición no valió: se siguen sirviendo, pero se pintan apagadas.
+    pub(super) invalid_caps: BTreeSet<String>,
     /// Capacidad → flujo que la sirve; sobrevive a recargas y reconexiones.
     pub(super) served: BTreeMap<String, String>,
 }
@@ -135,6 +137,7 @@ impl Topology {
             loaded_flows: BTreeSet::new(),
             capabilities: BTreeMap::new(),
             served: BTreeMap::new(),
+            invalid_caps: BTreeSet::new(),
         }
     }
 
@@ -190,6 +193,11 @@ impl Topology {
 
     pub fn capabilities(&self) -> impl Iterator<Item = (&str, &CapabilityInfo)> {
         self.capabilities.iter().map(|(n, c)| (n.as_str(), c))
+    }
+
+    /// La última edición de la capacidad fue inválida (el daemon sigue sirviendo la versión anterior).
+    pub fn is_invalid(&self, name: &str) -> bool {
+        self.invalid_caps.contains(name)
     }
 
     pub fn capability(&self, name: &str) -> Option<&CapabilityInfo> {

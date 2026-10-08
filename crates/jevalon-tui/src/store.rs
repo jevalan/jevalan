@@ -1,7 +1,7 @@
 //! Estado derivado de los eventos: trazas completas y métricas. Lógica pura.
 
 use jevalon_events::{Event, EventKind};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const MAX_TRACES: usize = 500;
@@ -88,6 +88,8 @@ pub struct Store {
     clients: BTreeMap<String, ClientStats>,
     /// Capacidad → últimas respuestas, de la más nueva a la más antigua.
     hub_results: BTreeMap<String, VecDeque<HubResult>>,
+    /// Capacidades anunciadas por `CAPABILITY_LOADED`: solo de ellas se llevan cuentas.
+    known_caps: BTreeSet<String>,
     errors: u64,
     lagged: u64,
     dropped: u64,
@@ -155,8 +157,7 @@ impl Store {
             EventKind::DecisionMade { .. }
                 if trace.events.iter().any(|(_, ev)| matches!(ev.kind, EventKind::HubRequest { .. })) => {}
             EventKind::HubResponse { capability, status, code, elapsed_ms, .. } => {
-                let known = self.hub_results.contains_key(capability) || self.hub_results.len() < MAX_HUB_CAPABILITIES;
-                if known {
+                if self.known_caps.contains(capability) {
                     *self.outcomes.entry(status.clone()).or_default() += 1;
                     *self.flows.entry(capability.clone()).or_default().entry(status.clone()).or_default() += 1;
                     let results = self.hub_results.entry(capability.clone()).or_default();
@@ -219,9 +220,16 @@ impl Store {
             | EventKind::FlowLoaded { .. }
             | EventKind::FlowInvalid { .. }
             | EventKind::FlowRemoved { .. }
-            | EventKind::CapabilityLoaded { .. }
-            | EventKind::CapabilityInvalid { .. }
-            | EventKind::CapabilityRemoved { .. } => {}
+            | EventKind::CapabilityInvalid { .. } => {}
+            EventKind::CapabilityLoaded { capability, .. } => {
+                if self.known_caps.len() < MAX_HUB_CAPABILITIES {
+                    self.known_caps.insert(capability.clone());
+                }
+            }
+            EventKind::CapabilityRemoved { capability } => {
+                self.known_caps.remove(capability);
+                self.hub_results.remove(capability);
+            }
         }
 
         trace.events.insert(pos, (now, e));
@@ -583,6 +591,20 @@ mod tests {
         ev(trace, 1, kind)
     }
 
+    fn cap_loaded(name: &str) -> Event {
+        let kind = EventKind::CapabilityLoaded {
+            capability: name.into(),
+            version: "1".into(),
+            provider: "toolgate".into(),
+            provider_type: "exec".into(),
+            flow: None,
+            description: String::new(),
+            input_fields: vec![],
+            decision_fields: vec![],
+        };
+        ev(&format!("capability:{name}:1"), 1, kind)
+    }
+
     fn hub_response(trace: &str, seq: u64, status: &str, code: Option<&str>) -> Event {
         let kind = EventKind::HubResponse {
             capability: "tool.risk".into(),
@@ -598,6 +620,7 @@ mod tests {
     fn hub_responses_feed_the_decisions_and_the_outcome_counts() {
         let mut s = Store::new();
         let now = Instant::now();
+        s.ingest(cap_loaded("tool.risk"), now);
         s.ingest(hub_request("a", "vscode"), now);
         s.ingest(hub_response("a", 2, "ok", None), now);
         s.ingest(hub_request("b", "cron"), now);
@@ -617,6 +640,7 @@ mod tests {
     fn a_flow_decision_inside_a_hub_trace_is_not_counted_twice() {
         let mut s = Store::new();
         let now = Instant::now();
+        s.ingest(cap_loaded("tool.risk"), now);
         s.ingest(hub_request("a", "vscode"), now);
         s.ingest(decision("a", 2, "ok"), now);
         assert_eq!(s.decisions().count(), 0);
@@ -626,9 +650,10 @@ mod tests {
     }
 
     #[test]
-    fn hub_results_are_capped_per_capability_and_capabilities_are_bounded() {
+    fn hub_results_are_capped_per_capability_and_unknown_names_are_ignored() {
         let mut s = Store::new();
         let now = Instant::now();
+        s.ingest(cap_loaded("tool.risk"), now);
         for i in 0..MAX_HUB_RESULTS as u64 + 5 {
             s.ingest(hub_response(&format!("t{i}"), 1, "ok", None), now);
         }
@@ -643,7 +668,9 @@ mod tests {
             };
             s.ingest(ev(&format!("u{i}"), 1, kind), now);
         }
-        assert!(s.hub_results.len() <= MAX_HUB_CAPABILITIES, "los nombres que elige el cliente no crecen sin tope");
+        assert_eq!(s.hub_results.len(), 1, "los nombres que elige el cliente no cuentan ni ocupan sitio");
+        s.ingest(cap_loaded("agent.wakeup"), now);
+        assert!(s.known_caps.contains("agent.wakeup"), "los desconocidos no consumen el cupo");
     }
 
     #[test]

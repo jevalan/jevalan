@@ -80,7 +80,7 @@ fn finish(result: Result<Value, Status>, cap: &Capability) -> Status {
 /// `POST` del `input` a la URL configurada; solo viaja `Content-Type`. Devuelve el estado HTTP (0 si no hubo).
 async fn post(state: &AppState, url: &str, input: &Value) -> (u16, Result<Value, Status>) {
     let fail = |m: String| Status::error(ErrorCode::ProviderFailed, m);
-    let mut resp = match state.http.post(url).json(input).send().await {
+    let mut resp = match state.hub_http.post(url).json(input).send().await {
         Ok(r) => r,
         Err(e) => return (0, Err(fail(format!("petición fallida: {}", e.without_url())))),
     };

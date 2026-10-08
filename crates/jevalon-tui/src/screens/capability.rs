@@ -146,6 +146,7 @@ mod tests {
         let now = Instant::now();
         let mut ctx = Ctx::new(FxMode::Events, now);
         ctx.topo.reduce(&loaded(), now);
+        ctx.store.ingest(loaded(), now);
         let script = [("ok", None, 118), ("abstain", None, 96), ("error", Some("deadline_exceeded"), 5000)];
         for i in 0..n {
             let (status, code, ms) = script[i as usize % script.len()];

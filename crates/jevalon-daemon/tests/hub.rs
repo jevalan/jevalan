@@ -383,8 +383,10 @@ async fn deadline_kills_the_whole_tree() {
 /// Especialista HTTP de prueba: `/ok` decide, `/bad` falla con 500.
 async fn http_specialist() -> String {
     let allow = || async { axum::Json(json!({ "verdict": "allow", "reason": "ok", "source": "model" })) };
-    let app =
-        Router::new().route("/ok", post(allow)).route("/bad", post(|| async { StatusCode::INTERNAL_SERVER_ERROR }));
+    let app = Router::new()
+        .route("/ok", post(allow))
+        .route("/bad", post(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+        .route("/moved", post(|| async { (StatusCode::FOUND, [("location", "/ok")]) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -417,6 +419,17 @@ async fn http_non_2xx_is_provider_failed() {
 
     assert_eq!(code(&reply), Some("provider_failed"), "{reply}");
     assert!(!reply.to_string().contains(&base), "la URL no debe salir: {reply}");
+}
+
+#[tokio::test]
+async fn http_redirect_is_provider_failed() {
+    let base = http_specialist().await;
+    let daemon = start("http://127.0.0.1:1", false, &[("tool.risk", http_yaml(&format!("{base}/moved")))]).await;
+
+    let reply = risk(&daemon, json!({}), None).await;
+
+    assert_eq!(code(&reply), Some("provider_failed"), "{reply}");
+    assert!(reply["error"]["message"].as_str().unwrap().contains("302"), "{reply}");
 }
 
 #[tokio::test]
@@ -478,4 +491,26 @@ async fn hub_events_never_contain_input_or_decision() {
     let trace_of = |kind: &str| events.iter().rev().find(|e| e["type"] == kind).map(|e| e["trace_id"].clone());
     assert_eq!(trace_of("HUB_REQUEST"), trace_of("NODE_START"));
     assert!(kinds.contains(&"BACKEND_REQUEST"));
+}
+
+#[tokio::test]
+async fn odd_capability_names_never_reach_events() {
+    let daemon = start("http://127.0.0.1:1", false, &[]).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.url.trim_start_matches("http://"))).await.unwrap();
+    let long = "a.".repeat(200);
+
+    let (_, reply) = post_hub(&daemon, &envelope(&long, "1", json!({}), None)).await;
+
+    assert_eq!(reply["capability"], long.as_str());
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let next = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.expect("sin evento a tiempo");
+        let Message::Text(text) = next.unwrap().unwrap() else { continue };
+        assert!(!text.contains("a.a.a.a"), "{text}");
+        let event: Value = serde_json::from_str(&text).unwrap();
+        if event["type"] == "HUB_REQUEST" || event["type"] == "HUB_RESPONSE" {
+            assert_eq!(event["payload"]["capability"], "?", "{event}");
+            seen.push(event);
+        }
+    }
 }

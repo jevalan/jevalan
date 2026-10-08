@@ -68,7 +68,9 @@ fn hub_job(client: &'static str, rng: &mut Rng) -> Job {
         ("agent.wakeup", input)
     } else {
         let tool = if rng.unit() < 0.7 { "Bash" } else { "Read" };
-        ("tool.risk", json!({ "tool_name": tool, "tool_input": { "command": rng.pick(&COMMANDS) } }))
+        // El identificador al azar hace caer algún caso en el cupo de «sin opinión» del especialista de pega.
+        let id = format!("toolu_{:016x}", rng.next_u64());
+        ("tool.risk", json!({ "tool_name": tool, "tool_input": { "command": rng.pick(&COMMANDS) }, "tool_use_id": id }))
     };
     let request_id = format!("sim-{}-{}", std::process::id(), REQUESTS.fetch_add(1, Ordering::Relaxed));
     let body = json!({
@@ -134,5 +136,21 @@ impl Sim {
         let url = format!("{}{}", self.base, job.path);
         let req = self.http.post(url).header("X-Jevalon-Client", job.client).json(&job.body);
         let _ = self.auth(req).timeout(Duration::from_secs(10)).send().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_risk_jobs_carry_a_tool_use_id() {
+        let mut rng = Rng::new(1);
+        let ids: Vec<String> = (0..200)
+            .map(|_| hub_job("cli", &mut rng).body)
+            .filter(|b| b["capability"] == "tool.risk")
+            .map(|b| b["input"]["tool_use_id"].as_str().expect("tool_use_id").to_string())
+            .collect();
+        assert!(ids.len() > 50 && ids.iter().collect::<std::collections::BTreeSet<_>>().len() == ids.len());
     }
 }

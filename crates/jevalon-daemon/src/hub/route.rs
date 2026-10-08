@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jevalon_events::v2::EventKind;
-use jevalon_hub::capability::{Capability, Provider};
+use jevalon_hub::capability::{Capability, Provider, valid_capability_name};
 use jevalon_hub::classify::{ErrorCode, Status, response_body};
 use jevalon_hub::envelope::{HubRequest, effective_deadline, parse_request};
 use serde_json::{Value, json};
@@ -30,8 +30,14 @@ pub async fn hub(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
     let cap = state.capabilities.get(&req.capability);
     let provider_id = cap.as_ref().map_or("-", |c| c.provider_id.as_str()).to_string();
     let tracer = state.bus.tracer(new_trace_id());
+    // Al bus solo llegan nombres con forma de capacidad: nada de cadenas arbitrarias del cliente.
+    let label = if req.capability.len() <= 128 && valid_capability_name(&req.capability) {
+        req.capability.as_str()
+    } else {
+        "?"
+    };
     tracer.emit(EventKind::HubRequest {
-        capability: req.capability.clone(),
+        capability: label.into(),
         capability_version: req.capability_version.clone(),
         provider: provider_id.clone(),
         client,
@@ -51,7 +57,7 @@ pub async fn hub(State(state): State<AppState>, headers: HeaderMap, body: Bytes)
         _ => None,
     };
     tracer.emit(EventKind::HubResponse {
-        capability: req.capability.clone(),
+        capability: label.into(),
         provider: provider_id.clone(),
         status: status.as_str().into(),
         code,

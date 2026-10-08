@@ -358,6 +358,7 @@ impl TopologyView {
             let live = topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| &p.status);
             live.or_else(|| topo.port_status(name)).map(theme::packet)
         };
+        let port_text = |name: &str| if topo.is_invalid(name) { theme::dim() } else { theme::text() };
         for (id, p) in &self.last_layout {
             let mut led = None;
             let (label, style, kind) = match id {
@@ -372,9 +373,9 @@ impl TopologyView {
                 NodeId::Hub => ("jevalon".into(), theme::text(), NodeKind::Titled),
                 NodeId::Port(name) if hardware => {
                     led = port_led(name);
-                    (name.clone(), theme::text(), NodeKind::Port)
+                    (name.clone(), port_text(name), NodeKind::Port)
                 }
-                NodeId::Port(name) => (name.clone(), theme::text(), NodeKind::Plain),
+                NodeId::Port(name) => (name.clone(), port_text(name), NodeKind::Plain),
                 NodeId::Backend(name) => {
                     let provider = topo.is_provider(name);
                     let kind = match (p.h == CHIP_H, provider) {

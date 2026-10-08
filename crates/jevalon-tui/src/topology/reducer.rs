@@ -107,6 +107,7 @@ impl Topology {
                     }
                     None => {}
                 }
+                self.invalid_caps.remove(capability);
                 let flow = self.served.get(capability).cloned();
                 let info = CapabilityInfo {
                     version: version.clone(),
@@ -128,7 +129,13 @@ impl Topology {
                 }
                 self.last_status.remove(capability);
                 self.served.remove(capability);
+                self.invalid_caps.remove(capability);
                 self.rebuild_ports();
+            }
+            EventKind::CapabilityInvalid { capability, .. } => {
+                if self.capabilities.contains_key(capability) {
+                    self.invalid_caps.insert(capability.clone());
+                }
             }
             EventKind::PassthroughDone { status, .. } => {
                 let status = if (200..300).contains(status) { PacketStatus::Ok } else { PacketStatus::Failed };
@@ -168,8 +175,7 @@ impl Topology {
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
             | EventKind::FlowInvalid { .. }
-            | EventKind::Lagged { .. }
-            | EventKind::CapabilityInvalid { .. } => {}
+            | EventKind::Lagged { .. } => {}
         }
         cues
     }
@@ -183,6 +189,7 @@ impl Topology {
 
     /// Olvida las capacidades y los chips de sus especialistas; lo aprendido de a quién sirve cada flujo se conserva.
     pub fn clear_capabilities(&mut self) {
+        self.invalid_caps.clear();
         for old in std::mem::take(&mut self.capabilities).values() {
             self.drop_orphan_provider(old);
         }
@@ -693,6 +700,24 @@ mod tests {
         assert_eq!(t.ports(), ["agent-guard", "agent-wakeup", PASSTHROUGH], "sin capacidad, el flujo vuelve");
         t.clear_capabilities();
         assert_eq!(t.capabilities().count(), 0);
+    }
+
+    #[test]
+    fn invalid_capability_is_marked_until_reloaded_or_removed() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        let invalid =
+            |name: &str| ev("i", EventKind::CapabilityInvalid { capability: name.into(), reason: "x".into() });
+        t.reduce(&cap_loaded("tool.risk", "toolgate", "exec"), now);
+        t.reduce(&invalid("desconocida.nunca"), now);
+        assert!(!t.is_invalid("desconocida.nunca"), "solo se marcan las conocidas");
+        t.reduce(&invalid("tool.risk"), now);
+        assert!(t.is_invalid("tool.risk"));
+        t.reduce(&cap_loaded("tool.risk", "toolgate", "exec"), now);
+        assert!(!t.is_invalid("tool.risk"));
+        t.reduce(&invalid("tool.risk"), now);
+        t.reduce(&ev("c", EventKind::CapabilityRemoved { capability: "tool.risk".into() }), now);
+        assert!(!t.is_invalid("tool.risk") && t.ports() == [PASSTHROUGH]);
     }
 
     #[test]
