@@ -15,12 +15,28 @@ pub const BACKDROP: Color = Color::Black;
 /// Color de un outcome de flujo; los desconocidos toman el acento.
 pub fn outcome(o: &str) -> Style {
     match o {
-        "allow" => Style::new().fg(ALLOW),
+        "allow" | "ok" => Style::new().fg(ALLOW),
         "deny" => Style::new().fg(DENY),
+        "error" => Style::new().fg(FAILED),
         "ask-user" => Style::new().fg(ABSTAIN),
         "abstain" => Style::new().fg(ABSTAIN).add_modifier(Modifier::DIM),
         _ => Style::new().fg(ACCENT),
     }
+}
+
+/// Color del `status` de una respuesta del hub: `ok`, `abstain` o `error`.
+pub fn hub_status(s: &str) -> Style {
+    match s {
+        "ok" => Style::new().fg(ALLOW),
+        "abstain" => Style::new().fg(ABSTAIN),
+        "error" => Style::new().fg(FAILED),
+        _ => Style::new().fg(ACCENT),
+    }
+}
+
+/// Etiqueta de un especialista `exec`/`http`, para distinguirlo de los backends de System One.
+pub fn provider() -> Style {
+    accent()
 }
 
 pub fn packet(s: &PacketStatus) -> Style {
@@ -28,6 +44,7 @@ pub fn packet(s: &PacketStatus) -> Style {
         PacketStatus::Ok => Style::new().fg(ALLOW),
         PacketStatus::Failed => Style::new().fg(FAILED),
         PacketStatus::Outcome(o) => outcome(o),
+        PacketStatus::Hub(s) => hub_status(s),
     }
 }
 

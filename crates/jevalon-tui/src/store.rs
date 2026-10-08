@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 pub const MAX_TRACES: usize = 500;
 pub const MAX_DECISIONS: usize = 200;
 pub const MAX_CLIENTS: usize = 200;
+/// Respuestas del hub que se recuerdan por capacidad, y capacidades distintas que se llevan al día.
+pub const MAX_HUB_RESULTS: usize = 20;
+pub const MAX_HUB_CAPABILITIES: usize = 100;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// Segundos de crónica de latencia por backend: un cubo por segundo.
 pub const LATENCY_BUCKETS: usize = 60;
@@ -37,6 +40,17 @@ pub struct Decision {
     pub flow: String,
     /// Confianza del último `NODE_END` de la traza; 0 si no hubo.
     pub confidence: f64,
+    /// Solo las respuestas del hub: `outcome` es el `status`, `flow` la capacidad, y esto su duración.
+    pub hub_ms: Option<u64>,
+}
+
+/// Una respuesta del hub, tal como la lista la ficha de una capacidad.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubResult {
+    pub ts: String,
+    pub status: String,
+    pub code: Option<String>,
+    pub ms: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -72,6 +86,8 @@ pub struct Store {
     backends: BTreeMap<String, BackendStats>,
     latencies: BTreeMap<String, VecDeque<Sample>>,
     clients: BTreeMap<String, ClientStats>,
+    /// Capacidad → últimas respuestas, de la más nueva a la más antigua.
+    hub_results: BTreeMap<String, VecDeque<HubResult>>,
     errors: u64,
     lagged: u64,
     dropped: u64,
@@ -103,7 +119,7 @@ impl Store {
         };
 
         match &e.kind {
-            EventKind::RequestReceived { client, .. } => {
+            EventKind::RequestReceived { client, .. } | EventKind::HubRequest { client, .. } => {
                 trace.client = Some(client.clone());
                 self.requests.push_back(now);
                 let stats = self.clients.entry(client.clone()).or_insert(ClientStats { requests: 0, last_seen: now });
@@ -135,6 +151,39 @@ impl Store {
                     samples.pop_front();
                 }
             }
+            // Una traza del hub se cuenta por su respuesta, no por el desenlace de su flujo.
+            EventKind::DecisionMade { .. }
+                if trace.events.iter().any(|(_, ev)| matches!(ev.kind, EventKind::HubRequest { .. })) => {}
+            EventKind::HubResponse { capability, status, code, elapsed_ms, .. } => {
+                let known = self.hub_results.contains_key(capability) || self.hub_results.len() < MAX_HUB_CAPABILITIES;
+                if known {
+                    *self.outcomes.entry(status.clone()).or_default() += 1;
+                    *self.flows.entry(capability.clone()).or_default().entry(status.clone()).or_default() += 1;
+                    let results = self.hub_results.entry(capability.clone()).or_default();
+                    if results.len() == MAX_HUB_RESULTS {
+                        results.pop_back();
+                    }
+                    results.push_front(HubResult {
+                        ts: e.ts.clone(),
+                        status: status.clone(),
+                        code: code.clone(),
+                        ms: *elapsed_ms,
+                    });
+                    if self.decisions.len() == MAX_DECISIONS {
+                        self.decisions.pop_back();
+                    }
+                    self.decisions.push_front(Decision {
+                        trace_id: e.trace_id.clone(),
+                        ts: e.ts.clone(),
+                        at: now,
+                        outcome: status.clone(),
+                        client: trace.client.clone().unwrap_or_else(|| "?".into()),
+                        flow: capability.clone(),
+                        confidence: 0.0,
+                        hub_ms: Some(*elapsed_ms),
+                    });
+                }
+            }
             EventKind::DecisionMade { flow, outcome, .. } => {
                 *self.outcomes.entry(outcome.clone()).or_default() += 1;
                 *self.flows.entry(flow.clone()).or_default().entry(outcome.clone()).or_default() += 1;
@@ -158,6 +207,7 @@ impl Store {
                     client: trace.client.clone().unwrap_or_else(|| "?".into()),
                     flow: flow.clone(),
                     confidence,
+                    hub_ms: None,
                 });
             }
             EventKind::Error { .. } => self.errors += 1,
@@ -169,8 +219,6 @@ impl Store {
             | EventKind::FlowLoaded { .. }
             | EventKind::FlowInvalid { .. }
             | EventKind::FlowRemoved { .. }
-            | EventKind::HubRequest { .. }
-            | EventKind::HubResponse { .. }
             | EventKind::CapabilityLoaded { .. }
             | EventKind::CapabilityInvalid { .. }
             | EventKind::CapabilityRemoved { .. } => {}
@@ -231,6 +279,11 @@ impl Store {
     /// Decisiones por outcome de un flujo.
     pub fn flow(&self, name: &str) -> Option<&BTreeMap<String, u64>> {
         self.flows.get(name)
+    }
+
+    /// Últimas respuestas del hub para una capacidad, de la más nueva a la más antigua.
+    pub fn hub_results(&self, capability: &str) -> impl Iterator<Item = &HubResult> {
+        self.hub_results.get(capability).into_iter().flatten()
     }
 
     pub fn backend(&self, name: &str) -> Option<&BackendStats> {
@@ -518,6 +571,79 @@ mod tests {
         assert_eq!(series[28], Some(70));
         s.ingest(backend_resp("t", 3, true, 10), later);
         assert_eq!(s.latencies["ollama"].len(), 2, "la muestra vieja se purga al ingerir");
+    }
+
+    fn hub_request(trace: &str, client: &str) -> Event {
+        let kind = EventKind::HubRequest {
+            capability: "tool.risk".into(),
+            capability_version: "1".into(),
+            provider: "toolgate".into(),
+            client: client.into(),
+        };
+        ev(trace, 1, kind)
+    }
+
+    fn hub_response(trace: &str, seq: u64, status: &str, code: Option<&str>) -> Event {
+        let kind = EventKind::HubResponse {
+            capability: "tool.risk".into(),
+            provider: "toolgate".into(),
+            status: status.into(),
+            code: code.map(Into::into),
+            elapsed_ms: 120,
+        };
+        ev(trace, seq, kind)
+    }
+
+    #[test]
+    fn hub_responses_feed_the_decisions_and_the_outcome_counts() {
+        let mut s = Store::new();
+        let now = Instant::now();
+        s.ingest(hub_request("a", "vscode"), now);
+        s.ingest(hub_response("a", 2, "ok", None), now);
+        s.ingest(hub_request("b", "cron"), now);
+        s.ingest(hub_response("b", 2, "error", Some("deadline_exceeded")), now);
+        let d: Vec<&Decision> = s.decisions().collect();
+        assert_eq!((d[0].client.as_str(), d[0].flow.as_str(), d[0].outcome.as_str()), ("cron", "tool.risk", "error"));
+        assert_eq!((d[1].client.as_str(), d[1].hub_ms), ("vscode", Some(120)));
+        assert_eq!((s.outcomes()["ok"], s.outcomes()["error"]), (1, 1));
+        assert_eq!(s.flow("tool.risk").unwrap()["ok"], 1);
+        assert_eq!(s.client("vscode").unwrap().requests, 1, "la petición al hub cuenta como cliente");
+        let results: Vec<(&str, Option<&str>)> =
+            s.hub_results("tool.risk").map(|r| (r.status.as_str(), r.code.as_deref())).collect();
+        assert_eq!(results, [("error", Some("deadline_exceeded")), ("ok", None)]);
+    }
+
+    #[test]
+    fn a_flow_decision_inside_a_hub_trace_is_not_counted_twice() {
+        let mut s = Store::new();
+        let now = Instant::now();
+        s.ingest(hub_request("a", "vscode"), now);
+        s.ingest(decision("a", 2, "ok"), now);
+        assert_eq!(s.decisions().count(), 0);
+        assert_eq!(s.outcome_total(), 0);
+        s.ingest(hub_response("a", 3, "ok", None), now);
+        assert_eq!(s.outcome_total(), 1);
+    }
+
+    #[test]
+    fn hub_results_are_capped_per_capability_and_capabilities_are_bounded() {
+        let mut s = Store::new();
+        let now = Instant::now();
+        for i in 0..MAX_HUB_RESULTS as u64 + 5 {
+            s.ingest(hub_response(&format!("t{i}"), 1, "ok", None), now);
+        }
+        assert_eq!(s.hub_results("tool.risk").count(), MAX_HUB_RESULTS);
+        for i in 0..MAX_HUB_CAPABILITIES + 20 {
+            let kind = EventKind::HubResponse {
+                capability: format!("c{i}"),
+                provider: "-".into(),
+                status: "error".into(),
+                code: Some("unknown_capability".into()),
+                elapsed_ms: 1,
+            };
+            s.ingest(ev(&format!("u{i}"), 1, kind), now);
+        }
+        assert!(s.hub_results.len() <= MAX_HUB_CAPABILITIES, "los nombres que elige el cliente no crecen sin tope");
     }
 
     #[test]

@@ -11,8 +11,9 @@ pub struct Placed {
 
 const CLIENT_W: u16 = 14;
 const ENGINE_W: u16 = 20;
-/// Ancho natural de un puerto, margen interior del switch y aire mínimo tras los clientes.
+/// Ancho natural máximo y mínimo de un puerto, margen interior del switch y aire mínimo tras los clientes.
 const PORT_W: u16 = 15;
+const PORT_MIN_W: u16 = 8;
 const PAD: u16 = 2;
 const MIN_GAP: u16 = 6;
 const HUB_H: u16 = 5;
@@ -60,7 +61,7 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     let avail = width.saturating_sub(region_x);
     let led = if hardware_mode { LED_PANEL_W } else { 0 };
     let content = 2 + led + k * PORT_W + 2 * k.saturating_sub(1) + 2 * PAD;
-    let hub_w = content.min(avail * 4 / 5);
+    let hub_w = content.min(avail * 9 / 10);
     let hub_x = region_x + (avail - hub_w) / 2;
 
     // ponytail: por debajo de 13 filas no caben switch y chips; se vuelve a las cajas planas.
@@ -79,12 +80,12 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
 
     if k > 0 {
         let inner = hub_w.saturating_sub(2 + led + 2 * PAD);
-        let hook_w = (inner.saturating_sub(2 * (k - 1)) / k).min(PORT_W);
-        let used = k * hook_w + 2 * (k - 1);
-        let start = hub_x + 1 + led + (hub_w.saturating_sub(2 + led)).saturating_sub(used) / 2;
-        for (i, hook) in hooks.iter().enumerate() {
-            let x = start + i as u16 * (hook_w + 2);
-            out.push((NodeId::Port(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
+        let widths = fit_widths(hooks, inner.saturating_sub(2 * (k - 1)));
+        let used = widths.iter().sum::<u16>() + 2 * (k - 1);
+        let mut x = hub_x + 1 + led + (hub_w.saturating_sub(2 + led)).saturating_sub(used) / 2;
+        for (hook, w) in hooks.iter().zip(widths) {
+            out.push((NodeId::Port(hook.clone()), Placed { x, y: hub_y + 1, w, h: BOX_H }));
+            x += w + 2;
         }
     }
 
@@ -112,6 +113,22 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     }
 
     out
+}
+
+/// Anchos de los puertos: `PORT_W` cada uno; si no caben en `room`, se recortan de uno en uno los más anchos,
+/// primero los que les sobra sitio sobre su etiqueta y luego, ya sin remedio, cualquiera.
+fn fit_widths(names: &[String], room: u16) -> Vec<u16> {
+    let need: Vec<u16> = names.iter().map(|n| (n.chars().count() as u16 + 2).max(PORT_MIN_W)).collect();
+    let mut widths = vec![PORT_W; names.len()];
+    while widths.iter().sum::<u16>() > room {
+        let slack = widths.iter().zip(&need).enumerate().filter(|(_, (w, n))| w > n).max_by_key(|(_, (w, _))| **w);
+        let any = widths.iter().enumerate().filter(|(_, w)| **w > 1).max_by_key(|(_, w)| **w);
+        match slack.map(|(i, _)| i).or(any.map(|(i, _)| i)) {
+            Some(i) => widths[i] -= 1,
+            None => break,
+        }
+    }
+    widths
 }
 
 /// Fila de la sparkline bajo un chip, si el chip es de hardware y queda sitio en `height`.

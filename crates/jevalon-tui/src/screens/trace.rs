@@ -91,14 +91,12 @@ fn subject(kind: &EventKind) -> &str {
         | EventKind::FlowInvalid { flow, .. }
         | EventKind::FlowRemoved { flow } => flow,
         EventKind::Error { stage, .. } => stage,
-        EventKind::RequestReceived { .. }
-        | EventKind::Backends { .. }
-        | EventKind::Lagged { .. }
-        | EventKind::HubRequest { .. }
-        | EventKind::HubResponse { .. }
-        | EventKind::CapabilityLoaded { .. }
-        | EventKind::CapabilityInvalid { .. }
-        | EventKind::CapabilityRemoved { .. } => "-",
+        EventKind::HubRequest { capability, .. }
+        | EventKind::HubResponse { capability, .. }
+        | EventKind::CapabilityLoaded { capability, .. }
+        | EventKind::CapabilityInvalid { capability, .. }
+        | EventKind::CapabilityRemoved { capability } => capability,
+        EventKind::RequestReceived { .. } | EventKind::Backends { .. } | EventKind::Lagged { .. } => "-",
     }
 }
 
@@ -170,6 +168,13 @@ fn path_lines(events: &[(Instant, Event)]) -> Vec<(String, Style)> {
             EventKind::PassthroughDone { backend, model, status, duration_ms } => {
                 lines.push((format!("passthrough · {backend} · {model} · {status} · {duration_ms} ms"), theme::text()));
             }
+            EventKind::HubResponse { capability, status, code, elapsed_ms, .. } => {
+                let code = code.as_deref().map_or_else(String::new, |c| format!(" {c}"));
+                lines.push((
+                    format!("hub · {capability} · {status}{code} · {elapsed_ms} ms"),
+                    theme::hub_status(status),
+                ));
+            }
             EventKind::Error { stage, message } => {
                 if let Some(n) = open.take() {
                     lines.push(node_line(&n, None));
@@ -239,6 +244,7 @@ impl Screen for TraceScreen {
                 EventKind::DecisionMade { outcome, .. } => Some((outcome.clone(), theme::outcome(outcome))),
                 EventKind::PassthroughDone { status, .. } => Some((format!("passthrough {status}"), theme::text())),
                 EventKind::Error { .. } => Some(("error".to_string(), theme::error())),
+                EventKind::HubResponse { status, .. } => Some((format!("hub {status}"), theme::hub_status(status))),
                 _ => None,
             })
             .unwrap_or_else(|| ("en curso".to_string(), theme::text()));
@@ -285,6 +291,7 @@ impl Screen for TraceScreen {
                 let style = match &event.kind {
                     EventKind::Error { .. } => theme::error(),
                     EventKind::DecisionMade { outcome, .. } => theme::outcome(outcome),
+                    EventKind::HubResponse { status, .. } => theme::hub_status(status),
                     _ => theme::text(),
                 };
 
@@ -487,6 +494,26 @@ mod tests {
         let kind = lines.iter().position(|l| l.contains("typesafe·nimble")).expect("fila del nodo fallido");
         assert!(lines[kind].contains("800 ms") && lines[kind].contains('—'), "{}", lines[kind]);
         assert!(lines[kind + 1].contains("error · backend: kind: timeout"), "{out}");
+    }
+
+    #[test]
+    fn hub_trace_ends_with_the_hub_row_and_verdict() {
+        let request = EventKind::HubRequest {
+            capability: "tool.risk".into(),
+            capability_version: "1".into(),
+            provider: "toolgate".into(),
+            client: "vscode".into(),
+        };
+        let response = EventKind::HubResponse {
+            capability: "tool.risk".into(),
+            provider: "toolgate".into(),
+            status: "error".into(),
+            code: Some("deadline_exceeded".into()),
+            elapsed_ms: 5000,
+        };
+        let out = render(&mut TraceScreen::new("t1".into()), &ctx_with(vec![(0, request), (5000, response)]));
+        assert!(out.contains("cliente vscode · hub error"), "{out}");
+        assert!(out.contains("hub · tool.risk · error deadline_exceeded · 5000 ms"), "{out}");
     }
 
     #[test]

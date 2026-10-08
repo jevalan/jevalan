@@ -81,9 +81,10 @@ impl App {
             Msg::Status(status) => {
                 self.ctx.source_status = Some(status.clone());
                 if *status == SourceStatus::Connected {
-                    // Los flujos son estado: el daemon los reenvía al conectar, y lo local puede estar obsoleto.
+                    // Flujos y capacidades son estado: el daemon los reenvía al conectar, y lo local puede estar obsoleto.
                     self.ctx.flows.clear();
                     self.ctx.topo.clear_flow_ports();
+                    self.ctx.topo.clear_capabilities();
                     self.ctx.activity.clear_flows();
                 }
                 self.dirty = true;
@@ -147,11 +148,18 @@ impl App {
 
     fn apply(&mut self, e: Event) {
         let now = self.ctx.now;
-        // Anunciar backends y cargar o quitar flujos es idempotente: se aplica aunque la traza ya constara.
+        // Anunciar backends y cargar o quitar flujos y capacidades es idempotente: se aplica aunque la traza ya constara.
         let fresh = self.ctx.store.ingest(e.clone(), now);
-        let is_flow =
-            matches!(e.kind, EventKind::Backends { .. } | EventKind::FlowLoaded { .. } | EventKind::FlowRemoved { .. });
-        if fresh || is_flow {
+        let is_state = matches!(
+            e.kind,
+            EventKind::Backends { .. }
+                | EventKind::FlowLoaded { .. }
+                | EventKind::FlowRemoved { .. }
+                | EventKind::CapabilityLoaded { .. }
+                | EventKind::CapabilityInvalid { .. }
+                | EventKind::CapabilityRemoved { .. }
+        );
+        if fresh || is_state {
             let cues = self.ctx.topo.reduce(&e, now);
             self.ctx.cues.extend(cues);
             self.track_flows(&e.kind);
@@ -414,6 +422,53 @@ mod tests {
         a.update(Msg::Event(Box::new(again.unwrap().clone())));
         assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["agent-guard"]);
         assert_eq!(a.ctx.topo.ports(), ["agent-guard", "passthrough"]);
+    }
+
+    fn capability_loaded(name: &str, provider: &str, kind: &str) -> Msg {
+        let kind = EventKind::CapabilityLoaded {
+            capability: name.into(),
+            version: "1".into(),
+            provider: provider.into(),
+            provider_type: kind.into(),
+        };
+        flow_event(&format!("capability:{name}:1"), kind)
+    }
+
+    #[test]
+    fn capability_loaded_is_idempotent() {
+        let (mut a, _) = app();
+        for _ in 0..2 {
+            for e in crate::fake::capability_events() {
+                a.update(Msg::Event(Box::new(e)));
+            }
+        }
+        assert_eq!(a.ctx.topo.capabilities().count(), 2, "un CAPABILITY_LOADED repetido no duplica");
+        assert_eq!(a.ctx.topo.ports(), ["agent.wakeup", "tool.risk", "passthrough"]);
+        assert!(a.ctx.topo.backends().any(|(n, _)| n == "toolgate"));
+        // Un daemon reiniciado repite el mismo (trace, seq) con otra versión: se aplica aunque ya constara.
+        let kind = EventKind::CapabilityLoaded {
+            capability: "tool.risk".into(),
+            version: "2".into(),
+            provider: "toolgate".into(),
+            provider_type: "exec".into(),
+        };
+        a.update(flow_event("capability:tool.risk:1", kind));
+        assert_eq!(a.ctx.topo.capability("tool.risk").map(|c| c.version.as_str()), Some("2"));
+        a.update(flow_event("r", EventKind::CapabilityRemoved { capability: "tool.risk".into() }));
+        assert_eq!(a.ctx.topo.ports(), ["agent.wakeup", "passthrough"]);
+    }
+
+    #[test]
+    fn connected_resyncs_capabilities() {
+        let (mut a, _) = app();
+        a.update(capability_loaded("tool.risk", "toolgate", "exec"));
+        a.update(capability_loaded("agent.wakeup", "jevalon-flow", "flow"));
+        assert_eq!(a.ctx.topo.capabilities().count(), 2);
+        a.update(Msg::Status(SourceStatus::Connected));
+        assert_eq!(a.ctx.topo.capabilities().count(), 0, "lo local puede estar obsoleto");
+        assert_eq!(a.ctx.topo.backends().count(), 0, "y el chip del especialista con ello");
+        a.update(capability_loaded("agent.wakeup", "jevalon-flow", "flow"));
+        assert_eq!(a.ctx.topo.ports(), ["agent.wakeup", "passthrough"]);
     }
 
     #[test]

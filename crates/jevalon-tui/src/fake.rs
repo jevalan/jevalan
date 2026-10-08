@@ -15,6 +15,13 @@ pub const FLOWS: [(&str, &str); 2] = [
 ];
 pub const BACKENDS: [&str; 2] = ["typesafe", "ollama"];
 const DEFAULT_BACKEND: &str = "ollama";
+/// El flujo que sirve a `agent.wakeup`; no se invoca por `/v1/decide`, así que no entra en `FLOWS`.
+const WAKEUP_FLOW: (&str, &str) = ("agent-wakeup", include_str!("../../../flows/agent-wakeup.yaml"));
+/// (capacidad, versión, id del proveedor, tipo del proveedor) de las capacidades de ejemplo.
+pub const CAPABILITIES: [(&str, &str, &str, &str); 2] =
+    [("agent.wakeup", "1", "jevalon-flow", "flow"), ("tool.risk", "1", "toolgate", "exec")];
+/// Fracción de las trazas que pasan por el hub.
+const HUB_SHARE: f64 = 0.3;
 
 /// (cliente, peso, segundos activo, segundos callado); callado 0 = siempre activo.
 const RHYTHM: [(&str, u64, u64, u64); 8] = [
@@ -65,6 +72,27 @@ pub fn flows() -> Vec<Flow> {
     FLOWS.iter().map(|(name, yaml)| parse(name, yaml, &BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")).collect()
 }
 
+/// El flujo de `agent.wakeup`, ya validado.
+pub fn wakeup_flow() -> Flow {
+    parse(WAKEUP_FLOW.0, WAKEUP_FLOW.1, &BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")
+}
+
+/// Un `CAPABILITY_LOADED` por capacidad, como los que el daemon reenvía tras los flujos.
+pub fn capability_events() -> Vec<Event> {
+    CAPABILITIES
+        .iter()
+        .map(|(name, version, provider, provider_type)| {
+            let kind = EventKind::CapabilityLoaded {
+                capability: (*name).into(),
+                version: (*version).into(),
+                provider: (*provider).into(),
+                provider_type: (*provider_type).into(),
+            };
+            new_event(&format!("capability:{name}:1"), 1, "fake", kind)
+        })
+        .collect()
+}
+
 /// Clientes activos en el segundo `elapsed` según su ritmo.
 pub fn active_clients(elapsed: Duration) -> Vec<&'static str> {
     let s = elapsed.as_secs();
@@ -92,13 +120,16 @@ pub fn pick_client(rng: &mut Rng, elapsed: Duration) -> &'static str {
     active[0]
 }
 
-/// Backend caído en `elapsed`: typesafe de 90 a 100 s de cada 180 s; ollama de 40 a 48 s de cada 150 s.
+/// Backend caído en `elapsed`: typesafe de 90 a 100 s de cada 180 s; ollama de 40 a 48 s de cada 150 s;
+/// toolgate de 120 a 128 s de cada 200 s.
 pub fn down_backend(elapsed: Duration) -> Option<&'static str> {
     let s = elapsed.as_secs();
     if (90..100).contains(&(s % 180)) {
         Some("typesafe")
     } else if (40..48).contains(&(s % 150)) {
         Some("ollama")
+    } else if (120..128).contains(&(s % 200)) {
+        Some("toolgate")
     } else {
         None
     }
@@ -197,18 +228,21 @@ pub fn trace(
 }
 
 fn decide(out: &mut Out, rng: &mut Rng, client: &str, flow: &Flow, down: Option<&str>) {
+    let received = EventKind::RequestReceived {
+        client: client.into(),
+        endpoint: Endpoint::Decide,
+        flow: Some(flow.name.clone()),
+        backend: None,
+    };
+    out.push(0, received);
+    walk(out, rng, flow, Value::Null, down);
+}
+
+/// Recorre `flow` con la misma secuencia de eventos que el daemon. Devuelve el instante final y si hubo desenlace.
+fn walk(out: &mut Out, rng: &mut Rng, flow: &Flow, input: Value, down: Option<&str>) -> (u64, bool) {
     let name = flow.name.as_str();
     let mut t = 0u64;
-    out.push(
-        t,
-        EventKind::RequestReceived {
-            client: client.into(),
-            endpoint: Endpoint::Decide,
-            flow: Some(name.into()),
-            backend: None,
-        },
-    );
-    let mut run = Run::new(flow, serde_json::Value::Null);
+    let mut run = Run::new(flow, input);
     loop {
         match run.next() {
             Next::Ruled(step) => {
@@ -278,14 +312,78 @@ fn decide(out: &mut Out, rng: &mut Rng, client: &str, flow: &Flow, down: Option<
                     duration_ms: t,
                 };
                 out.push(t, made);
-                return;
+                return (t, true);
             }
             Next::Failed { node, error } => {
                 out.push(t, EventKind::Error { stage: "backend".into(), message: format!("{node}: {error}") });
-                return;
+                return (t, false);
             }
         }
     }
+}
+
+/// Una entrada plausible para `agent.wakeup`.
+fn wakeup_input(rng: &mut Rng) -> Value {
+    match rng.range(0, 3) {
+        0 => json!({ "waiting_for": "respuesta del usuario", "from_user": true, "skipped": 0 }),
+        1 => json!({ "waiting_for": "fin del build", "skipped": 2 }),
+        2 => json!({ "waiting_for": "fin del build", "event": "build terminado", "skipped": 25, "max_skips": 10 }),
+        _ => json!({ "waiting_for": "un commit nuevo", "event": "push a main", "skipped": 1 }),
+    }
+}
+
+/// Traza de una petición al hub con la misma secuencia de eventos que el daemon: mitad `agent.wakeup`
+/// (proveedor `flow`, con los eventos del flujo en la misma traza) y mitad `tool.risk` (especialista `exec`).
+pub fn hub_trace(
+    rng: &mut Rng,
+    trace_id: &str,
+    client: &str,
+    wakeup: &Flow,
+    down: Option<&str>,
+) -> Vec<(Duration, Event)> {
+    let mut out = Out { trace_id, events: Vec::new() };
+    let (capability, version, provider, kind) = CAPABILITIES[usize::from(!rng.chance(0.5))];
+    let request = EventKind::HubRequest {
+        capability: capability.into(),
+        capability_version: version.into(),
+        provider: provider.into(),
+        client: client.into(),
+    };
+    out.push(0, request);
+    let (t, status, code) = if kind == "flow" {
+        let input = wakeup_input(rng);
+        match walk(&mut out, rng, wakeup, input, down) {
+            (t, true) => (t, "ok", None),
+            (t, false) => (t, "error", Some("provider_failed")),
+        }
+    } else {
+        out.push(1, EventKind::BackendRequest { backend: provider.into(), model: "-".into(), questions: 1 });
+        let ok = down != Some(provider) && !rng.chance(0.03);
+        let dur = if ok { rng.range(30, 200) } else { 1500 };
+        let t = 1 + dur;
+        let answered = EventKind::BackendResponse {
+            backend: provider.into(),
+            ok,
+            status: 0,
+            duration_ms: dur,
+            input_tokens: None,
+        };
+        out.push(t, answered);
+        match (ok, rng.range(0, 9)) {
+            (false, _) => (t, "error", Some("provider_failed")),
+            (true, 0..=1) => (t, "abstain", None),
+            (true, _) => (t, "ok", None),
+        }
+    };
+    let response = EventKind::HubResponse {
+        capability: capability.into(),
+        provider: provider.into(),
+        status: status.into(),
+        code: code.map(Into::into),
+        elapsed_ms: t,
+    };
+    out.push(t, response);
+    out.events
 }
 
 fn passthrough(out: &mut Out, rng: &mut Rng, client: &str, down: Option<&str>) {
@@ -328,7 +426,12 @@ pub fn spawn(rate: f64, seed: u64) -> Receiver<Feed> {
 
 fn emit(tx: Sender<Feed>, rate: f64, seed: u64) {
     let flows = flows();
-    for e in std::iter::once(backends_event()).chain(loaded_events(&flows)) {
+    let wakeup = wakeup_flow();
+    let announced = std::iter::once(backends_event())
+        .chain(loaded_events(&flows))
+        .chain(loaded_events(std::slice::from_ref(&wakeup)))
+        .chain(capability_events());
+    for e in announced {
         if tx.send(Feed::Event(e)).is_err() {
             return;
         }
@@ -344,7 +447,14 @@ fn emit(tx: Sender<Feed>, rate: f64, seed: u64) {
             let elapsed = now - start;
             let client = pick_client(&mut rng, elapsed);
             n += 1;
-            for (offset, e) in trace(&mut rng, &format!("t{n:06}"), client, &flows, down_backend(elapsed)) {
+            let id = format!("t{n:06}");
+            let down = down_backend(elapsed);
+            let events = if rng.chance(HUB_SHARE) {
+                hub_trace(&mut rng, &id, client, &wakeup, down)
+            } else {
+                trace(&mut rng, &id, client, &flows, down)
+            };
+            for (offset, e) in events {
                 pending.push((now + offset, e));
             }
             next += Duration::from_secs_f64((0.5 + rng.unit()) / rate);
@@ -454,11 +564,79 @@ mod tests {
     }
 
     #[test]
+    fn hub_traces_mirror_the_daemon_sequence() {
+        let wakeup = wakeup_flow();
+        let (mut flow_caps, mut exec_caps, mut statuses) = (0, 0, std::collections::BTreeSet::new());
+        for seed in 0..200 {
+            let tr = hub_trace(&mut Rng::new(seed), "h", "crush", &wakeup, None);
+            let k = kinds(&tr);
+            for (i, (_, e)) in tr.iter().enumerate() {
+                assert_eq!(e.seq, i as u64 + 1, "seed {seed}");
+            }
+            assert!(tr.windows(2).all(|w| w[0].0 <= w[1].0), "seed {seed}: offsets");
+            let EventKind::HubRequest { capability, provider, client, .. } = k[0] else {
+                panic!("seed {seed}: la traza no empieza por HUB_REQUEST");
+            };
+            let EventKind::HubResponse { capability: answered, status, code, elapsed_ms, .. } = k[k.len() - 1] else {
+                panic!("seed {seed}: la traza no acaba en HUB_RESPONSE");
+            };
+            assert_eq!((answered, client.as_str()), (capability, "crush"));
+            assert_eq!(*elapsed_ms, tr[tr.len() - 1].0.as_millis() as u64);
+            assert_eq!(code.is_some(), status == "error", "solo el error lleva code");
+            statuses.insert(status.clone());
+            if capability == "agent.wakeup" {
+                flow_caps += 1;
+                assert_eq!(provider, "jevalon-flow");
+                assert!(k.iter().any(|e| matches!(e, EventKind::NodeStart { flow, .. } if flow == "agent-wakeup")));
+                assert!(k.iter().any(|e| matches!(e, EventKind::DecisionMade { .. } | EventKind::Error { .. })));
+            } else {
+                exec_caps += 1;
+                assert_eq!(provider, "toolgate");
+                assert!(
+                    matches!(k[1], EventKind::BackendRequest { backend, model, .. } if backend == "toolgate" && model == "-")
+                );
+                assert!(matches!(k[2], EventKind::BackendResponse { backend, .. } if backend == "toolgate"));
+                assert_eq!(k.len(), 4);
+            }
+        }
+        assert!(flow_caps > 50 && exec_caps > 50, "flow = {flow_caps}, exec = {exec_caps}");
+        assert_eq!(statuses.len(), 3, "salen ok, abstain y error: {statuses:?}");
+    }
+
+    #[test]
+    fn a_down_specialist_always_fails_with_an_error_status() {
+        let wakeup = wakeup_flow();
+        let mut seen = 0;
+        for seed in 0..100 {
+            let tr = hub_trace(&mut Rng::new(seed), "h", "crush", &wakeup, Some("toolgate"));
+            let k = kinds(&tr);
+            if matches!(k[0], EventKind::HubRequest { capability, .. } if capability == "tool.risk") {
+                seen += 1;
+                assert!(matches!(k[k.len() - 1], EventKind::HubResponse { status, .. } if status == "error"));
+            }
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn capabilities_are_announced_after_the_flows() {
+        let caps = capability_events();
+        let names: Vec<&str> = caps.iter().map(|e| e.kind.name()).collect();
+        assert_eq!(names, ["CAPABILITY_LOADED", "CAPABILITY_LOADED"]);
+        assert_eq!(caps[0].trace_id, "capability:agent.wakeup:1");
+        assert_eq!(loaded_events(&[wakeup_flow()])[0].trace_id, "flow:agent-wakeup:1");
+    }
+
+    #[test]
     fn fake_events_round_trip_as_json() {
         let flows = flows();
         let mut events = loaded_events(&flows);
+        events.extend(loaded_events(&[wakeup_flow()]));
+        events.extend(capability_events());
         for seed in 0..50 {
             events.extend(trace(&mut Rng::new(seed), "t", "crush", &flows, None).into_iter().map(|(_, e)| e));
+            events
+                .extend(hub_trace(&mut Rng::new(seed), "h", "crush", &wakeup_flow(), None).into_iter().map(|(_, e)| e));
         }
         for e in events {
             let text = serde_json::to_string(&e).unwrap();
@@ -499,6 +677,7 @@ mod tests {
     fn backends_go_down_on_schedule() {
         assert_eq!(down_backend(Duration::from_secs(95)), Some("typesafe"));
         assert_eq!(down_backend(Duration::from_secs(44)), Some("ollama"));
+        assert_eq!(down_backend(Duration::from_secs(124)), Some("toolgate"));
         assert_eq!(down_backend(Duration::from_secs(10)), None);
     }
 

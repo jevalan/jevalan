@@ -26,6 +26,27 @@ pub enum PacketStatus {
     Ok,
     Failed,
     Outcome(String),
+    /// Resultado del hub: `ok`, `abstain` o `error`.
+    Hub(String),
+}
+
+/// Lo que se sabe de una capacidad por su `CAPABILITY_LOADED`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityInfo {
+    pub version: String,
+    pub provider: String,
+    /// `flow`, `exec` o `http`.
+    pub kind: String,
+    /// Flujo que la sirve, aprendido del tráfico (el evento de carga no lo dice).
+    pub flow: Option<String>,
+}
+
+/// Camino de una traza abierta: quién preguntó, por qué puerto entró y si es del hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Route {
+    pub client: String,
+    pub port: String,
+    pub hub: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,13 +96,18 @@ pub struct Topology {
     pub(super) failures: HashMap<String, u32>,
     /// Pares (puerto, backend) vistos en algún BACKEND_REQUEST.
     pub(super) port_backend_edges: BTreeSet<(String, String)>,
-    /// trace_id → (cliente, puerto), para devolver la decisión a quien preguntó. Acotado por `MAX_OPEN_TRACES`.
-    pub(super) trace_routes: HashMap<String, (String, String)>,
+    /// trace_id → camino, para devolver la decisión a quien preguntó. Acotado por `MAX_OPEN_TRACES`.
+    pub(super) trace_routes: HashMap<String, Route>,
     /// Orden de llegada de las trazas; puede contener ids ya cerrados.
     pub(super) route_order: VecDeque<String>,
     pub(super) packets: Vec<Packet>,
     /// Color del último resultado de cada puerto; el LED lo conserva hasta el siguiente.
     pub(super) last_status: BTreeMap<String, PacketStatus>,
+    /// Flujos cargados; los que sirven a una capacidad no tienen puerto propio.
+    pub(super) loaded_flows: BTreeSet<String>,
+    pub(super) capabilities: BTreeMap<String, CapabilityInfo>,
+    /// Capacidad → flujo que la sirve; sobrevive a recargas y reconexiones.
+    pub(super) served: BTreeMap<String, String>,
 }
 
 impl Default for Topology {
@@ -103,10 +129,13 @@ impl Topology {
             route_order: VecDeque::new(),
             packets: Vec::new(),
             last_status: BTreeMap::new(),
+            loaded_flows: BTreeSet::new(),
+            capabilities: BTreeMap::new(),
+            served: BTreeMap::new(),
         }
     }
 
-    /// Puertos: los flujos por orden alfabético y `passthrough` al final.
+    /// Puertos: capacidades, flujos que no sirven a ninguna (ambos por orden alfabético) y `passthrough` al final.
     pub fn ports(&self) -> &[String] {
         &self.ports
     }
@@ -156,12 +185,28 @@ impl Topology {
         }
     }
 
-    /// Añade el puerto de un flujo si no estaba, conservando `passthrough` al final.
-    pub(super) fn add_port(&mut self, name: &str) {
-        if name != PASSTHROUGH && !self.ports.iter().any(|p| p == name) {
-            self.ports.push(name.to_string());
-            self.ports.sort_by(|a, b| (a == PASSTHROUGH).cmp(&(b == PASSTHROUGH)).then(a.cmp(b)));
-        }
+    pub fn capabilities(&self) -> impl Iterator<Item = (&str, &CapabilityInfo)> {
+        self.capabilities.iter().map(|(n, c)| (n.as_str(), c))
+    }
+
+    pub fn capability(&self, name: &str) -> Option<&CapabilityInfo> {
+        self.capabilities.get(name)
+    }
+
+    /// `true` si `backend` es el especialista `exec`/`http` de alguna capacidad.
+    pub fn is_provider(&self, backend: &str) -> bool {
+        self.capabilities.values().any(|c| c.kind != "flow" && c.provider == backend)
+    }
+
+    /// Recalcula los puertos: capacidades, flujos libres y `passthrough`.
+    pub(super) fn rebuild_ports(&mut self) {
+        let serving: BTreeSet<&str> =
+            self.served.iter().filter(|(c, _)| self.capabilities.contains_key(*c)).map(|(_, f)| f.as_str()).collect();
+        let mut ports: Vec<String> = self.capabilities.keys().cloned().collect();
+        ports.extend(self.loaded_flows.iter().filter(|f| !serving.contains(f.as_str())).cloned());
+        ports.retain(|p| p != PASSTHROUGH);
+        ports.push(PASSTHROUGH.to_string());
+        self.ports = ports;
     }
 
     pub(super) fn refresh_visible(&mut self) {

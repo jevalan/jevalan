@@ -1,8 +1,9 @@
 use super::model::{
-    BackendState, CLIENT_GONE, Cue, DOWN_AFTER, MAX_OPEN_TRACES, NodeId, PASSTHROUGH, Packet, PacketStatus, Topology,
-    progress,
+    BackendState, CLIENT_GONE, CapabilityInfo, Cue, DOWN_AFTER, MAX_OPEN_TRACES, NodeId, PASSTHROUGH, Packet,
+    PacketStatus, Route, Topology, progress,
 };
 use jevalon_events::{Endpoint, Event, EventKind};
+use jevalon_flow::RULE_BACKEND;
 use serde_json::Value;
 use std::time::Instant;
 
@@ -20,7 +21,7 @@ impl Topology {
                     (Endpoint::Decide, Some(flow)) => flow.clone(),
                     _ => PASSTHROUGH.to_string(),
                 };
-                self.open_trace(&e.trace_id, client, port);
+                self.open_trace(&e.trace_id, client, port, false);
                 if let Some(backend) = backend {
                     self.ensure_backend(backend);
                 }
@@ -52,12 +53,60 @@ impl Topology {
                     }
                 }
             }
+            // En una traza del hub la respuesta cierra la traza; el flujo solo delata a quién sirve.
+            EventKind::DecisionMade { flow, .. } | EventKind::NodeStart { flow, .. }
+                if self.is_hub_trace(&e.trace_id) =>
+            {
+                self.learn_served(&e.trace_id, flow);
+            }
             EventKind::DecisionMade { flow, outcome, .. } => {
                 if outcome == "deny" {
                     cues.push(Cue::Denied(flow.clone()));
                 }
                 self.last_status.insert(flow.clone(), PacketStatus::Outcome(outcome.clone()));
                 self.finish(e, PacketStatus::Outcome(outcome.clone()), now);
+            }
+            EventKind::HubRequest { capability, client, .. } => {
+                if self.clients.insert(client.clone(), now).is_none() {
+                    cues.push(Cue::ClientJoined(client.clone()));
+                }
+                self.refresh_visible();
+                self.open_trace(&e.trace_id, client, capability.clone(), true);
+                self.send(e, NodeId::Client(client.clone()), NodeId::Hub, PacketStatus::Ok, now);
+            }
+            EventKind::HubResponse { capability, status, .. } => {
+                let status = PacketStatus::Hub(status.clone());
+                if self.capabilities.contains_key(capability) {
+                    self.last_status.insert(capability.clone(), status.clone());
+                }
+                if status == PacketStatus::Hub("error".into()) {
+                    cues.push(Cue::Error("hub".into()));
+                }
+                self.finish(e, status, now);
+            }
+            EventKind::CapabilityLoaded { capability, version, provider, provider_type } => {
+                if provider_type != "flow" {
+                    self.ensure_backend(provider);
+                }
+                let flow = self.served.get(capability).cloned();
+                let info = CapabilityInfo {
+                    version: version.clone(),
+                    provider: provider.clone(),
+                    kind: provider_type.clone(),
+                    flow,
+                };
+                if let Some(old) = self.capabilities.insert(capability.clone(), info) {
+                    self.drop_orphan_provider(&old);
+                }
+                self.rebuild_ports();
+            }
+            EventKind::CapabilityRemoved { capability } => {
+                if let Some(old) = self.capabilities.remove(capability) {
+                    self.drop_orphan_provider(&old);
+                }
+                self.last_status.remove(capability);
+                self.served.remove(capability);
+                self.rebuild_ports();
             }
             EventKind::PassthroughDone { status, .. } => {
                 let status = if (200..300).contains(status) { PacketStatus::Ok } else { PacketStatus::Failed };
@@ -66,42 +115,57 @@ impl Topology {
             }
             EventKind::Error { stage, .. } => {
                 cues.push(Cue::Error(stage.clone()));
-                if let Some(port) = self.trace_port(&e.trace_id) {
-                    self.last_status.insert(port, PacketStatus::Failed);
+                if !self.is_hub_trace(&e.trace_id) {
+                    if let Some(port) = self.trace_port(&e.trace_id) {
+                        self.last_status.insert(port, PacketStatus::Failed);
+                    }
+                    self.finish(e, PacketStatus::Failed, now);
                 }
-                self.finish(e, PacketStatus::Failed, now);
             }
             EventKind::Backends { backends } => backends.iter().for_each(|b| self.ensure_backend(b)),
             EventKind::FlowLoaded { flow, definition, .. } => {
-                self.add_port(flow);
+                self.loaded_flows.insert(flow.clone());
+                self.rebuild_ports();
                 let nodes = definition.get("nodes").and_then(Value::as_object);
-                for backend in nodes.into_iter().flat_map(|n| n.values()).filter_map(|n| n["backend"].as_str()) {
+                for backend in nodes
+                    .into_iter()
+                    .flat_map(|n| n.values())
+                    .filter_map(|n| n["backend"].as_str())
+                    .filter(|b| *b != RULE_BACKEND)
+                {
                     self.ensure_backend(backend);
                 }
             }
             EventKind::FlowRemoved { flow } => {
-                self.ports.retain(|p| p != flow || p == PASSTHROUGH);
-                if flow != PASSTHROUGH {
+                self.loaded_flows.remove(flow);
+                if flow != PASSTHROUGH && !self.capabilities.contains_key(flow) {
                     self.last_status.remove(flow);
                 }
+                self.rebuild_ports();
             }
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
             | EventKind::FlowInvalid { .. }
             | EventKind::Lagged { .. }
-            | EventKind::HubRequest { .. }
-            | EventKind::HubResponse { .. }
-            | EventKind::CapabilityLoaded { .. }
-            | EventKind::CapabilityInvalid { .. }
-            | EventKind::CapabilityRemoved { .. } => {}
+            | EventKind::CapabilityInvalid { .. } => {}
         }
         cues
     }
 
-    /// Olvida los puertos de flujo; `passthrough` es fijo.
+    /// Olvida los puertos de flujo; `passthrough` y las capacidades se quedan.
     pub fn clear_flow_ports(&mut self) {
-        self.ports.retain(|p| p == PASSTHROUGH);
-        self.last_status.retain(|p, _| p == PASSTHROUGH);
+        self.loaded_flows.clear();
+        self.last_status.retain(|p, _| p == PASSTHROUGH || self.capabilities.contains_key(p));
+        self.rebuild_ports();
+    }
+
+    /// Olvida las capacidades y los chips de sus especialistas; lo aprendido de a quién sirve cada flujo se conserva.
+    pub fn clear_capabilities(&mut self) {
+        for old in std::mem::take(&mut self.capabilities).values() {
+            self.drop_orphan_provider(old);
+        }
+        self.last_status.retain(|p, _| p == PASSTHROUGH || self.loaded_flows.contains(p));
+        self.rebuild_ports();
     }
 
     /// Caduca paquetes y despide a los clientes que llevan `CLIENT_GONE` sin hacer nada.
@@ -127,7 +191,7 @@ impl Topology {
     }
 
     /// Registra la traza; si ya hay `MAX_OPEN_TRACES`, expulsa las más antiguas.
-    fn open_trace(&mut self, trace_id: &str, client: &str, port: String) {
+    fn open_trace(&mut self, trace_id: &str, client: &str, port: String, hub: bool) {
         if !self.trace_routes.contains_key(trace_id) {
             while self.trace_routes.len() >= MAX_OPEN_TRACES {
                 let Some(old) = self.route_order.pop_front() else { break };
@@ -139,17 +203,42 @@ impl Topology {
             }
             self.route_order.push_back(trace_id.to_string());
         }
-        self.trace_routes.insert(trace_id.to_string(), (client.to_string(), port));
+        self.trace_routes.insert(trace_id.to_string(), Route { client: client.to_string(), port, hub });
     }
 
     fn trace_port(&self, trace_id: &str) -> Option<String> {
-        self.trace_routes.get(trace_id).map(|(_, port)| port.clone())
+        self.trace_routes.get(trace_id).map(|r| r.port.clone())
+    }
+
+    fn is_hub_trace(&self, trace_id: &str) -> bool {
+        self.trace_routes.get(trace_id).is_some_and(|r| r.hub)
+    }
+
+    /// La capacidad de una traza del hub la sirve `flow`: el flujo deja de tener puerto propio.
+    fn learn_served(&mut self, trace_id: &str, flow: &str) {
+        let Some(cap) = self.trace_port(trace_id) else { return };
+        let Some(info) = self.capabilities.get_mut(&cap) else { return };
+        if info.kind == "flow" && info.flow.as_deref() != Some(flow) {
+            info.flow = Some(flow.to_string());
+            self.served.insert(cap, flow.to_string());
+            self.rebuild_ports();
+        }
+    }
+
+    /// Retira el chip del especialista de una capacidad que se va, si nadie más lo usa.
+    fn drop_orphan_provider(&mut self, old: &CapabilityInfo) {
+        if old.kind == "flow" || self.is_provider(&old.provider) {
+            return;
+        }
+        self.backends.remove(&old.provider);
+        self.failures.remove(&old.provider);
+        self.port_backend_edges.retain(|(_, b)| *b != old.provider);
     }
 
     /// Cierra la traza: devuelve el resultado al cliente que preguntó, si se le conoce.
     fn finish(&mut self, e: &Event, status: PacketStatus, now: Instant) {
-        if let Some((client, _)) = self.trace_routes.remove(&e.trace_id) {
-            self.send(e, NodeId::Hub, NodeId::Client(client), status, now);
+        if let Some(route) = self.trace_routes.remove(&e.trace_id) {
+            self.send(e, NodeId::Hub, NodeId::Client(route.client), status, now);
         }
     }
 
@@ -468,6 +557,167 @@ mod tests {
         assert!(t.trace_routes.len() <= MAX_OPEN_TRACES);
         assert!(!t.trace_routes.contains_key("t0"), "la traza más antigua se expulsa");
         assert!(t.trace_routes.contains_key(&format!("t{}", MAX_OPEN_TRACES + 9)));
+    }
+
+    fn cap_loaded(name: &str, provider: &str, kind: &str) -> Event {
+        let kind = EventKind::CapabilityLoaded {
+            capability: name.into(),
+            version: "1".into(),
+            provider: provider.into(),
+            provider_type: kind.into(),
+        };
+        ev(&format!("capability:{name}:1"), kind)
+    }
+
+    fn hub_req(trace: &str, capability: &str, provider: &str, client: &str) -> Event {
+        let kind = EventKind::HubRequest {
+            capability: capability.into(),
+            capability_version: "1".into(),
+            provider: provider.into(),
+            client: client.into(),
+        };
+        ev(trace, kind)
+    }
+
+    fn hub_resp(trace: &str, capability: &str, provider: &str, status: &str) -> Event {
+        let kind = EventKind::HubResponse {
+            capability: capability.into(),
+            provider: provider.into(),
+            status: status.into(),
+            code: (status == "error").then(|| "provider_failed".to_string()),
+            elapsed_ms: 40,
+        };
+        ev(trace, kind)
+    }
+
+    fn node_start(trace: &str, flow: &str) -> Event {
+        let kind = EventKind::NodeStart {
+            flow: flow.into(),
+            node: "n".into(),
+            node_type: "noul".into(),
+            backend: "typesafe".into(),
+            model: "m".into(),
+        };
+        ev(trace, kind)
+    }
+
+    fn flow_decision(trace: &str, flow: &str) -> Event {
+        let kind = EventKind::DecisionMade { flow: flow.into(), outcome: "ok".into(), path_len: 1, duration_ms: 9 };
+        ev(trace, kind)
+    }
+
+    #[test]
+    fn hub_request_and_response_move_packets() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&cap_loaded("tool.risk", "toolgate", "exec"), now);
+        let cues = t.reduce(&hub_req("h", "tool.risk", "toolgate", "vscode"), now);
+        assert_eq!(cues, vec![Cue::ClientJoined("vscode".into())]);
+        assert_eq!(route(last(&t)), (NodeId::Client("vscode".into()), NodeId::Hub));
+        t.reduce(&backend_req("h", "toolgate"), now);
+        assert_eq!(route(last(&t)), (NodeId::Port("tool.risk".into()), NodeId::Backend("toolgate".into())));
+        assert_eq!(t.port_backend_edges().collect::<Vec<_>>(), vec![("tool.risk", "toolgate")]);
+        t.reduce(&backend_resp("h", "toolgate", true), now);
+        assert_eq!(route(last(&t)), (NodeId::Backend("toolgate".into()), NodeId::Port("tool.risk".into())));
+        for (i, status) in ["ok", "abstain", "error"].into_iter().enumerate() {
+            let trace = format!("r{i}");
+            t.reduce(&hub_req(&trace, "tool.risk", "toolgate", "vscode"), now);
+            t.reduce(&hub_resp(&trace, "tool.risk", "toolgate", status), now);
+            assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("vscode".into())));
+            assert_eq!(last(&t).status, PacketStatus::Hub(status.into()));
+            assert_eq!(t.port_status("tool.risk"), Some(&PacketStatus::Hub(status.into())), "el LED toma el status");
+        }
+        let before = t.packets().len();
+        t.reduce(&hub_resp("r0", "tool.risk", "toolgate", "ok"), now);
+        assert_eq!(t.packets().len(), before, "la traza ya está cerrada");
+    }
+
+    #[test]
+    fn capability_events_are_state() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("agent-guard", &["typesafe"]), now);
+        t.reduce(&loaded("agent-wakeup", &["typesafe"]), now);
+        t.reduce(&cap_loaded("tool.risk", "toolgate", "exec"), now);
+        t.reduce(&cap_loaded("agent.wakeup", "jevalon-flow", "flow"), now);
+        t.reduce(&cap_loaded("agent.wakeup", "jevalon-flow", "flow"), now);
+        assert_eq!(t.capabilities().count(), 2, "repetirlo no duplica");
+        assert_eq!(t.ports(), ["agent.wakeup", "tool.risk", "agent-guard", "agent-wakeup", PASSTHROUGH]);
+        // El primer tráfico revela qué flujo sirve a la capacidad: deja de tener puerto propio.
+        t.reduce(&hub_req("h", "agent.wakeup", "jevalon-flow", "crush"), now);
+        t.reduce(&node_start("h", "agent-wakeup"), now);
+        assert_eq!(t.ports(), ["agent.wakeup", "tool.risk", "agent-guard", PASSTHROUGH]);
+        assert_eq!(t.capability("agent.wakeup").and_then(|c| c.flow.as_deref()), Some("agent-wakeup"));
+        // Recargar el flujo o la capacidad no le devuelve el puerto.
+        t.reduce(&loaded("agent-wakeup", &["typesafe"]), now);
+        t.reduce(&cap_loaded("agent.wakeup", "jevalon-flow", "flow"), now);
+        assert_eq!(t.ports(), ["agent.wakeup", "tool.risk", "agent-guard", PASSTHROUGH]);
+        t.reduce(&ev("c", EventKind::CapabilityRemoved { capability: "tool.risk".into() }), now);
+        assert_eq!(t.ports(), ["agent.wakeup", "agent-guard", PASSTHROUGH]);
+        assert!(t.backends().all(|(n, _)| n != "toolgate"), "su especialista se retira con ella");
+        t.reduce(&ev("c", EventKind::CapabilityRemoved { capability: "agent.wakeup".into() }), now);
+        assert_eq!(t.ports(), ["agent-guard", "agent-wakeup", PASSTHROUGH], "sin capacidad, el flujo vuelve");
+        t.clear_capabilities();
+        assert_eq!(t.capabilities().count(), 0);
+    }
+
+    #[test]
+    fn flow_provider_trace_closes_on_the_hub_response() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("agent-wakeup", &["typesafe"]), now);
+        t.reduce(&cap_loaded("agent.wakeup", "jevalon-flow", "flow"), now);
+        t.reduce(&hub_req("h", "agent.wakeup", "jevalon-flow", "cron"), now);
+        t.reduce(&node_start("h", "agent-wakeup"), now);
+        t.reduce(&backend_req("h", "typesafe"), now);
+        assert_eq!(route(last(&t)), (NodeId::Port("agent.wakeup".into()), NodeId::Backend("typesafe".into())));
+        t.reduce(&backend_resp("h", "typesafe", true), now);
+        let before = t.packets().len();
+        assert!(t.reduce(&flow_decision("h", "agent-wakeup"), now).is_empty());
+        assert_eq!(t.packets().len(), before, "el desenlace del flujo no cierra la traza del hub");
+        assert_eq!(t.port_status("agent-wakeup"), None);
+        t.reduce(&hub_resp("h", "agent.wakeup", "jevalon-flow", "ok"), now);
+        assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("cron".into())));
+        assert_eq!(t.port_status("agent.wakeup"), Some(&PacketStatus::Hub("ok".into())));
+    }
+
+    #[test]
+    fn exec_provider_gets_its_own_chip_style() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&cap_loaded("tool.risk", "toolgate", "exec"), now);
+        t.reduce(&cap_loaded("agent.wakeup", "jevalon-flow", "flow"), now);
+        assert!(t.is_provider("toolgate"));
+        assert!(!t.is_provider("jevalon-flow"), "un flujo no es un especialista");
+        let chips: Vec<_> = t.backends().collect();
+        assert_eq!(chips, [("toolgate", BackendState::Up)], "el chip existe antes del primer tráfico");
+        t.reduce(&hub_req("a", "tool.risk", "toolgate", "c"), now);
+        t.reduce(&backend_req("a", "toolgate"), now);
+        for _ in 0..DOWN_AFTER {
+            t.reduce(&backend_resp("a", "toolgate", false), now);
+        }
+        assert!(t.backends().any(|(n, s)| n == "toolgate" && s == BackendState::Down), "cuenta fallos como cualquiera");
+        t.clear_capabilities();
+        assert_eq!(t.backends().count(), 0);
+        assert!(!t.is_provider("toolgate"));
+    }
+
+    #[test]
+    fn rule_nodes_do_not_create_a_chip() {
+        let mut t = Topology::new();
+        t.reduce(&loaded("agent-wakeup", &["typesafe", "-"]), Instant::now());
+        assert_eq!(t.backends().map(|(n, _)| n).collect::<Vec<_>>(), ["typesafe"]);
+    }
+
+    #[test]
+    fn unknown_capability_does_not_grow_the_model() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&hub_req("h", "fantasma", "-", "crush"), now);
+        t.reduce(&hub_resp("h", "fantasma", "-", "error"), now);
+        assert_eq!(t.port_status("fantasma"), None);
+        assert_eq!(t.ports(), [PASSTHROUGH]);
+        assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("crush".into())));
     }
 
     #[test]

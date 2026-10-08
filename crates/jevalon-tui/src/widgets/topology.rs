@@ -52,6 +52,8 @@ enum NodeKind {
         act: bool,
     },
     Chip,
+    /// Especialista `exec`/`http` de una capacidad: chip con la muesca a la derecha.
+    ProviderChip,
     Port,
 }
 
@@ -119,12 +121,17 @@ impl NodeBox {
         }
     }
 
-    fn chip(&self, border: Style, area: Rect, buf: &mut Buffer) {
+    fn chip(&self, provider: bool, border: Style, area: Rect, buf: &mut Buffer) {
         let body = Rect { y: area.y + 1, height: CHIP_H - 2, ..area };
         let block = Block::bordered().border_type(BorderType::Rounded).border_style(border);
         let inner = block.inner(body);
         block.render(body, buf);
-        Paragraph::new(Span::styled(format!("◖ {}", self.label), self.style)).render(inner, buf);
+        if provider {
+            Paragraph::new(Span::styled(format!(" {}", self.label), self.style)).render(inner, buf);
+            put(buf, area, inner.right().saturating_sub(1), inner.y, "◗", border);
+        } else {
+            Paragraph::new(Span::styled(format!("◖ {}", self.label), self.style)).render(inner, buf);
+        }
         for x in (area.x + 1..area.right().saturating_sub(1)).step_by(2) {
             put(buf, area, x, area.y, "╷", border);
             put(buf, area, x, area.y + 1, "┴", border);
@@ -148,7 +155,9 @@ impl NodeContent for NodeBox {
             NodeKind::Switch { act } if fits && area.height >= SWITCH_H && area.width >= 12 => {
                 self.switch(act, border, area, buf);
             }
-            NodeKind::Chip if fits && area.height >= CHIP_H && area.width >= 5 => self.chip(border, area, buf),
+            NodeKind::Chip | NodeKind::ProviderChip if fits && area.height >= CHIP_H && area.width >= 5 => {
+                self.chip(self.kind == NodeKind::ProviderChip, border, area, buf);
+            }
             NodeKind::Port => self.port(border, area, buf),
             _ => self.plain(border, area, buf),
         }
@@ -367,10 +376,16 @@ impl TopologyView {
                 }
                 NodeId::Port(name) => (name.clone(), theme::text(), NodeKind::Plain),
                 NodeId::Backend(name) => {
-                    let kind = if p.h == CHIP_H { NodeKind::Chip } else { NodeKind::Plain };
+                    let provider = topo.is_provider(name);
+                    let kind = match (p.h == CHIP_H, provider) {
+                        (true, true) => NodeKind::ProviderChip,
+                        (true, false) => NodeKind::Chip,
+                        _ => NodeKind::Plain,
+                    };
+                    let up = if provider { theme::provider() } else { theme::text() };
                     match backends.get(name.as_str()) {
                         Some(BackendState::Down) => (format!("{name} ✖ down"), theme::error(), kind),
-                        _ => (format!("{name} ● up"), theme::text(), kind),
+                        _ => (format!("{name} ● up"), up, kind),
                     }
                 }
             };
@@ -559,6 +574,32 @@ mod tests {
         topo
     }
 
+    /// Como `loaded_topo`, más el flujo de `agent.wakeup` y las dos capacidades de ejemplo, ya con un primer
+    /// tráfico que revela qué flujo sirve a `agent.wakeup` (y le quita el puerto propio).
+    fn hub_topo(now: Instant) -> Topology {
+        let mut topo = loaded_topo(now);
+        for e in loaded_events(&[crate::fake::wakeup_flow()]).into_iter().chain(crate::fake::capability_events()) {
+            topo.reduce(&e, now);
+        }
+        let request = EventKind::HubRequest {
+            capability: "agent.wakeup".into(),
+            capability_version: "1".into(),
+            provider: "jevalon-flow".into(),
+            client: "crush".into(),
+        };
+        let start = EventKind::NodeStart {
+            flow: "agent-wakeup".into(),
+            node: "user".into(),
+            node_type: "rule".into(),
+            backend: "typesafe".into(),
+            model: "m".into(),
+        };
+        topo.reduce(&Event { kind: request, ..req("first", "crush") }, now);
+        topo.reduce(&Event { kind: start, seq: 2, ..req("first", "crush") }, now);
+        topo.tick(now + PACKET_TTL * 2);
+        topo
+    }
+
     fn text(buf: &Buffer, area: Rect) -> String {
         let mut s = String::new();
         for y in area.top()..area.bottom() {
@@ -666,6 +707,53 @@ mod tests {
         let mut buf = Buffer::empty(area);
         TopologyView::new().render(&topo, t0 + PACKET_TTL / 3, FxMode::Events, area, &mut buf);
         insta::assert_snapshot!(text(&buf, area));
+    }
+
+    #[test]
+    fn snapshot_with_hub_traffic() {
+        let t0 = Instant::now();
+        let mut topo = hub_topo(t0);
+        let wakeup = crate::fake::wakeup_flow();
+        let mut rng = crate::fake::Rng::new(11);
+        for (i, client) in ["crush", "vscode", "cli", "cron", "ci-bot", "script-a"].iter().enumerate() {
+            for (offset, e) in crate::fake::hub_trace(&mut rng, &format!("h{i}"), client, &wakeup, None) {
+                topo.reduce(&e, t0 + offset);
+            }
+        }
+        let area = Rect::new(0, 0, 120, 20);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, t0 + PACKET_TTL / 3, FxMode::Events, area, &mut buf);
+        insta::assert_snapshot!(text(&buf, area));
+    }
+
+    #[test]
+    fn provider_chip_has_a_notch_on_the_right_and_backend_chips_do_not() {
+        let now = Instant::now();
+        let topo = hub_topo(now);
+        let area = Rect::new(0, 0, 120, 20);
+        let mut buf = Buffer::empty(area);
+        let mut view = TopologyView::new();
+        view.render(&topo, now, FxMode::Events, area, &mut buf);
+        let provider = view.node_area(&NodeId::Backend("toolgate".into())).expect("chip del especialista");
+        let out = text(&buf, provider);
+        assert!(out.contains("toolgate ● up") && out.contains('◗') && !out.contains('◖'), "{out}");
+        let backend = view.node_area(&NodeId::Backend("typesafe".into())).expect("chip del backend");
+        let out = text(&buf, backend);
+        assert!(out.contains('◖') && !out.contains('◗'), "{out}");
+    }
+
+    #[test]
+    fn capability_ports_carry_their_full_names() {
+        let now = Instant::now();
+        let topo = hub_topo(now);
+        let area = Rect::new(0, 0, 120, 20);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        for label in ["agent.wakeup", "tool.risk", "agent-guard", "model-route", "passthrough"] {
+            assert!(out.contains(label), "falta {label:?} en\n{out}");
+        }
+        assert!(!out.contains("agent-wakeup"), "el flujo que sirve a una capacidad no tiene puerto propio en\n{out}");
     }
 
     #[test]

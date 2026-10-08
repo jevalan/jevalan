@@ -2,6 +2,7 @@
 
 use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen, SourceStatus};
+use crate::screens::capability::CapabilityScreen;
 use crate::screens::flow::FlowScreen;
 use crate::screens::trace::TraceScreen;
 use crate::theme;
@@ -16,7 +17,7 @@ use ratatui::widgets::{Block, Paragraph};
 
 const KEYS: &[KeyHint] = &[
     KeyHint { key: "tab", desc: "foco topología / feed" },
-    KeyHint { key: "enter", desc: "abrir flujo (puerto)" },
+    KeyHint { key: "enter", desc: "abrir flujo o capacidad (puerto)" },
     KeyHint { key: "←↑↓→ hjkl", desc: "mover la vista (topología)" },
     KeyHint { key: "+ -", desc: "zoom" },
     KeyHint { key: "0", desc: "ajustar a la vista" },
@@ -163,10 +164,18 @@ impl Screen for Dashboard {
             Msg::Key(k)
                 if k.kind == KeyEventKind::Press && k.code == KeyCode::Enter && self.focus == Focus::Topology =>
             {
-                if let Some(NodeId::Port(flow)) = self.topo_view.selected()
-                    && flow != PASSTHROUGH
+                if let Some(NodeId::Port(name)) = self.topo_view.selected()
+                    && name != PASSTHROUGH
                 {
-                    return Some(Nav::Push(Box::new(FlowScreen::new(flow.clone()))));
+                    // Una capacidad servida por un flujo abre el flujo; la de un especialista, su ficha.
+                    let screen: Box<dyn Screen> = match ctx.topo.capability(name) {
+                        Some(cap) => match (cap.kind.as_str(), &cap.flow) {
+                            ("flow", Some(flow)) => Box::new(FlowScreen::new(flow.clone())),
+                            _ => Box::new(CapabilityScreen::new(name.clone())),
+                        },
+                        None => Box::new(FlowScreen::new(name.clone())),
+                    };
+                    return Some(Nav::Push(screen));
                 }
             }
             Msg::Key(k)
@@ -352,25 +361,103 @@ mod tests {
         assert_eq!(d.feed_selected, 0);
     }
 
-    #[test]
-    fn with_traffic_shows_metrics_and_feed() {
-        let mut d = settled();
-        let now = Instant::now();
+    /// Contexto con los flujos y las capacidades de ejemplo cargados y algo de tráfico: doce decisiones por flujo
+    /// y una docena de peticiones al hub (para el flujo `agent-wakeup` y para el especialista `toolgate`).
+    fn hub_ctx(now: Instant) -> Ctx {
         let mut ctx = Ctx::new(FxMode::Events, now);
-        let flows = crate::fake::flows();
-        for e in crate::fake::loaded_events(&flows) {
+        let (flows, wakeup) = (crate::fake::flows(), crate::fake::wakeup_flow());
+        let announced = crate::fake::loaded_events(&flows)
+            .into_iter()
+            .chain(crate::fake::loaded_events(std::slice::from_ref(&wakeup)))
+            .chain(crate::fake::capability_events());
+        for e in announced {
             ctx.topo.reduce(&e, now);
+            ctx.store.ingest(e, now);
         }
         let mut rng = crate::fake::Rng::new(3);
         for i in 0..12 {
-            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", &flows, None) {
+            let traces = [
+                crate::fake::trace(&mut rng, &format!("t{i}"), "crush", &flows, None),
+                crate::fake::hub_trace(&mut rng, &format!("h{i}"), ["vscode", "cron"][i % 2], &wakeup, None),
+            ];
+            for (_, e) in traces.into_iter().flatten() {
                 ctx.topo.reduce(&e, now);
                 ctx.store.ingest(e, now);
             }
         }
-        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        ctx.topo.tick(now + crate::topology::PACKET_TTL * 2);
+        ctx
+    }
+
+    #[test]
+    fn with_traffic_shows_metrics_and_feed() {
+        let mut d = settled();
+        let ctx = hub_ctx(Instant::now());
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         term.draw(|f| d.draw(&ctx, f, f.area())).unwrap();
         insta::assert_snapshot!(term.backend().to_string());
+    }
+
+    #[test]
+    fn hub_responses_show_up_in_the_feed_and_the_metrics() {
+        let mut d = settled();
+        let ctx = hub_ctx(Instant::now());
+        let out = render_wide(&mut d, &ctx);
+        assert!(out.contains("tool.risk") && out.contains("agent.wakeup"), "{out}");
+        assert!(out.contains("ms"), "{out}");
+        assert!(ctx.store.outcomes().contains_key("ok"));
+    }
+
+    fn render_wide(d: &mut Dashboard, ctx: &Ctx) -> String {
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        term.draw(|f| d.draw(ctx, f, f.area())).unwrap();
+        term.backend().to_string()
+    }
+
+    /// Lleva la selección de la topología al puerto `name` con `n` y pulsa `enter`; devuelve lo que se ve después.
+    fn open_port(name: &str) -> String {
+        let now = Instant::now();
+        let mut app = crate::app::App::new(Box::new(settled()), FxMode::Events, now);
+        // Los eventos van por el camino de la aplicación, para que ella sepa de flujos y capacidades.
+        let (flows, wakeup) = (crate::fake::flows(), crate::fake::wakeup_flow());
+        let announced = crate::fake::loaded_events(&flows)
+            .into_iter()
+            .chain(crate::fake::loaded_events(std::slice::from_ref(&wakeup)))
+            .chain(crate::fake::capability_events());
+        for e in announced {
+            app.update(Msg::Event(Box::new(e)));
+        }
+        let mut rng = crate::fake::Rng::new(5);
+        for i in 0..6 {
+            for (_, e) in crate::fake::hub_trace(&mut rng, &format!("h{i}"), "crush", &wakeup, None) {
+                app.update(Msg::Event(Box::new(e)));
+            }
+        }
+        let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        for _ in 0..24 {
+            app.update(press(KeyCode::Char('n')));
+            term.draw(|f| app.draw(f)).unwrap();
+            // El título del panel de métricas dice qué nodo está seleccionado.
+            if term.backend().to_string().contains(&format!("{name} ·")) {
+                break;
+            }
+        }
+        app.update(press(KeyCode::Enter));
+        term.draw(|f| app.draw(f)).unwrap();
+        term.backend().to_string()
+    }
+
+    #[test]
+    fn enter_on_an_exec_capability_opens_its_card() {
+        let out = open_port("tool.risk");
+        assert!(out.contains("proveedor toolgate · exec") && out.contains("últimas respuestas"), "{out}");
+    }
+
+    #[test]
+    fn enter_on_a_flow_capability_opens_its_flow() {
+        let out = open_port("agent.wakeup");
+        assert!(out.contains("agent-wakeup") && out.contains("Wakegate como flujo"), "{out}");
     }
 
     fn press(code: KeyCode) -> Msg {

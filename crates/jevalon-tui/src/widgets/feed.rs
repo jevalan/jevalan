@@ -8,13 +8,18 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Widget};
 
-/// Línea de una decisión: `{hh:mm:ss} {cliente:<10} {flujo:<14} {outcome:<9} {confianza:.2}`
+/// Línea de una decisión: `{hh:mm:ss} {cliente:<10} {flujo:<14} {outcome:<9} {confianza:.2}`.
+/// Una respuesta del hub lleva la capacidad, el `status` y los milisegundos en lugar de la confianza.
 pub fn row(d: &Decision) -> Line<'static> {
     let ts_str = if d.ts.len() >= 19 { d.ts[11..19].to_string() } else { "--:--:--".to_string() };
+    let (style, tail) = match d.hub_ms {
+        Some(ms) => (theme::hub_status(&d.outcome), format!(" {ms}ms")),
+        None => (theme::outcome(&d.outcome), format!(" {:.2}", d.confidence)),
+    };
     Line::from(vec![
         Span::raw(format!("{ts_str} {:<10.10} {:<14.14} ", d.client, d.flow)),
-        Span::styled(format!("{:<9}", d.outcome), theme::outcome(&d.outcome)),
-        Span::raw(format!(" {:.2}", d.confidence)),
+        Span::styled(format!("{:<9}", d.outcome), style),
+        Span::raw(tail),
     ])
 }
 
@@ -70,6 +75,7 @@ mod tests {
             client: client.into(),
             flow: "agent-guard".into(),
             confidence: 0.876,
+            hub_ms: None,
         }
     }
 
@@ -80,6 +86,23 @@ mod tests {
             "14:02:11 crush      agent-guard    ask-user  0.88"
         );
         assert!(plain(row(&decision("", "a-very-long-client-name"))).starts_with("--:--:-- a-very-lon "));
+    }
+
+    #[test]
+    fn hub_rows_show_capability_status_and_milliseconds() {
+        let d = Decision {
+            outcome: "abstain".into(),
+            flow: "tool.risk".into(),
+            confidence: 0.0,
+            hub_ms: Some(412),
+            ..decision("2026-10-07T14:02:11Z", "vscode")
+        };
+        let line = row(&d);
+        assert_eq!(plain(line.clone()), "14:02:11 vscode     tool.risk      abstain   412ms");
+        assert_eq!(line.spans[1].style, theme::hub_status("abstain"));
+        for (status, color) in [("ok", theme::ALLOW), ("abstain", theme::ABSTAIN), ("error", theme::FAILED)] {
+            assert_eq!(theme::hub_status(status).fg, Some(color));
+        }
     }
 
     #[test]
