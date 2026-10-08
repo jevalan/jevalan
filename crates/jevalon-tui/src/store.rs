@@ -8,6 +8,16 @@ pub const MAX_TRACES: usize = 500;
 pub const MAX_DECISIONS: usize = 200;
 pub const MAX_CLIENTS: usize = 200;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// Segundos de crónica de latencia por backend: un cubo por segundo.
+pub const LATENCY_BUCKETS: usize = 60;
+
+/// Respuesta de un backend: instante de llegada, duración y si salió bien.
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    at: Instant,
+    ms: u64,
+    ok: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct TraceRecord {
@@ -60,6 +70,7 @@ pub struct Store {
     /// Flujo → outcome → decisiones.
     flows: BTreeMap<String, BTreeMap<String, u64>>,
     backends: BTreeMap<String, BackendStats>,
+    latencies: BTreeMap<String, VecDeque<Sample>>,
     clients: BTreeMap<String, ClientStats>,
     errors: u64,
     lagged: u64,
@@ -118,6 +129,11 @@ impl Store {
                 stats.last_ms = Some(ms);
                 stats.total_ms += ms;
                 stats.responses += 1;
+                let samples = self.latencies.entry(backend.clone()).or_default();
+                samples.push_back(Sample { at: now, ms: *duration_ms, ok: *ok });
+                while samples.front().is_some_and(|s| now.duration_since(s.at) >= RATE_WINDOW) {
+                    samples.pop_front();
+                }
             }
             EventKind::DecisionMade { flow, outcome, .. } => {
                 *self.outcomes.entry(outcome.clone()).or_default() += 1;
@@ -218,6 +234,36 @@ impl Store {
 
     pub fn client(&self, name: &str) -> Option<&ClientStats> {
         self.clients.get(name)
+    }
+
+    /// Latencia de las respuestas buenas de un backend en los últimos 60 s, de la más antigua a la más reciente.
+    /// Un cubo por segundo con la media de sus muestras; `None` si no hubo respuesta buena en ese segundo.
+    pub fn latency_series(&self, backend: &str, now: Instant) -> Vec<Option<u64>> {
+        let mut sums = vec![(0u64, 0u64); LATENCY_BUCKETS];
+        for s in self.window(backend, now).filter(|s| s.ok) {
+            let slot = &mut sums[LATENCY_BUCKETS - 1 - now.duration_since(s.at).as_secs() as usize];
+            *slot = (slot.0 + s.ms, slot.1 + 1);
+        }
+        sums.into_iter().map(|(sum, n)| (n > 0).then(|| sum / n)).collect()
+    }
+
+    /// Cubos (como en `latency_series`) donde al menos una respuesta falló.
+    pub fn latency_failures(&self, backend: &str, now: Instant) -> Vec<bool> {
+        let mut out = vec![false; LATENCY_BUCKETS];
+        for s in self.window(backend, now).filter(|s| !s.ok) {
+            out[LATENCY_BUCKETS - 1 - now.duration_since(s.at).as_secs() as usize] = true;
+        }
+        out
+    }
+
+    /// Latencia de la última respuesta del backend.
+    pub fn last_latency(&self, backend: &str) -> Option<u64> {
+        self.latencies.get(backend)?.back().map(|s| s.ms)
+    }
+
+    fn window(&self, backend: &str, now: Instant) -> impl Iterator<Item = &Sample> {
+        let in_window = move |s: &&Sample| now.checked_duration_since(s.at).is_some_and(|d| d < RATE_WINDOW);
+        self.latencies.get(backend).into_iter().flatten().filter(in_window)
     }
 
     /// Peticiones por segundo, media de los últimos 5 s.
@@ -436,5 +482,48 @@ mod tests {
         }
         assert_eq!(s.decisions().count(), MAX_DECISIONS);
         assert_eq!(s.decisions().next().unwrap().trace_id, format!("t{}", MAX_DECISIONS + 4));
+    }
+
+    #[test]
+    fn latency_series_buckets_by_second() {
+        let mut s = Store::new();
+        let t0 = Instant::now();
+        s.ingest(backend_resp("t", 1, true, 100), t0);
+        s.ingest(backend_resp("t", 2, true, 300), t0 + Duration::from_millis(400));
+        s.ingest(backend_resp("t", 3, true, 50), t0 + Duration::from_secs(2));
+        let now = t0 + Duration::from_millis(2500);
+        let series = s.latency_series("ollama", now);
+        assert_eq!(series.len(), LATENCY_BUCKETS);
+        assert_eq!(series[59], Some(50));
+        assert_eq!(series[58], None);
+        assert_eq!(series[57], Some(200), "media de 100 y 300");
+        assert_eq!(s.last_latency("ollama"), Some(50));
+        assert!(s.latency_series("nadie", now).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn old_samples_fall_out_of_the_window() {
+        let mut s = Store::new();
+        let t0 = Instant::now();
+        s.ingest(backend_resp("t", 1, true, 100), t0);
+        s.ingest(backend_resp("t", 2, true, 70), t0 + Duration::from_secs(30));
+        let later = t0 + Duration::from_secs(61);
+        let series = s.latency_series("ollama", later);
+        assert_eq!(series.iter().flatten().count(), 1);
+        assert_eq!(series[28], Some(70));
+        s.ingest(backend_resp("t", 3, true, 10), later);
+        assert_eq!(s.latencies["ollama"].len(), 2, "la muestra vieja se purga al ingerir");
+    }
+
+    #[test]
+    fn failures_are_marked() {
+        let mut s = Store::new();
+        let t0 = Instant::now();
+        s.ingest(backend_resp("t", 1, true, 100), t0);
+        s.ingest(backend_resp("t", 2, false, 800), t0 + Duration::from_secs(1));
+        let now = t0 + Duration::from_secs(1);
+        let (series, failed) = (s.latency_series("ollama", now), s.latency_failures("ollama", now));
+        assert_eq!((series[59], failed[59]), (None, true));
+        assert_eq!((series[58], failed[58]), (Some(100), false));
     }
 }

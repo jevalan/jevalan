@@ -2,9 +2,11 @@
 
 use crate::fx::FxMode;
 use crate::screen::Msg;
+use crate::store::Store;
 use crate::theme;
 use crate::topology::{
     BackendState, CHIP_H, ClientState, NodeId, Packet, PacketStatus, Placed, SWITCH_H, Topology, layout, progress,
+    sparkline_row,
 };
 use crate::widgets::geometry::point_along;
 use rataflow::{
@@ -275,6 +277,39 @@ impl TopologyView {
             self.last_layout.iter().filter_map(|(id, _)| Some((id.clone(), self.screen_box(id, area)?))).collect();
     }
 
+    /// Bajo cada chip, la crónica de latencia del backend: sparkline escalada al máximo y la última medida.
+    /// Los cubos con fallo (y sin respuesta buena) se marcan con `×` en rojo.
+    pub fn render_latency(&self, store: &Store, now: Instant, area: Rect, buf: &mut Buffer) {
+        const GLYPHS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+        for (id, p) in &self.last_layout {
+            let NodeId::Backend(name) = id else { continue };
+            let Some(b) = self.boxes.get(id) else { continue };
+            if sparkline_row(*p, area.height).is_none() || b.height < CHIP_H || b.bottom() >= area.bottom() {
+                continue;
+            }
+            let y = b.bottom();
+            let tail = store.last_latency(name).map_or_else(|| " —".to_string(), |ms| format!(" {ms}ms"));
+            let tail_w = tail.chars().count() as u16;
+            let Some(spark_w) = b.width.checked_sub(tail_w).filter(|w| *w >= 4) else { continue };
+            let series = store.latency_series(name, now);
+            let failed = store.latency_failures(name, now);
+            let from = series.len() - usize::from(spark_w).min(series.len());
+            let max = series.iter().flatten().copied().max().unwrap_or(0).max(1);
+            for (i, (v, f)) in series[from..].iter().zip(&failed[from..]).enumerate() {
+                let (glyph, style) = match v {
+                    Some(v) => (GLYPHS[(v * 7 / max).min(7) as usize], theme::spark()),
+                    None if *f => ("×", theme::error()),
+                    None => (" ", theme::dim()),
+                };
+                // Alineada a la derecha: si hay menos cubos que ancho, sobra aire a la izquierda.
+                put(buf, area, b.x + spark_w - (series.len() - from) as u16 + i as u16, y, glyph, style);
+            }
+            for (i, c) in tail.chars().enumerate() {
+                put(buf, area, b.x + spark_w + i as u16, y, &c.to_string(), theme::text());
+            }
+        }
+    }
+
     fn screen_box(&self, id: &NodeId, area: Rect) -> Option<Rect> {
         let (l, t, r, b) = self.flow.node_terminal_rect(&key(id))?;
         let (l, t) = (l.max(i32::from(area.left())), t.max(i32::from(area.top())));
@@ -496,7 +531,7 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::layout::Rect;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn req(trace: &str, client: &str) -> Event {
         Event {
@@ -745,5 +780,36 @@ mod tests {
         });
         assert!(view.handle(&click, area));
         assert_eq!(view.selected(), Some(&NodeId::Port("agent-guard".into())));
+    }
+
+    #[test]
+    fn chip_shows_a_sparkline_and_last_latency() {
+        let t0 = Instant::now();
+        let topo = loaded_topo(t0);
+        let mut store = Store::new();
+        for (i, (ok, ms)) in [(true, 40), (true, 120), (false, 900), (true, 80)].into_iter().enumerate() {
+            let kind = EventKind::BackendResponse {
+                backend: "typesafe".into(),
+                ok,
+                status: if ok { 200 } else { 0 },
+                duration_ms: ms,
+                input_tokens: None,
+            };
+            store.ingest(Event { kind, seq: i as u64 + 2, ..req("a", "crush") }, t0 + Duration::from_secs(i as u64));
+        }
+        let now = t0 + Duration::from_secs(4);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        let mut view = TopologyView::new();
+        view.render(&topo, now, FxMode::Events, area, &mut buf);
+        view.render_latency(&store, now, area, &mut buf);
+        let chip = view.node_area(&NodeId::Backend("typesafe".into())).expect("chip");
+        let row = text(&buf, Rect::new(chip.x, chip.bottom(), chip.width, 1));
+        assert!(row.contains("80ms"), "{row:?}");
+        assert!(row.chars().any(|c| "▁▂▃▄▅▆▇█".contains(c)), "{row:?}");
+        assert!(row.contains('×'), "el fallo debe marcarse: {row:?}");
+        let other = view.node_area(&NodeId::Backend("ollama".into())).expect("chip");
+        let row = text(&buf, Rect::new(other.x, other.bottom(), other.width, 1));
+        assert!(row.contains('—'), "sin datos: {row:?}");
     }
 }

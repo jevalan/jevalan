@@ -47,6 +47,11 @@ pub fn accent() -> Style {
     Style::new().fg(ACCENT)
 }
 
+/// Crónica de latencia bajo cada backend.
+pub fn spark() -> Style {
+    accent()
+}
+
 pub fn title() -> Style {
     accent().add_modifier(Modifier::BOLD)
 }

@@ -25,6 +25,8 @@ const BOX_H: u16 = 3;
 pub const SWITCH_H: u16 = 6;
 /// Alto de un motor dibujado como chip DIP: patitas, cuerpo de tres filas, patitas.
 pub const CHIP_H: u16 = 5;
+/// Fila de la crónica de latencia, justo bajo el chip; solo se reserva si sobra alto.
+pub const SPARK_H: u16 = 1;
 /// Columnas reservadas a la izquierda del switch para los LED de PWR/ACT.
 pub const LED_PANEL_W: u16 = 8;
 
@@ -66,7 +68,8 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
 
     // Con altura de sobra, el hueco se reparte en tercios: margen, aire entre switch y chips, margen.
     let (hub_y, engine_gap) = if hardware_mode {
-        let free = height - SWITCH_H - CHIP_H;
+        let spark = u16::from(height > SWITCH_H + ENGINE_GAP + CHIP_H);
+        let free = height - SWITCH_H - CHIP_H - spark * SPARK_H;
         let gap = (free / 3).max(ENGINE_GAP);
         (free.saturating_sub(gap) / 2, gap)
     } else {
@@ -109,6 +112,12 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     }
 
     out
+}
+
+/// Fila de la sparkline bajo un chip, si el chip es de hardware y queda sitio en `height`.
+pub fn sparkline_row(chip: Placed, height: u16) -> Option<Placed> {
+    let y = chip.y + chip.h;
+    (chip.h == CHIP_H && y + SPARK_H <= height).then_some(Placed { x: chip.x, y, w: chip.w, h: SPARK_H })
 }
 
 #[cfg(test)]
@@ -390,5 +399,26 @@ mod tests {
         let k = t.ports().len() as u16;
         let content = 2 + LED_PANEL_W + k * PORT_W + 2 * (k - 1) + 2 * PAD;
         assert_eq!(get(&layout(&t, 160, 30), &NodeId::Hub).w, content);
+    }
+
+    #[test]
+    fn sparkline_row_only_when_there_is_room() {
+        let t = topo_with_clients(2);
+        for (w, h, room) in [(120, 30, true), (120, 14, true), (120, 13, false), (120, 12, false)] {
+            let placed = layout(&t, w, h);
+            for (id, p) in &placed {
+                if !matches!(id, NodeId::Backend(_)) {
+                    continue;
+                }
+                match sparkline_row(*p, h) {
+                    Some(r) => {
+                        assert!(room, "no debería haber fila a {h}");
+                        assert_eq!((r.x, r.y, r.w, r.h), (p.x, p.y + p.h, p.w, 1));
+                        assert!(r.y < h);
+                    }
+                    None => assert!(!room, "faltó la fila a {h}"),
+                }
+            }
+        }
     }
 }

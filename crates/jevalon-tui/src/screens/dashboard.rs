@@ -204,6 +204,7 @@ impl Screen for Dashboard {
         f.render_widget(block, topo);
         self.topo_area = inner;
         self.topo_view.render(&ctx.topo, ctx.now, ctx.fx, inner, f.buffer_mut());
+        self.topo_view.render_latency(&ctx.store, ctx.now, inner, f.buffer_mut());
         if !ctx.topo.has_live_packets() && ctx.topo.visible_clients().is_empty() {
             let row = Rect::new(inner.x, inner.y + inner.height / 2, inner.width, 1.min(inner.height));
             f.render_widget(
