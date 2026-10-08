@@ -13,8 +13,9 @@ pub enum Probe {
 }
 
 pub async fn probe(base: &str) -> Probe {
-    let client = reqwest::Client::new();
-    match client.get(format!("{base}/healthz")).timeout(Duration::from_millis(500)).send().await {
+    // Windows tarda unos 2 s en dar por rechazada una conexión local: el plazo de conexión ha de holgar.
+    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).build().expect("cliente HTTP");
+    match client.get(format!("{base}/healthz")).timeout(Duration::from_secs(4)).send().await {
         Ok(resp) => {
             let success = resp.status().is_success();
             if success && resp.text().await.is_ok_and(|t| t == "ok") { Probe::Jevalon } else { Probe::Foreign }
@@ -35,5 +36,16 @@ pub async fn wait_healthy(base: &str, wait: Duration) -> bool {
             return false;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_free_port_is_down() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(probe(&format!("http://127.0.0.1:{port}")).await, Probe::Down);
     }
 }
