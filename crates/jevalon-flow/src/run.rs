@@ -41,12 +41,14 @@ pub enum Next<'f> {
     Failed {
         node: String,
         error: String,
+        /// Falló una regla (su error puede citar valores de la entrada), no un backend.
+        rule: bool,
     },
 }
 
 enum Pos {
     At(String),
-    Failed(String, String),
+    Failed(String, String, bool),
 }
 
 /// Una ejecución de un flujo. No hace I/O: quien la conduce pregunta al backend.
@@ -75,7 +77,7 @@ impl<'f> Run<'f> {
                 Ok(b) => (Value::Bool(b), if b { "true" } else { "false" }.to_string()),
                 Err(_) if n.out.contains_key(ERROR) => (Value::Null, ERROR.to_string()),
                 Err(e) => {
-                    self.pos = Pos::Failed(k.clone(), e);
+                    self.pos = Pos::Failed(k.clone(), e, true);
                     let step = rule_step(k, Value::Null, ERROR);
                     self.path.push(step.clone());
                     return Next::Ruled(step);
@@ -87,7 +89,7 @@ impl<'f> Run<'f> {
             return Next::Ruled(step);
         }
         match &self.pos {
-            Pos::Failed(node, error) => Next::Failed { node: node.clone(), error: error.clone() },
+            Pos::Failed(node, error, rule) => Next::Failed { node: node.clone(), error: error.clone(), rule: *rule },
             Pos::At(name) => match flow.nodes.get_key_value(name.as_str()) {
                 Some((k, n)) => Next::Ask { node: k, backend: &n.backend, model: &n.model, question: question(n) },
                 None => {
@@ -131,7 +133,7 @@ impl<'f> Run<'f> {
             Err(e) => {
                 self.pos = match node.out.get(ERROR) {
                     Some(target) => Pos::At(target.clone()),
-                    None => Pos::Failed(name.clone(), e),
+                    None => Pos::Failed(name.clone(), e, false),
                 };
                 self.path.push(step(Value::Null, None, ERROR));
             }

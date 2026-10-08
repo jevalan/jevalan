@@ -75,9 +75,15 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                 });
                 return Ran { finish: Finish::Done { outcome: outcome.into(), data }, path };
             }
-            Next::Failed { node, error } => {
+            Next::Failed { node, error, rule } => {
                 let message = format!("{node}: {error}");
-                tracer.emit(EventKind::Error { stage: "backend".into(), message: message.clone() });
+                // El error de una regla puede citar la entrada: al bus solo llega una frase genérica.
+                let (stage, public) = if rule {
+                    ("rule", format!("la regla {node} no pudo evaluarse"))
+                } else {
+                    ("backend", message.clone())
+                };
+                tracer.emit(EventKind::Error { stage: stage.into(), message: public });
                 return Ran { finish: Finish::Failed { message }, path: run.path().to_vec() };
             }
         }

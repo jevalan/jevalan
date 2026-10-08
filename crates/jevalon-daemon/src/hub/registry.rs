@@ -28,21 +28,23 @@ impl CapRegistry {
         let read = std::fs::read_to_string(path).map_err(|e| format!("no se puede leer {}: {e}", path.display()));
         let parsed = read.and_then(|text| {
             let cap = parse_capability(&name, &text, dir, &|f| flows.get(f).is_some()).map_err(|e| e.to_string())?;
-            Ok((cap, text))
+            // Además del YAML cuentan los esquemas ya resueltos: un `$file` editado también es un cambio.
+            let key = format!("{text}\n@@\n{}\n@@\n{}", cap.input_schema, cap.decision_schema);
+            Ok((cap, key))
         });
 
         // Se publica con el cerrojo tomado: quien se suscribe antes de leer la instantánea no pierde nada.
         let mut inner = self.write();
         match parsed {
-            Ok((cap, text)) => {
+            Ok((cap, key)) => {
                 inner.invalid.remove(&name);
-                if inner.caps.contains_key(&name) && inner.texts.get(&name) == Some(&text) {
+                if inner.caps.contains_key(&name) && inner.texts.get(&name) == Some(&key) {
                     return;
                 }
                 let version = inner.versions.entry(name.clone()).or_insert(0);
                 *version += 1;
                 let event = loaded_event(&name, *version, &cap);
-                inner.texts.insert(name.clone(), text);
+                inner.texts.insert(name.clone(), key);
                 inner.caps.insert(name, Arc::new(cap));
                 bus.publish(event);
             }
@@ -109,6 +111,11 @@ impl CapRegistry {
                 return;
             }
             for path in &event.paths {
+                // Cualquier cambio bajo `schemas/` puede afectar a varias capacidades: se relee todo.
+                if path.parent().is_some_and(|p| p != base) {
+                    self.load_dir(&base, &flows, &bus);
+                    continue;
+                }
                 let Some(name) = cap_name(path) else { continue };
                 if matches!(event.kind, FsKind::Remove(_)) || !path.exists() {
                     self.remove(&name, &bus);
@@ -117,7 +124,7 @@ impl CapRegistry {
                 }
             }
         })?;
-        watcher.watch(&dir, RecursiveMode::NonRecursive)?;
+        watcher.watch(&dir, RecursiveMode::Recursive)?;
         Ok(watcher)
     }
 

@@ -1,5 +1,6 @@
 //! Proveedor `exec`: proceso sin shell, entorno mínimo, salida acotada y muerte al agotar el plazo.
 
+use jevalon_hub::capability::is_batch;
 use jevalon_hub::classify::{ErrorCode, Status};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -23,6 +24,10 @@ pub async fn run(
     input: &Value,
     deadline: Duration,
 ) -> Result<Value, Status> {
+    // Un `.cmd`/`.bat` se lanzaría a través de `cmd.exe`, que es un intérprete: ni hablar.
+    if is_batch(&command[0]) {
+        return Err(failed("un .cmd/.bat pasaría por cmd.exe; usa node con la ruta del script"));
+    }
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).env_clear();
     for name in ["PATH", "SystemRoot"].into_iter().chain(env.iter().map(String::as_str)) {
@@ -34,6 +39,9 @@ pub async fn run(
         }
     }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    // Grupo propio: el plazo mata al especialista y a toda su descendencia.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = cmd.spawn().map_err(|e| failed(format!("no se pudo lanzar el especialista: {:?}", e.kind())))?;
     let (stdin, stdout, stderr) = match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
         (Some(i), Some(o), Some(e)) => (i, o, e),
@@ -56,11 +64,11 @@ pub async fn run(
     let (status, out, err) = match tokio::time::timeout(deadline, work).await {
         Ok(Ok(done)) => done,
         Ok(Err(e)) => {
-            let _ = child.kill().await;
+            kill_tree(&mut child).await;
             return Err(e);
         }
         Err(_) => {
-            let _ = child.kill().await;
+            kill_tree(&mut child).await;
             return Err(Status::error(ErrorCode::DeadlineExceeded, "el especialista no respondió a tiempo"));
         }
     };
@@ -70,6 +78,25 @@ pub async fn run(
         return Err(failed(format!("el especialista terminó con {code}: {detail}")));
     }
     serde_json::from_slice(&out).map_err(|_| failed(format!("la salida del especialista no es JSON: {detail}")))
+}
+
+/// Mata el árbol entero (a lo bruto y sin esperar resultado) y después al hijo directo.
+async fn kill_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        let mut killer = if cfg!(windows) {
+            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            let mut k = Command::new(std::path::Path::new(&root).join("System32").join("taskkill.exe"));
+            k.args(["/T", "/F", "/PID"]).arg(pid.to_string());
+            k
+        } else {
+            let mut k = Command::new("kill");
+            k.args(["-KILL", "--"]).arg(format!("-{pid}"));
+            k
+        };
+        killer.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let _ = killer.status().await;
+    }
+    let _ = child.kill().await;
 }
 
 /// Lee hasta el final; más de `cap` bytes es un fallo si `strict`, y si no se descarta el exceso.

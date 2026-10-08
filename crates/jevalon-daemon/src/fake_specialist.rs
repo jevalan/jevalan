@@ -14,6 +14,18 @@ fn main() {
         "fail" => verdict("ask", "down", "fail-mode"),
         "maybe" => verdict("maybe", "dudoso", "model"),
         "sleep" => std::thread::sleep(std::time::Duration::from_secs(10)),
+        "spawn-grandchild" => {
+            // Un nieto de larga vida que hereda stdout; su PID queda en `input.pid_file`.
+            let exe = std::env::current_exe().expect("current_exe");
+            #[allow(clippy::zombie_processes)] // el nieto debe sobrevivir al padre
+            let mut child =
+                std::process::Command::new(exe).stdin(std::process::Stdio::piped()).spawn().expect("grandchild");
+            let _ = child.stdin.take().expect("stdin").write_all(br#"{"mode":"sleep"}"#);
+            if let Some(path) = input["pid_file"].as_str() {
+                std::fs::write(path, child.id().to_string()).expect("pid_file");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
         "flood" => {
             let block = [b'x'; 64 * 1024];
             let mut out = std::io::stdout();

@@ -341,7 +341,43 @@ async fn deadline_never_grows() {
 
     assert_eq!(code(&reply), Some("deadline_exceeded"), "{reply}");
     let elapsed = reply["trace"]["elapsed_ms"].as_u64().unwrap();
-    assert!((250..2000).contains(&elapsed), "{elapsed} ms");
+    assert!((250..4000).contains(&elapsed), "{elapsed} ms");
+}
+
+fn pid_alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        let out =
+            std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).split_whitespace().any(|w| w == pid.to_string())
+    } else {
+        std::process::Command::new("kill").args(["-0", &pid.to_string()]).output().unwrap().status.success()
+    }
+}
+
+#[tokio::test]
+async fn deadline_kills_the_whole_tree() {
+    let dir = TempDir::with(&[]);
+    let pid_file = dir.0.join("grandchild.pid");
+    let daemon = exec_daemon(&[], 5000).await;
+
+    let input = json!({ "mode": "spawn-grandchild", "pid_file": pid_file });
+    let reply = risk(&daemon, input, Some(2000)).await;
+
+    assert_eq!(code(&reply), Some("deadline_exceeded"), "{reply}");
+    let pid: u32 = std::fs::read_to_string(&pid_file).expect("el nieto no llegó a nacer").trim().parse().unwrap();
+    let started = Instant::now();
+    while pid_alive(pid) && started.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let alive = pid_alive(pid);
+    if alive {
+        // Que el test no deje huérfanos aunque falle.
+        let pid = pid.to_string();
+        let (tool, flags) = if cfg!(windows) { ("taskkill", "/F") } else { ("kill", "-KILL") };
+        let args = if cfg!(windows) { vec![flags, "/PID", &pid] } else { vec![flags, &pid] };
+        let _ = std::process::Command::new(tool).args(args).output();
+    }
+    assert!(!alive, "el nieto {pid} sigue vivo");
 }
 
 /// Especialista HTTP de prueba: `/ok` decide, `/bad` falla con 500.

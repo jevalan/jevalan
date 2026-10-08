@@ -4,6 +4,8 @@ input_schema: { $file: "schemas/tool.risk.input.json" }
 decision_schema: { $file: "schemas/tool.risk.decision.json" }
 provider:
   id: toolgate
+  # En Windows el shim `toolgate.cmd` de npm se rechaza (pasaría por cmd.exe). Allí:
+  #   exec: { command: ["node", "<npm root -g>/@riskaverse/toolgate/dist/cli.js", "decide"], env: [TYPESAFE_API_KEY] }
   exec: { command: ["toolgate", "decide"], env: [TYPESAFE_API_KEY] }
   abstain_when: "response.source == 'no-opinion'"
   error_when: "response.source == 'fail-mode'"

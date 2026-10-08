@@ -187,3 +187,19 @@ async fn removing_its_flow_invalidates_a_capability() {
     assert!(eventually(|| async { daemon.code_of("agent.wakeup").await.as_deref() == Some("invalid_input") }).await);
     assert!(daemon.listing().await["invalid"].as_object().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn editing_a_schema_file_reloads_its_capability() {
+    let daemon = start(&[("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml"))]).await;
+    let schema = daemon.caps.0.join("schemas").join("agent.wakeup.input.json");
+    let mut json: Value = serde_json::from_str(&std::fs::read_to_string(&schema).unwrap()).unwrap();
+    json["description"] = json!("editado a mano");
+
+    std::fs::write(&schema, json.to_string()).unwrap();
+
+    let reloaded = || async {
+        daemon.listing().await["capabilities"]["agent.wakeup"]["input_schema"]["description"] == "editado a mano"
+    };
+    assert!(eventually(reloaded).await);
+    assert!(replay(&daemon).await.iter().any(|e| e["trace_id"] == "capability:agent.wakeup:2"));
+}

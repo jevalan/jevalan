@@ -336,7 +336,7 @@ fn walk(out: &mut Out, rng: &mut Rng, flow: &Flow, input: Value, down: Option<&s
                 out.push(t, made);
                 return (t, true);
             }
-            Next::Failed { node, error } => {
+            Next::Failed { node, error, .. } => {
                 out.push(t, EventKind::Error { stage: "backend".into(), message: format!("{node}: {error}") });
                 return (t, false);
             }

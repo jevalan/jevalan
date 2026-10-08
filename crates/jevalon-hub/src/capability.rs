@@ -181,6 +181,10 @@ pub fn parse_capability(
     let provider = match (p.flow, p.exec, p.http) {
         (Some(flow), None, None) if flow_exists(&flow) => Provider::Flow { flow },
         (Some(flow), None, None) => return Err(CapError::BadProvider(format!("flujo desconocido: {flow}"))),
+        (None, Some(e), None) if !e.command.is_empty() && is_batch(&e.command[0]) => {
+            let msg = "un .cmd/.bat pasaría por cmd.exe; usa [\"node\", \"<ruta>/dist/cli.js\", \"decide\"]";
+            return Err(CapError::BadProvider(msg.into()));
+        }
         (None, Some(e), None) if !e.command.is_empty() => Provider::Exec { command: e.command, env: e.env },
         (None, Some(_), None) => return Err(CapError::BadProvider("exec.command está vacío".into())),
         (None, None, Some(h)) if h.url.starts_with("http://") || h.url.starts_with("https://") => {
@@ -204,6 +208,12 @@ pub fn parse_capability(
         input: Arc::new(input),
         decision: Arc::new(decision),
     })
+}
+
+/// Un `.cmd` / `.bat` haría pasar el lanzamiento por `cmd.exe`, es decir, por un intérprete de órdenes.
+pub fn is_batch(program: &str) -> bool {
+    let lower = program.to_ascii_lowercase();
+    lower.ends_with(".cmd") || lower.ends_with(".bat")
 }
 
 /// `{ $file: "ruta" }` → el JSON de ese fichero, relativo a `base_dir` y sin salir de él.
@@ -316,5 +326,13 @@ defaults: { deadline_ms: 5000 }
             r#"http: { url: "ftp://x" }"#,
         );
         assert!(matches!(load("tool.risk", &y), Err(CapError::BadProvider(_))));
+    }
+
+    #[test]
+    fn cmd_and_bat_are_rejected() {
+        for prog in ["toolgate.cmd", "C:/x/Tool.BAT"] {
+            let y = EXEC.replace("\"toolgate\"", &format!("{prog:?}"));
+            assert!(matches!(load("tool.risk", &y), Err(CapError::BadProvider(m)) if m.contains("cmd.exe")), "{prog}");
+        }
     }
 }

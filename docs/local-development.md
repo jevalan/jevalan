@@ -251,6 +251,14 @@ npm i -g @riskaverse/toolgate
 toolgate decide --help
 ```
 
+On Windows npm installs `toolgate.cmd`, which the hub refuses (launching a `.cmd`/`.bat` goes through
+`cmd.exe`, a shell) and which Rust cannot find without the extension. Point the provider at Node
+instead, using the path printed by `npm root -g`:
+
+```yaml
+exec: { command: ["node", "C:/Users/you/AppData/Roaming/npm/node_modules/@riskaverse/toolgate/dist/cli.js", "decide"], env: [TYPESAFE_API_KEY] }
+```
+
 ### In the demo
 
 `jevalon tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary

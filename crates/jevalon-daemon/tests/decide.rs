@@ -157,3 +157,39 @@ async fn long_client_trace_id_is_400() {
         assert!(reply["error"].is_string());
     }
 }
+
+const BAD_RULE: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: r
+nodes:
+  r: { type: rule, when: "input.n > 1", out: { "true": done, "false": done } }
+outputs:
+  done: { outcome: ok }
+"#;
+
+#[tokio::test]
+async fn rule_failure_events_do_not_leak_input() {
+    let (backend, _script) = scripted_backend().await;
+    let dir = TempDir::with(&[("bad-rule.yaml", BAD_RULE)]);
+    let daemon = start_with_flows(&backend, &dir).await;
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap();
+    let marker = "MARCADOR-SECRETO-77c1";
+
+    let (status, reply) = decide(&daemon, "bad-rule", json!({ "state": { "n": marker } })).await;
+
+    assert_eq!(status, 502, "{reply}");
+    let mut lines = Vec::new();
+    let error = loop {
+        let next =
+            tokio::time::timeout(std::time::Duration::from_secs(3), ws.next()).await.expect("sin ERROR a tiempo");
+        let Message::Text(text) = next.unwrap().unwrap() else { continue };
+        lines.push(text.to_string());
+        let event: Value = serde_json::from_str(&text).unwrap();
+        if event["type"] == "ERROR" {
+            break event;
+        }
+    };
+    assert_eq!(error["payload"]["stage"], "rule", "{error}");
+    assert_eq!(error["payload"]["message"], "la regla r no pudo evaluarse");
+    assert!(lines.iter().all(|l| !l.contains(marker)), "{lines:?}");
+}

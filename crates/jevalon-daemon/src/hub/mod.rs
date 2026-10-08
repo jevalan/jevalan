@@ -17,7 +17,7 @@ struct Inner {
     invalid: BTreeMap<String, String>,
     /// Sube en cada carga válida y sobrevive al borrado.
     versions: BTreeMap<String, u64>,
-    /// Texto del fichero con que se cargó cada capacidad vigente: una relectura idéntica es un no-op.
+    /// YAML más esquemas resueltos con que se cargó cada capacidad vigente: una relectura idéntica es un no-op.
     texts: BTreeMap<String, String>,
 }
 

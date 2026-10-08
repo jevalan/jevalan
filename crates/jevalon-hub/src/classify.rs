@@ -52,11 +52,13 @@ impl Status {
     }
 }
 
-/// Respuesta de un proveedor `exec`/`http`. `error_when` manda sobre `abstain_when`; una expresión que no
-/// puede evaluarse (p. ej. falta el campo) cuenta como falsa.
+/// Respuesta de un proveedor `exec`/`http`. `error_when` manda sobre `abstain_when`; un `error_when` que no
+/// puede evaluarse falla cerrado (error), mientras que un `abstain_when` inevaluable cuenta como falso.
 pub fn classify(response: Value, abstain_when: Option<&str>, error_when: Option<&str>) -> Status {
-    if error_when.is_some_and(|e| holds(e, &response)) {
-        return Status::error(ErrorCode::ProviderFailed, "el especialista informó de un fallo");
+    match error_when.map(|e| eval(e, &response)) {
+        Some(Some(true)) => return Status::error(ErrorCode::ProviderFailed, "el especialista informó de un fallo"),
+        Some(None) => return Status::error(ErrorCode::ProviderFailed, "no se pudo evaluar error_when"),
+        _ => {}
     }
     let reason = || response.get("reason").and_then(Value::as_str).map(String::from);
     match abstain_when {
@@ -77,12 +79,18 @@ pub fn from_flow(outcome: &str, data: Option<Value>) -> Status {
 }
 
 fn holds(expr: &str, response: &Value) -> bool {
-    let Ok(program) = cel::Program::compile(expr) else { return false };
+    eval(expr, response) == Some(true)
+}
+
+/// `None` si la expresión no compila, no se evalúa o no da un booleano.
+fn eval(expr: &str, response: &Value) -> Option<bool> {
+    let program = cel::Program::compile(expr).ok()?;
     let mut ctx = cel::Context::default();
-    if ctx.add_variable("response", response.clone()).is_err() {
-        return false;
+    ctx.add_variable("response", response.clone()).ok()?;
+    match program.execute(&ctx) {
+        Ok(cel::Value::Bool(b)) => Some(b),
+        _ => None,
     }
-    matches!(program.execute(&ctx), Ok(cel::Value::Bool(true)))
 }
 
 /// Cuerpo de la respuesta `jev-hub/0.1`. `abstain` y `error` nunca llevan `decision`.
@@ -134,9 +142,18 @@ mod tests {
     }
 
     #[test]
-    fn missing_field_counts_as_false() {
+    fn missing_abstain_field_counts_as_false() {
         let r = json!({"verdict": "allow"});
-        assert_eq!(classify(r.clone(), Some(TG_ABSTAIN), Some(TG_ERROR)), Status::Ok(r));
+        assert_eq!(classify(r.clone(), Some(TG_ABSTAIN), None), Status::Ok(r));
+    }
+
+    #[test]
+    fn error_when_that_cannot_be_evaluated_fails_closed() {
+        let r = json!({"verdict": "allow"});
+        assert!(matches!(
+            classify(r, Some(TG_ABSTAIN), Some(TG_ERROR)),
+            Status::Error { code: ErrorCode::ProviderFailed, .. }
+        ));
     }
 
     #[test]
