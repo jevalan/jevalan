@@ -111,7 +111,9 @@ Al cargar, un flujo es **inválido** si:
 6. `threshold` o `min_confidence` fuera de `[0, 1]`;
 7. algún `backend` no está en la config;
 8. hay puertos en `out` que no corresponden al tipo del nodo;
-9. hay nodos inalcanzables desde `start` (aviso fatal: se rechaza, para que nadie crea que un nodo se ejecuta cuando no).
+9. hay nodos inalcanzables desde `start` (aviso fatal: se rechaza, para que nadie crea que un nodo se ejecuta cuando no);
+10. el flujo se llama `passthrough` (nombre reservado para el puerto fijo de la TUI);
+11. una opción de `choice` se llama `error` o `low-confidence` (chocaría con los puertos comunes).
 
 Un flujo inválido no se carga; se emite `FLOW_INVALID` con el motivo y los demás siguen sirviendo. `jevalon-flow` expone la validación como función pura para usarla también en tests y, más adelante, en el editor.
 
@@ -125,15 +127,17 @@ Un flujo inválido no se carga; se emite `FLOW_INVALID` con el motivo y los dem�
 
 ```
 POST /v1/decide/{flow}
-{ "state": <string | objeto | array>, "client": "crush", "trace_id"?: "…" }
+{ "state": <string | objeto | array>, "client": "crush", "client_trace_id"?: "…" }
 
-200 { "flow": "agent-guard", "outcome": "allow", "data"?: {…}, "trace_id": "…",
+200 { "flow": "agent-guard", "outcome": "allow", "data"?: {…}, "trace_id": "…", "client_trace_id"?: "…",
       "path": [ { "node": "destructive", "backend": "ollama", "model": "nimble",
                   "answer": 0.12, "confidence": 0.71, "port": "false", "duration_ms": 38 }, … ] }
 400 cuerpo inválido · 404 flujo inexistente · 502 fallo de backend sin `error` cableado (incluye `path` parcial)
 ```
 
 `answer` es JSON: número para `noul`/`score`, string para `choice`.
+
+El `trace_id` lo genera **siempre** jevalon (único por petición). Si el cliente envía `client_trace_id` (string de hasta 128 caracteres; si no, `400`), se devuelve tal cual en la respuesta y no viaja en los eventos.
 
 ### 3.6 Recarga en caliente
 
@@ -212,8 +216,9 @@ Sobre sin cambios salvo la versión: `{ v: 2, id, ts, trace_id, seq, source, kin
 - No se emiten `state` ni `instructions`.
 - En passthrough no se parsean las preguntas: solo `REQUEST_RECEIVED`, `BACKEND_REQUEST` (con `questions` contado si el JSON lo permite, 0 si no), `BACKEND_RESPONSE` y `PASSTHROUGH_DONE`.
 - Desaparecen `HOOK_START`, `HOOK_END`, `ROUTED`, `CONFIDENCE_SCORE`, `ENGINE_REQUEST`, `ENGINE_RESPONSE`.
-- `schema/` se regenera desde el crate.
-- Al abrirse una conexión a `/events`, el daemon envía primero un `FLOW_LOADED` por cada flujo cargado, con `trace_id = flow:<nombre>:<versión>` y `seq = 1`; así la TUI conoce los flujos sin otra petición y una reconexión no duplica nada (la TUI descarta `(trace_id, seq)` ya vistos).
+- `schema/` se regenera desde el crate. Los fixtures v1 (`schema/fixtures/*.json`) se conservan mientras `sdk-ts` los use; los v2 viven en `schema/fixtures/v2/`.
+- Al abrirse una conexión a `/events`, el daemon envía primero un `FLOW_LOADED` por cada flujo cargado, con `trace_id = flow:<nombre>:<versión>` y `seq = 1`; así la TUI conoce los flujos sin otra petición.
+- La TUI trata `FLOW_LOADED`/`FLOW_REMOVED` como estado, no como historial: al conectar (`SourceStatus::Connected`) vacía su lista de flujos y los puertos de flujo, y aplica cada `FLOW_LOADED`/`FLOW_REMOVED` aunque su `(trace_id, seq)` ya se haya visto (es idempotente). Así, tras reiniciar el daemon o cambiar flujos con la TUI desconectada, la lista coincide con la del daemon y no se duplica nada.
 
 ## 6. TUI
 
