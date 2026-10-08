@@ -11,8 +11,10 @@ pub struct Placed {
 
 const CLIENT_W: u16 = 14;
 const ENGINE_W: u16 = 20;
-const HOOK_MAX_W: u16 = 20;
-const HUB_X: u16 = CLIENT_W + 4;
+/// Ancho natural de un puerto, margen interior del switch y aire mínimo tras los clientes.
+const PORT_W: u16 = 15;
+const PAD: u16 = 2;
+const MIN_GAP: u16 = 6;
 const HUB_H: u16 = 5;
 const ENGINE_GAP: u16 = 2;
 const BOX_H: u16 = 3;
@@ -44,8 +46,19 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
         }
     }
 
-    let hub_w = width.saturating_sub(HUB_X + 1);
     let hardware_mode = height >= SWITCH_H + ENGINE_GAP + CHIP_H;
+    let hooks = t.ports();
+    let k = hooks.len() as u16;
+    let m = t.backends().count() as u16;
+
+    // El switch mide lo que sus puertos; nunca más de 2/3 del hueco, ni menos de lo que piden los chips.
+    let region_x = CLIENT_W + MIN_GAP;
+    let avail = width.saturating_sub(region_x);
+    let led = if hardware_mode { LED_PANEL_W } else { 0 };
+    let content = 2 + led + k * PORT_W + 2 * k.saturating_sub(1) + 2 * PAD;
+    let chips = ENGINE_W * (m + 1);
+    let hub_w = content.min(avail * 2 / 3).max(chips).min(avail);
+    let hub_x = region_x + (avail - hub_w) / 2;
 
     // ponytail: por debajo de 13 filas no caben switch y chips; se vuelve a las cajas planas.
     let (hub_h, engine_h) = if hardware_mode { (SWITCH_H, CHIP_H) } else { (HUB_H, BOX_H) };
@@ -55,19 +68,13 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     } else {
         height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2
     };
-    out.push((NodeId::Hub, Placed { x: HUB_X, y: hub_y, w: hub_w, h: hub_h }));
+    out.push((NodeId::Hub, Placed { x: hub_x, y: hub_y, w: hub_w, h: hub_h }));
 
-    let hooks = t.ports();
-    let k = hooks.len() as u16;
     if k > 0 {
-        let inner = if hardware_mode { hub_w.saturating_sub(2 + LED_PANEL_W) } else { hub_w.saturating_sub(2) };
-        let hook_w = (inner.saturating_sub(2 * (k - 1)) / k).min(HOOK_MAX_W);
+        let inner = hub_w.saturating_sub(2 + led + 2 * PAD);
+        let hook_w = (inner.saturating_sub(2 * (k - 1)) / k).min(PORT_W);
         let used = k * hook_w + 2 * (k - 1);
-        let start = if hardware_mode {
-            HUB_X + 1 + LED_PANEL_W + inner.saturating_sub(used) / 2
-        } else {
-            HUB_X + 1 + inner.saturating_sub(used) / 2
-        };
+        let start = hub_x + 1 + led + (hub_w.saturating_sub(2 + led)).saturating_sub(used) / 2;
         for (i, hook) in hooks.iter().enumerate() {
             let x = start + i as u16 * (hook_w + 2);
             out.push((NodeId::Port(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
@@ -75,10 +82,9 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     }
 
     let engines: Vec<&str> = t.backends().map(|(name, _)| name).collect();
-    let m = engines.len() as u16;
     let engine_y = hub_y + hub_h + ENGINE_GAP;
     for (i, name) in engines.into_iter().enumerate() {
-        let center = HUB_X + hub_w * (i as u16 + 1) / (m + 1);
+        let center = hub_x + hub_w * (i as u16 + 1) / (m + 1);
         let x = center.saturating_sub(ENGINE_W / 2);
         out.push((NodeId::Backend(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: engine_h }));
     }
@@ -229,6 +235,66 @@ mod tests {
         for (id, p) in &placed {
             if matches!(id, NodeId::Backend(_)) {
                 assert_eq!(p.h, 3, "motor debe usar BOX_H en modo plano");
+            }
+        }
+    }
+
+    fn ports_n(n: usize) -> Topology {
+        let mut t = Topology::new();
+        let t0 = Instant::now();
+        for i in 0..n {
+            let definition = serde_json::json!({ "nodes": { "n": { "backend": "ollama" } } });
+            let kind = EventKind::FlowLoaded { flow: format!("f{i}"), nodes: 1, definition };
+            let e = Event {
+                v: SCHEMA_VERSION,
+                id: "x".into(),
+                ts: String::new(),
+                trace_id: format!("flow:f{i}:1"),
+                seq: 1,
+                source: "test".into(),
+                kind,
+            };
+            t.reduce(&e, t0);
+        }
+        t
+    }
+
+    #[test]
+    fn hub_is_sized_to_its_ports_not_the_area() {
+        let placed = layout(&topo_with_clients(2), 200, 30);
+        assert!(get(&placed, &NodeId::Hub).w < 100);
+    }
+
+    #[test]
+    fn hub_leaves_air_after_the_clients() {
+        for w in [100, 160] {
+            let placed = layout(&topo_with_clients(2), w, 30);
+            assert!(get(&placed, &NodeId::Hub).x >= CLIENT_W + MIN_GAP, "sin aire a {w} columnas");
+        }
+    }
+
+    #[test]
+    fn hub_is_centred() {
+        let t = topo_with_clients(2);
+        for w in [100u16, 160, 200] {
+            let hub = get(&layout(&t, w, 30), &NodeId::Hub);
+            let left = hub.x - (CLIENT_W + MIN_GAP);
+            let right = w - (hub.x + hub.w);
+            assert!(left.abs_diff(right) <= 1, "descentrado a {w}: {left} vs {right}");
+        }
+    }
+
+    #[test]
+    fn many_ports_still_fit() {
+        let t = ports_n(8);
+        let placed = layout(&t, 100, 30);
+        let hub = get(&placed, &NodeId::Hub);
+        let ports: Vec<Placed> = placed.iter().filter(|(n, _)| matches!(n, NodeId::Port(_))).map(|(_, p)| *p).collect();
+        assert_eq!(ports.len(), 9);
+        for (i, p) in ports.iter().enumerate() {
+            assert!(p.x > hub.x && p.x + p.w < hub.x + hub.w, "puerto fuera del hub");
+            for q in &ports[i + 1..] {
+                assert!(!overlaps(*p, *q));
             }
         }
     }
