@@ -328,7 +328,16 @@ being protected.
   `lab/cassettes/agent.wakeup/backend-down/jev.json` (`{"status": 500, ...}` for node `worth`).
 - Offline uses the fixture's `replay`, then the cassette of the first target in `lab.yaml`. A Jev node
   with no recording leaves the fixture `skipped`, naming the missing node; `skipped` is reported but does
-  not fail.
+  not fail. A cassette that cannot be read or parsed is a **failure** (exit 1), not a `skipped`.
+- **Stale cassettes.** A cassette carries `fixture_version` and `input_hash` (FNV-1a of the fixture
+  `input` as JSON). If either differs from the current fixture, or the cassette predates these fields,
+  the fixture is `skipped` with `cassette desactualizada (versión X, actual Y)`. Bump `version` when you
+  change a fixture and record it again. A hand-made cassette needs both fields too.
+- **`modes`** (optional, `[offline]`, `[live]` or both; default both). `offline` runs only fixtures that
+  include `offline`; `record` and `live` only those that include `live`. Use `modes: [offline]` for cases
+  that only make sense with a hand-made recording (`backend-down`, `fail-mode`, `no-opinion`).
+- Offline needs at least one fixture to actually run: if everything is filtered or `skipped`, it fails
+  with `no se ejecutó ningún fixture`.
 
 ### `lab.yaml`
 
@@ -339,30 +348,57 @@ targets:
 budget: { max_calls: 200, max_cost_usd: 1.0 }                 # mandatory for record and live
 repeat: 3
 prices:
-  jev-latest: { input_per_mtok: 0.0, output_per_mtok: 0.0 }   # USD per million tokens; fill in the real rate
+  jev-latest: { input_per_mtok: 1.0, output_per_mtok: 2.0 }  # USD per million tokens; use the real rate
 ```
 
 A target replaces `backend` and `model` in every non-`rule` node of a `flow` capability. `exec`/`http`
 capabilities take no targets: they run once with their own specialist, named after the `provider.id`.
-A model with no price gives cost `unknown`, never 0.
+The repository's `lab/lab.yaml` ships with the `prices` block commented out: a made-up rate would give
+a made-up cost.
+
+Cost per run is never an estimate. It is `$0 (local)` for `local: true` targets; exactly `$0` when the
+run made no backend call (a rule-only path); the priced sum of tokens when every backend response carried
+`usage`; and `unknown` otherwise (no price, a response without `usage`, or an `exec`/`http` specialist).
+Partial sums are never reported.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
-| `jevalon lab check` | Validates `lab.yaml` and every fixture (schema, `input`, CEL, `replay` keys). No network. Exit 1 on any problem. |
-| `jevalon lab offline [capability] [--fixture id]` | Runs the fixtures from `replay` or cassette. Exit 1 if an assertion fails. |
-| `jevalon lab record [capability] [--target t] [--yes]` | Runs live and writes cassettes (overwrites that fixture and target; never touches `replay`). |
-| `jevalon lab live [capability] [--target t] [--repeat n] [--yes]` | Fixtures x targets x repetitions against real backends; writes `runs/<run-id>/` and prints the summary. |
+| `jevalon lab check` | Validates `lab.yaml` (each target's backend must exist in the daemon config) and every fixture (schema, `input`, CEL, `replay` keys and a manual node replay `confidence` within [0, 1]). No network. Exit 1 on any problem. |
+| `jevalon lab offline [capability] [--fixture id]` | Runs the fixtures from `replay` or cassette. Exit 1 if an assertion fails, a cassette is unreadable or nothing ran. |
+| `jevalon lab record [capability] [--fixture id] [--target t] [--yes] [--force]` | Runs live and writes cassettes (overwrites that fixture and target; never touches `replay`). |
+| `jevalon lab live [capability] [--fixture id] [--target t] [--repeat n] [--yes]` | Fixtures x targets x repetitions against real backends; writes `runs/<run-id>/` and prints the summary. |
+
+The lab reads `JEVALON_CONFIG` from the environment or from `.env`, as `serve` does.
+
+**Exit codes of `record` and `live`.** A broken assertion is data there, not a failure: both exit 0 and
+the report shows what failed. They exit 1 only if they could not start (no `budget`, unknown target,
+declined confirmation, invalid lab), the budget stopped the run (`stopped: budget`) or `runs/` could not
+be written.
+
+**`record` never clobbers a good cassette with a failure.** If any recorded backend or specialist
+response is non-2xx, or the run ends with `status: error`, the existing cassette is kept and the report
+says `cassette no actualizada: <motivo>`. Pass `--force` to write it anyway. Hand-made cassettes such as
+`backend-down/jev.json` therefore survive a failing record.
 
 ### Budget and confirmation
 
 `record` and `live` require `budget`. Before the first call they print the expected number of calls
-(fixtures x targets x repetitions; a flow counts its longest path of Jev nodes, as an upper bound) and ask
-for confirmation unless `--yes`. If that number exceeds `max_calls`, the run aborts before starting. If the
-next call would exceed `max_calls` or the accumulated known cost would exceed `max_cost_usd`, the run
-stops and writes what was done with `stopped: budget`. Both modes respect `hub.allow_exec`: fixtures of a
-disabled `exec` capability come out `skipped`. The lab executes no effects; it returns decisions.
+(fixtures x targets x repetitions) and ask for confirmation unless `--yes`. "Calls" is the **planned upper
+bound**: a flow counts its longest path of Jev nodes, so real calls can be fewer. If that number exceeds
+`max_calls`, the run aborts before starting. Before each execution the run stops, writing what was done
+with `stopped: budget`, if it would exceed `max_calls`, or if the accumulated known cost plus the planned
+Jev-node count times the largest per-call cost seen so far would exceed `max_cost_usd`. Both modes respect
+`hub.allow_exec`: fixtures of a disabled `exec` capability come out `skipped`. The lab executes no
+effects; it returns decisions.
+
+**Cost cap caveat.** With no earlier observation there is nothing to project, so the first priced
+execution always goes ahead: `max_cost_usd` can be exceeded by at most that one execution (after it, the
+projection applies and the cap holds, as long as per-call cost does not grow). Targets with no price
+(and `exec`/`http` specialists) are not controlled by the cost cap at all; the confirmation prompt warns
+`sin precio para <targets>: el presupuesto de coste no los controla`. Local targets cost 0 and are not
+flagged.
 
 ### Reading the report
 
@@ -384,6 +420,10 @@ report warns that there is no basis for stability. Offline reports show only pas
 The Brier score is the mean of `(confidence - hit)^2` over runs that report a confidence, where hit is 1
 if the run passed and 0 otherwise. Lower is better: 0 means confident and right, while a model that is
 sure of itself and wrong approaches 1.
+
+`runs/<run-id>/manifest.json` records `git_commit` (read from `.git`, `unknown` if there is none; no process
+is spawned) and `lab_yaml_hash`, an FNV-1a 64-bit hash of `lab.yaml` in hex (identification, not security).
+A NaN confidence is ignored (treated as none) in the Brier score and reliability table.
 
 `lab live` has no shortcut to point at the demo mocks from the CLI; that path is covered by the crate
 tests (`live_report_has_one_row_per_target`).
