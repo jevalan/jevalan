@@ -25,7 +25,7 @@ impl TraceScreen {
 }
 
 /// Respuesta de un nodo en una palabra: número con dos decimales, texto, o «—» si el backend falló.
-fn answer_text(answer: &Value) -> String {
+pub fn answer_text(answer: &Value) -> String {
     match answer {
         Value::Null => "—".into(),
         Value::String(t) => t.clone(),

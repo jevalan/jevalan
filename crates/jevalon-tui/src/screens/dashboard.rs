@@ -2,8 +2,10 @@
 
 use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen, SourceStatus};
+use crate::screens::flow::FlowScreen;
 use crate::screens::trace::TraceScreen;
 use crate::theme;
+use crate::topology::{NodeId, PASSTHROUGH};
 use crate::widgets::topology::TopologyView;
 use crate::widgets::{feed, metrics};
 use ratatui::Frame;
@@ -14,6 +16,7 @@ use ratatui::widgets::{Block, Paragraph};
 
 const KEYS: &[KeyHint] = &[
     KeyHint { key: "tab", desc: "foco topología / feed" },
+    KeyHint { key: "enter", desc: "abrir flujo (puerto)" },
     KeyHint { key: "←↑↓→ hjkl", desc: "mover la vista (topología)" },
     KeyHint { key: "+ -", desc: "zoom" },
     KeyHint { key: "0", desc: "ajustar a la vista" },
@@ -149,6 +152,15 @@ impl Screen for Dashboard {
                     _ => {}
                 }
             }
+            Msg::Key(k)
+                if k.kind == KeyEventKind::Press && k.code == KeyCode::Enter && self.focus == Focus::Topology =>
+            {
+                if let Some(NodeId::Port(flow)) = self.topo_view.selected()
+                    && flow != PASSTHROUGH
+                {
+                    return Some(Nav::Push(Box::new(FlowScreen::new(flow.clone()))));
+                }
+            }
             Msg::Key(_) if self.focus == Focus::Topology => {
                 self.topo_view.handle(msg, self.topo_area);
             }
@@ -195,8 +207,8 @@ impl Screen for Dashboard {
 
         // Footer: tab key + keys for the focused panel.
         let panel_keys = match self.focus {
-            Focus::Topology => &KEYS[1..5],
-            Focus::Feed => &KEYS[5..],
+            Focus::Topology => &KEYS[1..6],
+            Focus::Feed => &KEYS[6..],
         };
         let mut footer_keys = vec![KEYS[0]];
         footer_keys.extend_from_slice(panel_keys);
@@ -336,6 +348,57 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
         term.draw(|f| d.draw(&ctx, f, f.area())).unwrap();
         insta::assert_snapshot!(term.backend().to_string());
+    }
+
+    fn press(code: KeyCode) -> Msg {
+        Msg::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn loaded() -> Ctx {
+        let now = Instant::now();
+        let mut ctx = Ctx::new(FxMode::Events, now);
+        for e in crate::fake::loaded_events(&crate::fake::flows()) {
+            ctx.topo.reduce(&e, now);
+        }
+        ctx
+    }
+
+    #[test]
+    fn enter_on_a_flow_port_opens_its_screen() {
+        let now = Instant::now();
+        let mut app = crate::app::App::new(Box::new(settled()), FxMode::Events, now);
+        for e in crate::fake::loaded_events(&crate::fake::flows()) {
+            app.update(Msg::Event(Box::new(e)));
+        }
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        // `n` recorre los nodos de la topología; algún puerto de flujo acabará seleccionado.
+        for _ in 0..16 {
+            app.update(press(KeyCode::Char('n')));
+            app.update(press(KeyCode::Enter));
+            if app.depth() == 2 {
+                break;
+            }
+        }
+        assert_eq!(app.depth(), 2);
+        app.update(press(KeyCode::Esc));
+        assert_eq!(app.depth(), 1);
+    }
+
+    #[test]
+    fn enter_on_passthrough_does_nothing() {
+        let mut d = settled();
+        let mut ctx = loaded();
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| d.draw(&ctx, f, f.area())).unwrap();
+        for _ in 0..16 {
+            d.update(&mut ctx, &press(KeyCode::Char('n')));
+            if d.topo_view.selected() == Some(&NodeId::Port(PASSTHROUGH.into())) {
+                break;
+            }
+        }
+        assert_eq!(d.topo_view.selected(), Some(&NodeId::Port(PASSTHROUGH.into())));
+        assert!(d.update(&mut ctx, &press(KeyCode::Enter)).is_none());
     }
 
     #[test]

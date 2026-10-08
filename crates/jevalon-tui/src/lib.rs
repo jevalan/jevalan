@@ -1,5 +1,6 @@
 pub mod app;
 pub mod fake;
+pub mod flow_activity;
 pub mod flow_layout;
 pub mod fx;
 pub mod live;

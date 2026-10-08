@@ -31,4 +31,4 @@ expression: term.backend().to_string()
 "│--:--:-- crush      agent-guard    deny      0.65                                                 │"
 "│--:--:-- crush      agent-guard    allow     0.49                                                 │"
 "└──────────────────────────────────────────────────────────────────────────────────────────────────┘"
-"tab foco topología / feed · ←↑↓→ hjkl mover la vista (topología) · + - zoom · 0 ajustar a la vista ·"
+"tab foco topología / feed · enter abrir flujo (puerto) · ←↑↓→ hjkl mover la vista (topología) · + - "

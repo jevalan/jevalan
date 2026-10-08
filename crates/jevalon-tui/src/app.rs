@@ -85,6 +85,7 @@ impl App {
             }
             Msg::Tick(now) => {
                 self.ctx.now = *now;
+                self.ctx.activity.tick(*now);
                 let cues = self.ctx.topo.tick(*now);
                 self.dirty |= !cues.is_empty();
                 self.ctx.cues.extend(cues);
@@ -144,6 +145,7 @@ impl App {
             let cues = self.ctx.topo.reduce(&e, now);
             self.ctx.cues.extend(cues);
             self.track_flows(&e.kind);
+            self.ctx.activity.on_event(&self.ctx.flows, &e, now);
         }
     }
 
@@ -174,6 +176,7 @@ impl App {
     pub fn needs_redraw(&self) -> bool {
         self.dirty
             || self.ctx.topo.has_live_packets()
+            || self.ctx.activity.has_packets()
             || self.ctx.fx == FxMode::Full
             || self.stack.last().is_some_and(|s| s.animating())
     }

@@ -1,5 +1,6 @@
 //! Contrato de pantalla y contexto compartido.
 
+use crate::flow_activity::FlowActivity;
 use crate::fx::FxMode;
 use crate::store::Store;
 use crate::topology::{Cue, Topology};
@@ -55,6 +56,8 @@ pub struct Ctx {
     pub topo: Topology,
     /// Flujos conocidos por `FLOW_LOADED`, por nombre.
     pub flows: BTreeMap<String, Arc<Flow>>,
+    /// Recorridos de las aristas y paquetes en vuelo de cada flujo.
+    pub activity: FlowActivity,
     pub fx: FxMode,
     pub now: Instant,
     pub paused: bool,
@@ -72,6 +75,7 @@ impl Ctx {
             store: Store::new(),
             topo: Topology::new(),
             flows: BTreeMap::new(),
+            activity: FlowActivity::new(),
             fx,
             now,
             paused: false,
