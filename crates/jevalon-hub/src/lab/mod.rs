@@ -3,3 +3,5 @@
 pub mod assert;
 pub mod config;
 pub mod fixture;
+pub mod metrics;
+pub mod report;
