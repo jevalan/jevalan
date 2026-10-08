@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_TRACES: usize = 500;
 pub const MAX_DECISIONS: usize = 200;
+pub const MAX_CLIENTS: usize = 200;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
@@ -97,6 +98,13 @@ impl Store {
                 let stats = self.clients.entry(client.clone()).or_insert(ClientStats { requests: 0, last_seen: now });
                 stats.requests += 1;
                 stats.last_seen = now;
+                if self.clients.len() > MAX_CLIENTS {
+                    // ponytail: búsqueda lineal del más antiguo, O(n) por cliente nuevo; sobra con 200
+                    let oldest = self.clients.iter().min_by_key(|(_, s)| s.last_seen).map(|(n, _)| n.clone());
+                    if let Some(oldest) = oldest {
+                        self.clients.remove(&oldest);
+                    }
+                }
             }
             EventKind::BackendRequest { backend, .. } => {
                 self.backends.entry(backend.clone()).or_default().calls += 1;
@@ -404,6 +412,18 @@ mod tests {
         assert_eq!(s.trace_count(), MAX_TRACES);
         assert!(s.trace("t0").is_none());
         assert!(s.trace(&format!("t{MAX_TRACES}")).is_some());
+    }
+
+    #[test]
+    fn clients_are_bounded() {
+        let mut s = Store::new();
+        let t0 = Instant::now();
+        for i in 0..MAX_CLIENTS + 5 {
+            s.ingest(req(&format!("t{i}"), &format!("c{i}")), t0 + Duration::from_millis(i as u64));
+        }
+        assert_eq!(s.clients.len(), MAX_CLIENTS);
+        assert!(s.client("c0").is_none(), "el cliente más antiguo sale");
+        assert!(s.client(&format!("c{}", MAX_CLIENTS + 4)).is_some());
     }
 
     #[test]

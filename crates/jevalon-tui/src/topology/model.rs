@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 pub const PACKET_TTL: Duration = Duration::from_millis(600);
 pub const CLIENT_IDLE: Duration = Duration::from_secs(10);
 pub const CLIENT_GONE: Duration = Duration::from_secs(30);
 pub const MAX_VISIBLE_CLIENTS: usize = 5;
+pub const MAX_OPEN_TRACES: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum NodeId {
@@ -74,9 +75,10 @@ pub struct Topology {
     pub(super) failures: HashMap<String, u32>,
     /// Pares (puerto, backend) vistos en algún BACKEND_REQUEST.
     pub(super) port_backend_edges: BTreeSet<(String, String)>,
-    /// trace_id → (cliente, puerto), para devolver la decisión a quien preguntó.
-    // ponytail: solo se limpia al cerrar la traza; una traza sin cierre deja su entrada (acotar si llega el daemon real)
+    /// trace_id → (cliente, puerto), para devolver la decisión a quien preguntó. Acotado por `MAX_OPEN_TRACES`.
     pub(super) trace_routes: HashMap<String, (String, String)>,
+    /// Orden de llegada de las trazas; puede contener ids ya cerrados.
+    pub(super) route_order: VecDeque<String>,
     pub(super) packets: Vec<Packet>,
 }
 
@@ -96,6 +98,7 @@ impl Topology {
             failures: HashMap::new(),
             port_backend_edges: BTreeSet::new(),
             trace_routes: HashMap::new(),
+            route_order: VecDeque::new(),
             packets: Vec::new(),
         }
     }

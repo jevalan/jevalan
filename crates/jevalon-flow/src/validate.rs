@@ -1,5 +1,8 @@
 use crate::model::{Criteria, FlowDef, NodeDef, NodeType, OutputDef};
 use crate::{DEFAULT_MIN_CONFIDENCE, DEFAULT_THRESHOLD, ERROR, LOW_CONFIDENCE};
+
+/// Nombre reservado: el TUI lo usa como puerto fijo del tráfico sin flujo.
+const PASSTHROUGH: &str = "passthrough";
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -78,7 +81,8 @@ pub fn parse(name: &str, yaml: &str, backends: &[&str], default_backend: &str) -
 }
 
 pub fn validate(name: &str, def: FlowDef, backends: &[&str], default_backend: &str) -> Result<Flow, FlowError> {
-    if !valid_name(name) {
+    // `passthrough` es el puerto fijo del TUI; ningún flujo puede reclamarlo.
+    if !valid_name(name) || name == PASSTHROUGH {
         return Err(FlowError::BadName(name.into()));
     }
     if let Some(n) = def.nodes.keys().find(|n| def.outputs.contains_key(*n)) {
@@ -128,6 +132,9 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
             vec!["true".into(), "false".into()]
         }
         (NodeType::Noul, _) => return Err(bad("noul solo admite criteria con claves \"true\" y \"false\"")),
+        (NodeType::Choice, Some(Criteria::Options(m))) if m.keys().any(|k| k == ERROR || k == LOW_CONFIDENCE) => {
+            return Err(bad("las opciones no pueden llamarse error ni low-confidence"));
+        }
         (NodeType::Choice, Some(Criteria::Options(m))) if (2..=255).contains(&m.len()) => m.keys().cloned().collect(),
         (NodeType::Choice, _) => return Err(bad("choice necesita entre 2 y 255 opciones")),
         (NodeType::Score, Some(Criteria::Levels(l))) if (2..=26).contains(&l.len()) => {
@@ -305,6 +312,17 @@ outputs:
     #[test]
     fn bad_flow_name() {
         assert!(matches!(parse("Agent Guard", BASE, &BACKENDS, "ollama").unwrap_err(), FlowError::BadName(_)));
+    }
+
+    #[test]
+    fn passthrough_is_a_reserved_name() {
+        assert!(matches!(parse("passthrough", BASE, &BACKENDS, "ollama").unwrap_err(), FlowError::BadName(_)));
+    }
+
+    #[test]
+    fn choice_options_cannot_shadow_common_ports() {
+        let e = err(&with("research: ~", "error: ~").replace("research: allow", "error: allow"));
+        assert!(matches!(e, FlowError::BadCriteria { .. }));
     }
 
     #[test]

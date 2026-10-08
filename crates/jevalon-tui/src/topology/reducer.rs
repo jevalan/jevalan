@@ -1,5 +1,6 @@
 use super::model::{
-    BackendState, CLIENT_GONE, Cue, DOWN_AFTER, NodeId, PASSTHROUGH, Packet, PacketStatus, Topology, progress,
+    BackendState, CLIENT_GONE, Cue, DOWN_AFTER, MAX_OPEN_TRACES, NodeId, PASSTHROUGH, Packet, PacketStatus, Topology,
+    progress,
 };
 use jevalon_events::{Endpoint, Event, EventKind};
 use serde_json::Value;
@@ -19,7 +20,7 @@ impl Topology {
                     (Endpoint::Decide, Some(flow)) => flow.clone(),
                     _ => PASSTHROUGH.to_string(),
                 };
-                self.trace_routes.insert(e.trace_id.clone(), (client.clone(), port));
+                self.open_trace(&e.trace_id, client, port);
                 if let Some(backend) = backend {
                     self.ensure_backend(backend);
                 }
@@ -103,6 +104,22 @@ impl Topology {
         self.backends.entry(name.to_string()).or_insert(BackendState::Up);
     }
 
+    /// Registra la traza; si ya hay `MAX_OPEN_TRACES`, expulsa las más antiguas.
+    fn open_trace(&mut self, trace_id: &str, client: &str, port: String) {
+        if !self.trace_routes.contains_key(trace_id) {
+            while self.trace_routes.len() >= MAX_OPEN_TRACES {
+                let Some(old) = self.route_order.pop_front() else { break };
+                self.trace_routes.remove(&old);
+            }
+            // ponytail: las trazas cerradas dejan su id en el orden; se purga en bloque, no en cada cierre
+            if self.route_order.len() >= 2 * MAX_OPEN_TRACES {
+                self.route_order.retain(|id| self.trace_routes.contains_key(id));
+            }
+            self.route_order.push_back(trace_id.to_string());
+        }
+        self.trace_routes.insert(trace_id.to_string(), (client.to_string(), port));
+    }
+
     fn trace_port(&self, trace_id: &str) -> Option<String> {
         self.trace_routes.get(trace_id).map(|(_, port)| port.clone())
     }
@@ -122,7 +139,7 @@ impl Topology {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::topology::{CLIENT_IDLE, ClientState, MAX_VISIBLE_CLIENTS, PACKET_TTL};
+    use crate::topology::{CLIENT_IDLE, ClientState, MAX_OPEN_TRACES, MAX_VISIBLE_CLIENTS, PACKET_TTL};
     use jevalon_events::SCHEMA_VERSION;
     use serde_json::json;
     use std::time::Duration;
@@ -349,6 +366,18 @@ mod tests {
         assert_eq!(t.display(&NodeId::Client("c0".into())), NodeId::Overflow);
         assert_eq!(t.display(&NodeId::Client("c6".into())), NodeId::Client("c6".into()));
         assert_eq!(t.display(&NodeId::Hub), NodeId::Hub);
+    }
+
+    #[test]
+    fn open_traces_are_bounded() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        for i in 0..MAX_OPEN_TRACES + 10 {
+            t.reduce(&req(&format!("t{i}"), "crush"), now);
+        }
+        assert!(t.trace_routes.len() <= MAX_OPEN_TRACES);
+        assert!(!t.trace_routes.contains_key("t0"), "la traza más antigua se expulsa");
+        assert!(t.trace_routes.contains_key(&format!("t{}", MAX_OPEN_TRACES + 9)));
     }
 
     #[test]
