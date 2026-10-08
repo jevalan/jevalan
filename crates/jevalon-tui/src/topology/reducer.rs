@@ -88,7 +88,12 @@ impl Topology {
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
             | EventKind::FlowInvalid { .. }
-            | EventKind::Lagged { .. } => {}
+            | EventKind::Lagged { .. }
+            | EventKind::HubRequest { .. }
+            | EventKind::HubResponse { .. }
+            | EventKind::CapabilityLoaded { .. }
+            | EventKind::CapabilityInvalid { .. }
+            | EventKind::CapabilityRemoved { .. } => {}
         }
         cues
     }

@@ -94,6 +94,35 @@ pub enum EventKind {
     FlowRemoved {
         flow: String,
     },
+    HubRequest {
+        capability: String,
+        capability_version: String,
+        provider: String,
+        client: String,
+    },
+    HubResponse {
+        capability: String,
+        provider: String,
+        /// `ok`, `abstain` o `error`.
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        elapsed_ms: u64,
+    },
+    CapabilityLoaded {
+        capability: String,
+        version: String,
+        provider: String,
+        /// `flow`, `exec` o `http`.
+        provider_type: String,
+    },
+    CapabilityInvalid {
+        capability: String,
+        reason: String,
+    },
+    CapabilityRemoved {
+        capability: String,
+    },
     Error {
         stage: String,
         message: String,
@@ -117,6 +146,11 @@ impl EventKind {
             Self::FlowLoaded { .. } => "FLOW_LOADED",
             Self::FlowInvalid { .. } => "FLOW_INVALID",
             Self::FlowRemoved { .. } => "FLOW_REMOVED",
+            Self::HubRequest { .. } => "HUB_REQUEST",
+            Self::HubResponse { .. } => "HUB_RESPONSE",
+            Self::CapabilityLoaded { .. } => "CAPABILITY_LOADED",
+            Self::CapabilityInvalid { .. } => "CAPABILITY_INVALID",
+            Self::CapabilityRemoved { .. } => "CAPABILITY_REMOVED",
             Self::Error { .. } => "ERROR",
             Self::Lagged { .. } => "LAGGED",
         }
@@ -159,7 +193,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    const FIXTURES: [&str; 13] = [
+    const FIXTURES: [&str; 18] = [
         "request_received",
         "node_start",
         "backend_request",
@@ -171,6 +205,11 @@ mod tests {
         "flow_loaded",
         "flow_invalid",
         "flow_removed",
+        "hub_request",
+        "hub_response",
+        "capability_loaded",
+        "capability_invalid",
+        "capability_removed",
         "error",
         "lagged",
     ];

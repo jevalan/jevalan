@@ -168,7 +168,12 @@ impl Store {
             | EventKind::Backends { .. }
             | EventKind::FlowLoaded { .. }
             | EventKind::FlowInvalid { .. }
-            | EventKind::FlowRemoved { .. } => {}
+            | EventKind::FlowRemoved { .. }
+            | EventKind::HubRequest { .. }
+            | EventKind::HubResponse { .. }
+            | EventKind::CapabilityLoaded { .. }
+            | EventKind::CapabilityInvalid { .. }
+            | EventKind::CapabilityRemoved { .. } => {}
         }
 
         trace.events.insert(pos, (now, e));

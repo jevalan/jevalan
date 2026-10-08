@@ -62,6 +62,18 @@ pub fn detail(kind: &EventKind) -> String {
         EventKind::FlowLoaded { nodes, .. } => format!("{nodes} nodos"),
         EventKind::FlowInvalid { reason, .. } => reason.clone(),
         EventKind::FlowRemoved { .. } => "retirado".into(),
+        EventKind::HubRequest { capability, capability_version, provider, .. } => {
+            format!("{capability} v{capability_version} → {provider}")
+        }
+        EventKind::HubResponse { status, code, elapsed_ms, .. } => {
+            let code = code.as_deref().map_or_else(String::new, |c| format!(" {c}"));
+            format!("{status}{code} · {elapsed_ms} ms")
+        }
+        EventKind::CapabilityLoaded { capability, version, provider, provider_type } => {
+            format!("{capability} v{version} ({provider_type}: {provider})")
+        }
+        EventKind::CapabilityInvalid { capability, reason } => format!("{capability}: {reason}"),
+        EventKind::CapabilityRemoved { capability } => capability.clone(),
         EventKind::Error { stage, message } => format!("{stage}: {message}"),
         EventKind::Lagged { dropped } => format!("perdidos {dropped}"),
     }
@@ -79,7 +91,14 @@ fn subject(kind: &EventKind) -> &str {
         | EventKind::FlowInvalid { flow, .. }
         | EventKind::FlowRemoved { flow } => flow,
         EventKind::Error { stage, .. } => stage,
-        EventKind::RequestReceived { .. } | EventKind::Backends { .. } | EventKind::Lagged { .. } => "-",
+        EventKind::RequestReceived { .. }
+        | EventKind::Backends { .. }
+        | EventKind::Lagged { .. }
+        | EventKind::HubRequest { .. }
+        | EventKind::HubResponse { .. }
+        | EventKind::CapabilityLoaded { .. }
+        | EventKind::CapabilityInvalid { .. }
+        | EventKind::CapabilityRemoved { .. } => "-",
     }
 }
 
