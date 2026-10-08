@@ -211,6 +211,7 @@ Sobre sin cambios salvo la versión: `{ v: 2, id, ts, trace_id, seq, source, kin
 | `FLOW_LOADED` | `flow`, `nodes`, `definition` (el flujo validado en JSON) |
 | `FLOW_INVALID` | `flow`, `reason` |
 | `FLOW_REMOVED` | `flow` |
+| `BACKENDS` | `backends` (lista de nombres configurados) |
 | `ERROR` | `stage`, `message` |
 | `LAGGED` | `dropped` |
 
@@ -219,6 +220,7 @@ Sobre sin cambios salvo la versión: `{ v: 2, id, ts, trace_id, seq, source, kin
 - Desaparecen `HOOK_START`, `HOOK_END`, `ROUTED`, `CONFIDENCE_SCORE`, `ENGINE_REQUEST`, `ENGINE_RESPONSE`.
 - `schema/` se regenera desde el crate. Los fixtures v1 (`schema/fixtures/*.json`) se conservan mientras `sdk-ts` los use; los v2 viven en `schema/fixtures/v2/`.
 - Al abrirse una conexión a `/events`, el daemon envía primero un `FLOW_LOADED` por cada flujo cargado, con `trace_id = flow:<nombre>:<versión>` y `seq = 1`; así la TUI conoce los flujos sin otra petición.
+- Al abrirse una conexión a `/events`, antes de los `FLOW_LOADED`, el daemon envía un `BACKENDS` con los nombres de los backends configurados (`trace_id = backends:<arranque>`, `seq = 1`); la TUI pinta un chip por cada uno aunque ningún flujo lo use. Como los flujos, se trata como estado y se aplica siempre.
 - La TUI trata `FLOW_LOADED`/`FLOW_REMOVED` como estado, no como historial: al conectar (`SourceStatus::Connected`) vacía su lista de flujos y los puertos de flujo, y aplica cada `FLOW_LOADED`/`FLOW_REMOVED` aunque su `(trace_id, seq)` ya se haya visto (es idempotente). Así, tras reiniciar el daemon o cambiar flujos con la TUI desconectada, la lista coincide con la del daemon y no se duplica nada.
 
 ## 6. TUI
