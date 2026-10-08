@@ -118,7 +118,7 @@ async fn drive(
                 let mut reply =
                     json!({ "flow": name, "outcome": outcome, "trace_id": tracer.trace_id(), "path": path });
                 if let Some(data) = data {
-                    reply["data"] = data.clone();
+                    reply["data"] = data;
                 }
                 if let Some(id) = echo {
                     reply["client_trace_id"] = id.into();

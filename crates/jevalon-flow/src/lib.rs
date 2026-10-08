@@ -5,7 +5,9 @@ mod run;
 mod validate;
 
 pub use model::{Criteria, Defaults, FlowDef, NodeDef, NodeType, OutputDef};
-pub use run::{Next, PathStep, Reply, Run, binary_confidence, question, reply_from_response, request_body};
+pub use run::{
+    Next, PathStep, Reply, Run, binary_confidence, question, reply_from_response, request_body, resolve_refs,
+};
 pub use validate::{Flow, FlowError, Node, parse, validate};
 
 /// Backend y modelo simbólicos de un nodo rule: no consulta a nadie.

@@ -50,6 +50,7 @@ pub enum FlowError {
     BadExpression { node: String, reason: String },
     BadRanges { node: String, reason: String },
     OutOfRange { node: String, field: &'static str },
+    BadReference { node: String, reference: String },
     UnknownBackend { node: String, backend: String },
     MissingModel(String),
     Cycle(String),
@@ -70,6 +71,7 @@ impl fmt::Display for FlowError {
             Self::BadExpression { node, reason } => write!(f, "{node}: expresión CEL inválida: {reason}"),
             Self::BadRanges { node, reason } => write!(f, "{node}: rangos inválidos: {reason}"),
             Self::OutOfRange { node, field } => write!(f, "{node}: {field} debe estar en [0, 1]"),
+            Self::BadReference { node, reference } => write!(f, "{node}: referencia desconocida {reference:?}"),
             Self::UnknownBackend { node, backend } => write!(f, "{node}: backend desconocido {backend:?}"),
             Self::MissingModel(n) => write!(f, "{n}: sin modelo (decláralo en el nodo o en defaults)"),
             Self::Cycle(n) => write!(f, "ciclo en el nodo {n}"),
@@ -99,6 +101,11 @@ pub fn validate(name: &str, def: FlowDef, backends: &[&str], default_backend: &s
     let mut nodes = BTreeMap::new();
     for (n, d) in &def.nodes {
         nodes.insert(n.clone(), node(n, d, &def, backends, default_backend)?);
+    }
+    for (out_name, o) in &def.outputs {
+        if let Some(data) = &o.data {
+            check_refs(out_name, data, &nodes)?;
+        }
     }
     check_graph(&def.start, &nodes)?;
     Ok(Flow { name: name.into(), description: def.description, start: def.start, nodes, outputs: def.outputs })
@@ -157,6 +164,13 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
 
     let mut ranges = Vec::new();
     let answer_ports: Vec<String> = match (d.ty, &d.criteria) {
+        (NodeType::Noul, None) if d.out.keys().any(|p| p.contains("..")) => {
+            if d.threshold.is_some() {
+                return Err(bad("un noul con rangos no admite threshold"));
+            }
+            ranges = ranges_for(name, &d.out, 1.0)?;
+            ranges.iter().map(|(_, _, p)| p.clone()).collect()
+        }
         (NodeType::Noul, None) => vec!["true".into(), "false".into()],
         (NodeType::Noul, Some(Criteria::Options(m))) if m.keys().all(|k| k == "true" || k == "false") => {
             vec!["true".into(), "false".into()]
@@ -168,7 +182,7 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
         (NodeType::Choice, Some(Criteria::Options(m))) if (2..=255).contains(&m.len()) => m.keys().cloned().collect(),
         (NodeType::Choice, _) => return Err(bad("choice necesita entre 2 y 255 opciones")),
         (NodeType::Score, Some(Criteria::Levels(l))) if (2..=26).contains(&l.len()) => {
-            ranges = score_ranges(name, &d.out, l.len())?;
+            ranges = ranges_for(name, &d.out, (l.len() - 1) as f64)?;
             ranges.iter().map(|(_, _, p)| p.clone()).collect()
         }
         (NodeType::Score, _) => return Err(bad("score necesita entre 2 y 26 niveles")),
@@ -214,12 +228,8 @@ fn check_ports(
     Ok(())
 }
 
-/// Rangos `a..b` de un score: semiabiertos, ordenados, contiguos y cubriendo `[0, levels-1]`.
-fn score_ranges(
-    name: &str,
-    out: &BTreeMap<String, String>,
-    levels: usize,
-) -> Result<Vec<(f64, f64, String)>, FlowError> {
+/// Rangos `a..b` de un score o un noul: semiabiertos, ordenados, contiguos y cubriendo `[0, top]`.
+fn ranges_for(name: &str, out: &BTreeMap<String, String>, top: f64) -> Result<Vec<(f64, f64, String)>, FlowError> {
     let bad = |reason: String| FlowError::BadRanges { node: name.into(), reason };
     let mut ranges = Vec::new();
     for port in out.keys().filter(|p| *p != ERROR && *p != LOW_CONFIDENCE) {
@@ -235,7 +245,6 @@ fn score_ranges(
         ranges.push((a, b, port.clone()));
     }
     ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let top = (levels - 1) as f64;
     match (ranges.first(), ranges.last()) {
         (Some(first), Some(last)) if first.0 == 0.0 && last.1 == top => {}
         _ => return Err(bad(format!("deben cubrir 0..{top}"))),
@@ -246,6 +255,21 @@ fn score_ranges(
         }
     }
     Ok(ranges)
+}
+
+/// Las referencias `$answer/<nodo>` de una salida deben nombrar un nodo existente.
+fn check_refs(output: &str, v: &serde_json::Value, nodes: &BTreeMap<String, Node>) -> Result<(), FlowError> {
+    match v {
+        serde_json::Value::String(s) => match s.strip_prefix("$answer/") {
+            Some(n) if !nodes.contains_key(n) => {
+                Err(FlowError::BadReference { node: output.into(), reference: s.clone() })
+            }
+            _ => Ok(()),
+        },
+        serde_json::Value::Array(a) => a.iter().try_for_each(|x| check_refs(output, x, nodes)),
+        serde_json::Value::Object(m) => m.values().try_for_each(|x| check_refs(output, x, nodes)),
+        _ => Ok(()),
+    }
 }
 
 /// Sin ciclos y con todos los nodos alcanzables desde `start`.
@@ -526,5 +550,43 @@ outputs:
     fn rule_must_wire_true_and_false() {
         let y = RULES.replace(r#", "false": ask"#, "");
         assert!(matches!(err(&y), FlowError::MissingPort { .. }));
+    }
+
+    const RANGES: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: worth
+nodes:
+  worth:
+    type: noul
+    instructions: "¿Vale la pena?"
+    out: { "0..0.2": sleep, "0.2..0.5": unsure, "0.5..1": wake }
+outputs:
+  sleep: { outcome: ok, data: { wake: false, probability: "$answer/worth" } }
+  unsure: { outcome: ok, data: { wake: true, why: "$input/reason" } }
+  wake: { outcome: ok }
+"#;
+
+    #[test]
+    fn noul_accepts_ranges_over_zero_one() {
+        let f = ok(RANGES);
+        assert_eq!(f.nodes["worth"].ranges.len(), 3);
+    }
+
+    #[test]
+    fn noul_ranges_must_cover_zero_one() {
+        let y = RANGES.replace(r#""0.5..1": wake"#, r#""0.5..0.9": wake"#);
+        assert!(matches!(err(&y), FlowError::BadRanges { .. }));
+    }
+
+    #[test]
+    fn noul_ranges_and_threshold_do_not_mix() {
+        let y = RANGES.replace(r#"instructions: "¿Vale la pena?""#, "instructions: \"x\"\n    threshold: 0.3");
+        assert!(matches!(err(&y), FlowError::BadCriteria { .. }));
+    }
+
+    #[test]
+    fn answer_reference_must_name_a_node() {
+        let y = RANGES.replace("$answer/worth", "$answer/nobody");
+        assert!(matches!(err(&y), FlowError::BadReference { .. }));
     }
 }

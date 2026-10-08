@@ -35,7 +35,8 @@ pub enum Next<'f> {
     Ruled(PathStep),
     Outcome {
         outcome: &'f str,
-        data: Option<&'f Value>,
+        /// Con las referencias `$input`/`$answer` ya resueltas.
+        data: Option<Value>,
     },
     Failed {
         node: String,
@@ -91,7 +92,10 @@ impl<'f> Run<'f> {
                 Some((k, n)) => Next::Ask { node: k, backend: &n.backend, model: &n.model, question: question(n) },
                 None => {
                     let o = &flow.outputs[name.as_str()];
-                    Next::Outcome { outcome: &o.outcome, data: o.data.as_ref() }
+                    Next::Outcome {
+                        outcome: &o.outcome,
+                        data: o.data.as_ref().map(|d| resolve_refs(d, &self.input, &self.path)),
+                    }
                 }
             },
         }
@@ -148,6 +152,9 @@ fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
     match node.ty {
         NodeType::Noul => {
             let p = r.answer.as_f64().filter(|p| (0.0..=1.0).contains(p)).ok_or("noul debe ser un número en [0, 1]")?;
+            if !node.ranges.is_empty() {
+                return pick_range(&node.ranges, p).ok_or_else(|| format!("probabilidad fuera de rango: {p}"));
+            }
             Ok(if p >= node.threshold { "true" } else { "false" }.into())
         }
         NodeType::Rule => Err("rule no recibe respuestas".into()),
@@ -160,14 +167,36 @@ fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
         }
         NodeType::Score => {
             let s = r.answer.as_f64().ok_or("score debe ser un número")?;
-            let last = node.ranges.len().saturating_sub(1);
-            node.ranges
-                .iter()
-                .enumerate()
-                .find(|(i, (a, b, _))| s >= *a && (s < *b || (*i == last && s <= *b)))
-                .map(|(_, (_, _, p))| p.clone())
-                .ok_or_else(|| format!("score fuera de escala: {s}"))
+            pick_range(&node.ranges, s).ok_or_else(|| format!("score fuera de escala: {s}"))
         }
+    }
+}
+
+/// Puerto del rango que contiene `v`: semiabierto, salvo el último, que también cierra.
+fn pick_range(ranges: &[(f64, f64, String)], v: f64) -> Option<String> {
+    let last = ranges.len().saturating_sub(1);
+    ranges
+        .iter()
+        .enumerate()
+        .find(|(i, (a, b, _))| v >= *a && (v < *b || (*i == last && v <= *b)))
+        .map(|(_, (_, _, p))| p.clone())
+}
+
+/// Sustituye `"$input<pointer>"` y `"$answer/<nodo>"` (valores exactos) por lo apuntado; `null` si no existe.
+pub fn resolve_refs(data: &Value, input: &Value, path: &[PathStep]) -> Value {
+    match data {
+        Value::String(s) => {
+            if let Some(node) = s.strip_prefix("$answer/") {
+                path.iter().rev().find(|p| p.node == node).map_or(Value::Null, |p| p.answer.clone())
+            } else if let Some(ptr) = s.strip_prefix("$input") {
+                input.pointer(ptr).cloned().unwrap_or(Value::Null)
+            } else {
+                data.clone()
+            }
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| resolve_refs(x, input, path)).collect()),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), resolve_refs(x, input, path))).collect()),
+        _ => data.clone(),
     }
 }
 
@@ -477,5 +506,67 @@ outputs:
         let Next::Ruled(step) = run.next() else { panic!() };
         assert_eq!(step.port, "error");
         assert!(matches!(run.next(), Next::Failed { .. }));
+    }
+
+    const RANGES: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: worth
+nodes:
+  worth:
+    type: noul
+    instructions: "¿Vale la pena?"
+    out: { "0..0.2": sleep, "0.2..0.5": unsure, "0.5..1": wake }
+outputs:
+  sleep: { outcome: ok, data: { wake: false, probability: "$answer/worth" } }
+  unsure: { outcome: ok, data: { wake: true, why: "$input/reason", missing: "$input/nope" } }
+  wake: { outcome: ok }
+"#;
+
+    fn outcome_for(p: f64, input: Value) -> (String, Option<Value>) {
+        let flow = parse("ranges", RANGES, &BACKENDS, "ollama").unwrap();
+        let mut run = Run::new(&flow, input);
+        run.next();
+        run.answer(ok(json!(p), 0.9), 1);
+        match run.next() {
+            Next::Outcome { outcome, data } => (outcome.to_string(), data),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn noul_ranges_route_by_probability() {
+        assert_eq!(outcome_for(0.1, json!({})).1, Some(json!({"wake": false, "probability": 0.1})));
+        assert_eq!(
+            outcome_for(0.2, json!({"reason": "r"})).1,
+            Some(json!({"wake": true, "why": "r", "missing": null}))
+        );
+        assert_eq!(outcome_for(1.0, json!({})).1, None);
+    }
+
+    #[test]
+    fn references_resolve_at_any_depth() {
+        let path = vec![PathStep {
+            node: "n".into(),
+            backend: "b".into(),
+            model: "m".into(),
+            answer: json!("x"),
+            confidence: Some(1.0),
+            port: "p".into(),
+            duration_ms: 0,
+        }];
+        let data = json!({"a": ["$answer/n", {"b": "$input/k/0"}], "c": "literal"});
+        assert_eq!(resolve_refs(&data, &json!({"k": [7]}), &path), json!({"a": ["x", {"b": 7}], "c": "literal"}));
+    }
+
+    #[test]
+    fn agent_wakeup_flow_is_valid_and_rules_short_circuit() {
+        let flow =
+            parse("agent-wakeup", include_str!("../../../flows/agent-wakeup.yaml"), &BACKENDS, "ollama").unwrap();
+        let mut run = Run::new(&flow, json!({"waiting_for": "x", "from_user": true, "skipped": 0}));
+        assert!(matches!(run.next(), Next::Ruled(_)));
+        match run.next() {
+            Next::Outcome { data, .. } => assert_eq!(data, Some(json!({"wake": true, "reason": "user-message"}))),
+            other => panic!("{other:?}"),
+        }
     }
 }
