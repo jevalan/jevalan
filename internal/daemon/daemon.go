@@ -80,11 +80,11 @@ func BuildPipeline(cfg config.Config) *pipeline.Pipeline {
 	for _, name := range order {
 		switch name {
 		case "is-malicious":
-			mws = append(mws, &hooks.Malicious{Engine: jev, Threshold: th, Timeout: to})
+			mws = append(mws, &hooks.Malicious{Engine: jev, EngineID: "jev", Threshold: th, Timeout: to})
 		case "jev-skill-router":
-			mws = append(mws, &hooks.Router{Engine: laya, Threshold: th, Timeout: to})
+			mws = append(mws, &hooks.Router{Engine: laya, EngineID: "laya", Threshold: th, Timeout: to})
 		case "jev-belay":
-			mws = append(mws, &hooks.Belay{MaxInput: 4000, Engine: laya, Threshold: th, Timeout: to})
+			mws = append(mws, &hooks.Belay{MaxInput: 4000, Engine: laya, EngineID: "laya", Threshold: th, Timeout: to})
 		}
 	}
 	return pipeline.New(mws...)

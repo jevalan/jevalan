@@ -13,6 +13,10 @@ import (
 const version = "0.1.0"
 
 func main() {
+	if err := config.LoadDotEnv(".env"); err != nil {
+		fmt.Fprintln(os.Stderr, "load .env:", err)
+		os.Exit(1)
+	}
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(1)
@@ -23,6 +27,20 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		if err := cmdServe(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+	case "mock":
+		if err := cmdMock(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+	case "simulate":
+		if len(os.Args) > 3 {
+			fmt.Fprintln(os.Stderr, "usage: jevalon simulate [addr]")
+			os.Exit(1)
+		}
+		if err := cmdSimulate(ctx, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
@@ -49,7 +67,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: jevalon <serve|run|tui|version>")
+	fmt.Fprintln(os.Stderr, "usage: jevalon <serve|run|tui|mock|simulate|version>")
 }
 
 func cmdServe(ctx context.Context) error {

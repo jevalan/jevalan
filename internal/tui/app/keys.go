@@ -47,6 +47,7 @@ func helpKeys(g globalKeys, s screen.Screen) helpMap {
 		short = append(short, s.Keys()...)
 		full = append(full, s.Keys()...)
 	}
+	short = append(short, g.Next)
 	short = append(short, g.Help, g.Quit)
 	return helpMap{short: short, full: full}
 }

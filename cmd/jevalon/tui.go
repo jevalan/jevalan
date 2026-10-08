@@ -16,6 +16,7 @@ import (
 	"github.com/jevalon/jevalon/internal/tui/app"
 	"github.com/jevalon/jevalon/internal/tui/screen"
 	"github.com/jevalon/jevalon/internal/tui/screens/dashboard"
+	topologyscreen "github.com/jevalon/jevalon/internal/tui/screens/topology"
 	"github.com/jevalon/jevalon/internal/tui/theme"
 )
 
@@ -60,7 +61,7 @@ func cmdTUI(ctx context.Context) error {
 	})
 	prog := app.New(app.Options{
 		Context:    screenCtx,
-		Screens:    []screen.Screen{dashboard.New()},
+		Screens:    []screen.Screen{dashboard.New(), topologyscreen.New()},
 		LoadConfig: func() (config.Config, error) { return config.Load(configPath()) },
 		Reload:     func(c config.Config) error { return h.Reload(c) },
 		Probe:      func() bool { return daemon.Probe(ctx, h.Addr()) },

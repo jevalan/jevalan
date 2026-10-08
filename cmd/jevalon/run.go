@@ -13,17 +13,27 @@ import (
 )
 
 func sendDecide(ctx context.Context, baseURL, input, traceID string) (server.DecisionResponse, error) {
-	body, _ := json.Marshal(map[string]string{"input": input, "client": "run", "trace_id": traceID})
+	return sendDecideAs(ctx, baseURL, input, traceID, "run", "")
+}
+
+func sendDecideAs(ctx context.Context, baseURL, input, traceID, client, token string) (server.DecisionResponse, error) {
+	body, _ := json.Marshal(map[string]string{"input": input, "client": client, "trace_id": traceID})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+baseURL+"/v1/decide", bytes.NewReader(body))
 	if err != nil {
 		return server.DecisionResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return server.DecisionResponse{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return server.DecisionResponse{}, fmt.Errorf("jevalon returned %s", resp.Status)
+	}
 	var out server.DecisionResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return server.DecisionResponse{}, err

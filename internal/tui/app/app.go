@@ -17,16 +17,13 @@ import (
 	"github.com/jevalon/jevalon/internal/tui/theme"
 )
 
-type StoreChangedMsg struct{}
+type StoreChangedMsg = screen.StoreChangedMsg
 
-type DaemonStatusMsg struct {
-	Addr string
-	Up   bool
-}
+type DaemonStatusMsg = screen.DaemonStatusMsg
 
 type ScreenChangedMsg struct{}
 
-type TickMsg struct{}
+type TickMsg = screen.TickMsg
 
 const pollInterval = 2 * time.Second
 
@@ -97,8 +94,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case DaemonStatusMsg:
 		a.addr, a.up = msg.Addr, msg.Up
 		return a, a.router.update(msg)
+	case ScreenChangedMsg:
+		return a, a.router.update(StoreChangedMsg{})
 	case TickMsg:
-		return a, tea.Batch(a.pollCmd(), tickCmd())
+		return a, tea.Batch(a.router.update(msg), a.pollCmd(), tickCmd())
 	case tea.KeyMsg:
 		if cmd, handled := a.handleGlobalKey(msg); handled {
 			return a, cmd
@@ -112,10 +111,10 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch {
 	case keyMatches(a.keys.Next, msg):
 		a.router.next()
-		return nil, true
+		return func() tea.Msg { return ScreenChangedMsg{} }, true
 	case keyMatches(a.keys.Prev, msg):
 		a.router.prev()
-		return nil, true
+		return func() tea.Msg { return ScreenChangedMsg{} }, true
 	case keyMatches(a.keys.Quit, msg):
 		return tea.Quit, true
 	case keyMatches(a.keys.Help, msg):
@@ -127,7 +126,7 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	if msg.Type == tea.KeyRunes && len(msg.Runes) == 1 {
 		if n, err := strconv.Atoi(string(msg.Runes)); err == nil && n >= 1 {
 			a.router.gotoIndex(n - 1)
-			return nil, true
+			return func() tea.Msg { return ScreenChangedMsg{} }, true
 		}
 	}
 	return nil, false

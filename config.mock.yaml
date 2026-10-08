@@ -1,0 +1,9 @@
+server:
+  addr: "127.0.0.1:8080"
+engine:
+  jev: { url: "http://127.0.0.1:9001", timeout_ms: 800 }
+  laya: { url: "http://127.0.0.1:9002", timeout_ms: 800 }
+hooks:
+  order: [is-malicious, jev-skill-router, jev-belay]
+  confidence_threshold: 0.9
+  timeout_ms: 500

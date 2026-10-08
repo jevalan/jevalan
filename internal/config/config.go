@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -66,11 +68,13 @@ func Load(path string) (Config, error) {
 			return cfg, fmt.Errorf("parse config: %w", err)
 		}
 	}
-	applyEnv(&cfg)
+	if err := applyEnv(&cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
-func applyEnv(cfg *Config) {
+func applyEnv(cfg *Config) error {
 	if v := os.Getenv("JEVALON_ADDR"); v != "" {
 		cfg.Server.Addr = v
 	}
@@ -83,6 +87,39 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv("JEVALON_LAYA_URL"); v != "" {
 		cfg.Engine.Laya.URL = v
 	}
+	for _, item := range []struct {
+		name string
+		dst  *int
+	}{
+		{"JEVALON_JEV_TIMEOUT_MS", &cfg.Engine.Jev.TimeoutMS},
+		{"JEVALON_LAYA_TIMEOUT_MS", &cfg.Engine.Laya.TimeoutMS},
+		{"JEVALON_HOOK_TIMEOUT_MS", &cfg.Hooks.TimeoutMS},
+	} {
+		if v := os.Getenv(item.name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", item.name, err)
+			}
+			*item.dst = n
+		}
+	}
+	if v := os.Getenv("JEVALON_CONFIDENCE_THRESHOLD"); v != "" {
+		n, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return fmt.Errorf("JEVALON_CONFIDENCE_THRESHOLD: %w", err)
+		}
+		cfg.Hooks.ConfidenceThreshold = n
+	}
+	if v := os.Getenv("JEVALON_HOOK_ORDER"); v != "" {
+		cfg.Hooks.Order = strings.Split(v, ",")
+		for i := range cfg.Hooks.Order {
+			cfg.Hooks.Order[i] = strings.TrimSpace(cfg.Hooks.Order[i])
+		}
+	}
+	if v := os.Getenv("JEVALON_LOG_LEVEL"); v != "" {
+		cfg.Log.Level = v
+	}
+	return nil
 }
 
 func (c Config) Validate() error {
