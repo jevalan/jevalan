@@ -1,0 +1,156 @@
+//! Carga de capacidades desde disco: versiones, recarga en caliente y su rastro en el bus.
+
+use super::CapRegistry;
+use crate::bus::Bus;
+use crate::flows;
+use jevalon_events::v2::{Event, EventKind, new_event};
+use jevalon_hub::capability::{CapError, Capability, Provider, parse_capability};
+use notify::{EventKind as FsKind, RecommendedWatcher, RecursiveMode, Watcher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+
+const SOURCE: &str = "daemon";
+
+impl CapRegistry {
+    pub fn load_dir(&self, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| cap_name(p).is_some()).collect();
+        paths.sort();
+        for path in paths {
+            self.load_file(&path, dir, flows, bus);
+        }
+    }
+
+    /// Un fichero ilegible cuenta como inválido; la versión vigente se respeta.
+    pub fn load_file(&self, path: &Path, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+        let Some(name) = cap_name(path) else { return };
+        let read = std::fs::read_to_string(path).map_err(|e| format!("no se puede leer {}: {e}", path.display()));
+        let parsed = read.and_then(|text| {
+            let cap = parse_capability(&name, &text, dir, &|f| flows.get(f).is_some()).map_err(|e| e.to_string())?;
+            Ok((cap, text))
+        });
+
+        // Se publica con el cerrojo tomado: quien se suscribe antes de leer la instantánea no pierde nada.
+        let mut inner = self.write();
+        match parsed {
+            Ok((cap, text)) => {
+                inner.invalid.remove(&name);
+                if inner.caps.contains_key(&name) && inner.texts.get(&name) == Some(&text) {
+                    return;
+                }
+                let version = inner.versions.entry(name.clone()).or_insert(0);
+                *version += 1;
+                let event = loaded_event(&name, *version, &cap);
+                inner.texts.insert(name.clone(), text);
+                inner.caps.insert(name, Arc::new(cap));
+                bus.publish(event);
+            }
+            Err(reason) => {
+                if inner.invalid.get(&name) == Some(&reason) {
+                    return;
+                }
+                inner.invalid.insert(name.clone(), reason.clone());
+                bus.publish(self.invalid_event(name, reason));
+            }
+        }
+    }
+
+    pub fn remove(&self, name: &str, bus: &Bus) {
+        let mut inner = self.write();
+        inner.texts.remove(name);
+        let was_loaded = inner.caps.remove(name).is_some();
+        if inner.invalid.remove(name).is_some() || was_loaded {
+            let trace_id = format!("capability:{name}:removed:{}", self.tick());
+            bus.publish(new_event(&trace_id, 1, SOURCE, EventKind::CapabilityRemoved { capability: name.into() }));
+        }
+    }
+
+    /// Cambió el conjunto de flujos: las capacidades `flow` huérfanas caen y las que recuperan su flujo vuelven.
+    pub fn revalidate(&self, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+        {
+            let mut inner = self.write();
+            let orphans: Vec<(String, String)> = inner
+                .caps
+                .iter()
+                .filter_map(|(name, cap)| match &cap.provider {
+                    Provider::Flow { flow } if flows.get(flow).is_none() => Some((name.clone(), flow.clone())),
+                    _ => None,
+                })
+                .collect();
+            for (name, flow) in orphans {
+                inner.caps.remove(&name);
+                inner.texts.remove(&name);
+                let reason = CapError::BadProvider(format!("flujo desconocido: {flow}")).to_string();
+                inner.invalid.insert(name.clone(), reason.clone());
+                bus.publish(self.invalid_event(name, reason));
+            }
+        }
+        self.load_dir(dir, flows, bus);
+    }
+
+    /// Un `CAPABILITY_LOADED` por capacidad vigente, para quien acaba de conectarse.
+    pub fn loaded_events(&self) -> Vec<Event> {
+        let inner = self.read();
+        inner.caps.iter().map(|(name, cap)| loaded_event(name, inner.versions[name], cap)).collect()
+    }
+
+    /// El vigilante deja de actuar al soltarse el valor devuelto.
+    pub fn watch(
+        self: Arc<Self>,
+        dir: PathBuf,
+        flows: Arc<flows::Registry>,
+        bus: Bus,
+    ) -> notify::Result<RecommendedWatcher> {
+        let base = dir.clone();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            let Ok(event) = res else { return };
+            if matches!(event.kind, FsKind::Access(_)) {
+                return;
+            }
+            for path in &event.paths {
+                let Some(name) = cap_name(path) else { continue };
+                if matches!(event.kind, FsKind::Remove(_)) || !path.exists() {
+                    self.remove(&name, &bus);
+                } else {
+                    self.load_file(path, &base, &flows, &bus);
+                }
+            }
+        })?;
+        watcher.watch(&dir, RecursiveMode::NonRecursive)?;
+        Ok(watcher)
+    }
+
+    fn invalid_event(&self, name: String, reason: String) -> Event {
+        let trace_id = format!("capability:{name}:invalid:{}", self.tick());
+        new_event(&trace_id, 1, SOURCE, EventKind::CapabilityInvalid { capability: name, reason })
+    }
+
+    fn tick(&self) -> u64 {
+        self.counter.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, super::Inner> {
+        self.inner.read().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Nombre de la capacidad si `path` es un `*.yaml` / `*.yml`.
+fn cap_name(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?;
+    if ext != "yaml" && ext != "yml" {
+        return None;
+    }
+    path.file_stem()?.to_str().map(str::to_string)
+}
+
+/// Sin comando, entorno ni URL: solo el tipo y el identificador del proveedor.
+fn loaded_event(name: &str, version: u64, cap: &Capability) -> Event {
+    let kind = EventKind::CapabilityLoaded {
+        capability: name.into(),
+        version: cap.version.clone(),
+        provider: cap.provider_id.clone(),
+        provider_type: cap.provider.kind().into(),
+    };
+    new_event(&format!("capability:{name}:{version}"), 1, SOURCE, kind)
+}

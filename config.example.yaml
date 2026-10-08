@@ -6,3 +6,6 @@ backends:
   ollama: { url: "http://localhost:11434", timeout_ms: 5000 }
 default_backend: ollama
 flows_dir: ./flows
+hub:
+  capabilities_dir: ./capabilities
+  allow_exec: false   # exec providers launch local processes; opt in explicitly

@@ -27,7 +27,7 @@ fn main() {
             std::process::exit(3);
         }
         "env" => {
-            let seen: Vec<String> = ["TYPESAFE_API_KEY", "JEVALON_TOKEN"]
+            let seen: Vec<String> = ["TYPESAFE_API_KEY", "JEVALON_TOKEN", "SOLO_EN_DOTENV"]
                 .iter()
                 .filter_map(|n| std::env::var(n).ok().map(|v| format!("{n}={v}")))
                 .collect();

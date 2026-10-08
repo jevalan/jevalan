@@ -1,0 +1,177 @@
+mod common;
+
+use common::{TempDir, cfg_with, eventually};
+use futures_util::StreamExt;
+use jevalon_daemon::{AppState, router};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
+
+const WAKE_FLOW: &str = include_str!("../../../flows/agent-wakeup.yaml");
+
+fn repo_caps() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../capabilities")
+}
+
+fn repo_yaml(name: &str) -> String {
+    std::fs::read_to_string(repo_caps().join(name)).unwrap()
+}
+
+struct Daemon {
+    url: String,
+    flows: TempDir,
+    caps: TempDir,
+}
+
+impl Daemon {
+    fn cap_file(&self, name: &str) -> PathBuf {
+        self.caps.0.join(name)
+    }
+
+    async fn listing(&self) -> Value {
+        reqwest::get(format!("{}/v1/hub/capabilities", self.url)).await.unwrap().json().await.unwrap()
+    }
+
+    async fn code_of(&self, capability: &str) -> Option<String> {
+        let body = json!({
+            "protocol_version": "jev-hub/0.1", "request_id": "r", "capability": capability,
+            "capability_version": "1", "input": { "skipped": 0 },
+        });
+        let resp = reqwest::Client::new().post(format!("{}/v1/hub", self.url)).json(&body).send().await.unwrap();
+        let reply: Value = resp.json().await.unwrap();
+        reply["error"]["code"].as_str().map(str::to_string)
+    }
+}
+
+fn copy_schemas(to: &Path) {
+    let dir = to.join("schemas");
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(repo_caps().join("schemas")).unwrap().flatten() {
+        std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+    }
+}
+
+/// Daemon con el flujo `agent-wakeup` y las capacidades dadas en un directorio propio (con sus esquemas).
+async fn start(caps: &[(&str, String)]) -> Daemon {
+    let flows = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
+    let caps_dir = TempDir::with(&[]);
+    copy_schemas(&caps_dir.0);
+    for (name, yaml) in caps {
+        std::fs::write(caps_dir.0.join(name), yaml).unwrap();
+    }
+    let mut cfg = cfg_with(&[("ollama", "http://127.0.0.1:1", None), ("typesafe", "http://127.0.0.1:1", None)], None);
+    cfg.flows_dir = flows.0.clone();
+    cfg.hub.capabilities_dir = caps_dir.0.clone();
+    let state = AppState::new(cfg);
+    let (flow_watcher, cap_watcher) = (state.load_flows().unwrap(), state.load_capabilities().unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _watchers = (flow_watcher, cap_watcher);
+        axum::serve(listener, router(state)).await
+    });
+    Daemon { url, flows, caps: caps_dir }
+}
+
+async fn replay(daemon: &Daemon) -> Vec<Value> {
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.url.trim_start_matches("http://"))).await.unwrap();
+    let mut events = Vec::new();
+    // BACKENDS, un FLOW_LOADED y las capacidades; el resto no llega hasta que algo ocurra.
+    while let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(Duration::from_millis(500), ws.next()).await {
+        events.push(serde_json::from_str(&text).unwrap());
+    }
+    events
+}
+
+#[tokio::test]
+async fn capability_files_load_and_replay_on_connect() {
+    let daemon = start(&[
+        ("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml")),
+        ("tool.risk.yaml", repo_yaml("tool.risk.yaml")),
+    ])
+    .await;
+
+    let events = replay(&daemon).await;
+
+    let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["BACKENDS", "FLOW_LOADED", "CAPABILITY_LOADED", "CAPABILITY_LOADED"]);
+    let (wake, risk) = (&events[2], &events[3]);
+    assert_eq!(wake["trace_id"], "capability:agent.wakeup:1");
+    assert_eq!(wake["payload"]["provider_type"], "flow");
+    assert_eq!(
+        (risk["payload"]["capability"].as_str(), risk["payload"]["provider_type"].as_str()),
+        (Some("tool.risk"), Some("exec"))
+    );
+    let text = serde_json::to_string(&events).unwrap();
+    assert!(!text.contains("toolgate\",\"decide") && !text.contains("TYPESAFE_API_KEY"), "{text}");
+    assert_eq!(daemon.listing().await["capabilities"].as_object().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn new_capability_file_is_loaded_while_running() {
+    let daemon = start(&[]).await;
+    assert!(daemon.listing().await["capabilities"].as_object().unwrap().is_empty());
+
+    std::fs::write(daemon.cap_file("agent.wakeup.yaml"), repo_yaml("agent.wakeup.yaml")).unwrap();
+
+    assert!(eventually(|| async { daemon.listing().await["capabilities"].get("agent.wakeup").is_some() }).await);
+}
+
+#[tokio::test]
+async fn edited_capability_gets_a_new_version_and_identical_rewrite_does_not() {
+    let yaml = repo_yaml("agent.wakeup.yaml");
+    let daemon = start(&[("agent.wakeup.yaml", yaml.clone())]).await;
+
+    std::fs::write(daemon.cap_file("agent.wakeup.yaml"), &yaml).unwrap();
+    std::fs::write(daemon.cap_file("agent.wakeup.yaml"), yaml.replace("Wakegate como flujo", "otra descripción"))
+        .unwrap();
+
+    let reloaded = || async { replay(&daemon).await.iter().any(|e| e["trace_id"] == "capability:agent.wakeup:2") };
+    assert!(eventually(reloaded).await);
+    assert!(!replay(&daemon).await.iter().any(|e| e["trace_id"] == "capability:agent.wakeup:3"));
+}
+
+#[tokio::test]
+async fn invalid_reload_keeps_the_previous_capability() {
+    let daemon = start(&[("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml"))]).await;
+
+    std::fs::write(daemon.cap_file("agent.wakeup.yaml"), "version: [esto no vale").unwrap();
+
+    assert!(eventually(|| async { daemon.listing().await["invalid"]["agent.wakeup"].is_string() }).await);
+    assert!(daemon.listing().await["capabilities"].get("agent.wakeup").is_some());
+    // Sigue sirviendo: la entrada vacía es inválida, pero la capacidad existe.
+    assert_eq!(daemon.code_of("agent.wakeup").await.as_deref(), Some("invalid_input"));
+}
+
+#[tokio::test]
+async fn deleted_capability_stops_serving() {
+    let daemon = start(&[("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml"))]).await;
+    assert_eq!(daemon.code_of("agent.wakeup").await.as_deref(), Some("invalid_input"));
+
+    std::fs::remove_file(daemon.cap_file("agent.wakeup.yaml")).unwrap();
+
+    assert!(
+        eventually(|| async { daemon.code_of("agent.wakeup").await.as_deref() == Some("unknown_capability") }).await
+    );
+}
+
+#[tokio::test]
+async fn removing_its_flow_invalidates_a_capability() {
+    let daemon = start(&[("agent.wakeup.yaml", repo_yaml("agent.wakeup.yaml"))]).await;
+
+    std::fs::remove_file(daemon.flows.0.join("agent-wakeup.yaml")).unwrap();
+
+    assert!(
+        eventually(|| async { daemon.code_of("agent.wakeup").await.as_deref() == Some("unknown_capability") }).await
+    );
+    let listing = daemon.listing().await;
+    assert!(listing["invalid"]["agent.wakeup"].as_str().unwrap().contains("agent-wakeup"), "{listing}");
+
+    // Al volver el flujo, la capacidad vuelve sin tocar su fichero.
+    std::fs::write(daemon.flows.0.join("agent-wakeup.yaml"), WAKE_FLOW).unwrap();
+
+    assert!(eventually(|| async { daemon.code_of("agent.wakeup").await.as_deref() == Some("invalid_input") }).await);
+    assert!(daemon.listing().await["invalid"].as_object().unwrap().is_empty());
+}

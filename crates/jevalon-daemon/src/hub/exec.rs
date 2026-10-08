@@ -2,6 +2,7 @@
 
 use jevalon_hub::classify::{ErrorCode, Status};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -15,11 +16,20 @@ fn failed(message: impl Into<String>) -> Status {
 }
 
 /// Lanza `command` con `input` por stdin y devuelve su stdout como JSON, o el `Status` de error.
-pub async fn run(command: &[String], env: &[String], input: &Value, deadline: Duration) -> Result<Value, Status> {
+pub async fn run(
+    command: &[String],
+    env: &[String],
+    dotenv: &BTreeMap<String, String>,
+    input: &Value,
+    deadline: Duration,
+) -> Result<Value, Status> {
     let mut cmd = Command::new(&command[0]);
     cmd.args(&command[1..]).env_clear();
     for name in ["PATH", "SystemRoot"].into_iter().chain(env.iter().map(String::as_str)) {
+        // Primero el entorno del proceso; si falta, el `.env` cargado al arrancar.
         if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        } else if let Some(value) = dotenv.get(name) {
             cmd.env(name, value);
         }
     }

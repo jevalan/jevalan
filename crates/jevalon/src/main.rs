@@ -95,7 +95,10 @@ fn serve(config: Option<PathBuf>) -> ExitCode {
     let dotenv = read_dotenv();
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
     let cfg = match load(config.as_deref(), &env) {
-        Ok(cfg) => cfg,
+        Ok(mut cfg) => {
+            cfg.hub.dotenv = dotenv.clone();
+            cfg
+        }
         Err(e) => {
             eprintln!("configuración inválida: {e}");
             return ExitCode::from(2);

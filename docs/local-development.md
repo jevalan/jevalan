@@ -62,6 +62,8 @@ Copy [`.env.example`](../.env.example) to `.env` for local secrets.
 | Backends | `backends.<name>` | (see below) | only `ollama` |
 | Default backend | `default_backend` | `JEVALON_DEFAULT_BACKEND` | `ollama` |
 | Flows directory | `flows_dir` | `JEVALON_FLOWS_DIR` | `./flows` |
+| Capabilities directory | `hub.capabilities_dir` | `JEVALON_CAPABILITIES_DIR` | `./capabilities` |
+| Allow `exec` providers | `hub.allow_exec` | `JEVALON_ALLOW_EXEC` | `false` |
 | Config file path | `--config` | `JEVALON_CONFIG` | none |
 
 Each backend takes `url` (http or https), optional `api_key_env` (the name of an environment
@@ -153,6 +155,22 @@ a file stops serving that flow (`404`).
 ```bash
 curl -s http://127.0.0.1:8080/v1/flows
 ```
+
+## Decision hub
+
+Capabilities are YAML files in `hub.capabilities_dir` (see `capabilities/`); the file name is the
+capability name (`agent.wakeup.yaml`). Each one maps a typed request to a provider: a `flow`, an
+`exec` process or an `http` endpoint. Consumers call `POST /v1/hub`; `GET /v1/hub/capabilities`
+lists the loaded capabilities (never the command, env or URL) and the invalid ones with their reason.
+
+`exec` providers are off by default: set `hub.allow_exec: true` (or `JEVALON_ALLOW_EXEC=1`) to run
+them. The process gets an empty environment plus `PATH`, `SystemRoot` and the names in its `env`
+list, resolved from the daemon's environment first and then from `./.env`.
+
+The directory is watched like `flows_dir`: a valid save replaces the capability, an invalid one
+keeps the previous version, deleting the file stops serving it (`unknown_capability`), and a
+`flow` capability becomes invalid while its flow is missing. `serve` prints one line per
+capability and warns when an `exec` capability is loaded with `allow_exec` off.
 
 ## Dashboard
 

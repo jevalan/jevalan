@@ -40,14 +40,18 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(cfg: Config) -> Self {
-        Self {
-            cfg: Arc::new(cfg),
-            bus: Bus::new(BUS_CAPACITY),
-            http: reqwest::Client::new(),
-            flows: Arc::new(Registry::new()),
-            capabilities: Arc::new(hub::CapRegistry::new()),
-            boot: bus::new_trace_id().into(),
-        }
+        let (cfg, bus) = (Arc::new(cfg), Bus::new(BUS_CAPACITY));
+        let (flows, capabilities) = (Arc::new(Registry::new()), Arc::new(hub::CapRegistry::new()));
+        let hook = (capabilities.clone(), cfg.clone(), bus.clone());
+        flows.set_on_change(move |flows| hook.0.revalidate(&hook.1.hub.capabilities_dir, flows, &hook.2));
+        Self { cfg, bus, http: reqwest::Client::new(), flows, capabilities, boot: bus::new_trace_id().into() }
+    }
+
+    /// Carga `capabilities_dir` y vigila los cambios mientras viva el vigilante devuelto.
+    pub fn load_capabilities(&self) -> notify::Result<notify::RecommendedWatcher> {
+        let dir = self.cfg.hub.capabilities_dir.clone();
+        self.capabilities.load_dir(&dir, &self.flows, &self.bus);
+        self.capabilities.clone().watch(dir, self.flows.clone(), self.bus.clone())
     }
 
     /// Carga `flows_dir` y vigila los cambios mientras viva el vigilante devuelto.
@@ -89,12 +93,14 @@ async fn run(cfg: Config, quiet: bool, shutdown: impl Future<Output = ()> + Send
     let addr = listener.local_addr()?;
     let state = AppState::new(cfg);
     let watcher = state.load_flows();
+    let cap_watcher = state.load_capabilities();
     if !quiet {
         let _ = watcher.as_ref().map_err(|e| eprintln!("sin recarga en caliente: {e}"));
         report_flows(&state);
+        report_capabilities(&state);
         println!("jevalon escuchando en http://{addr}");
     }
-    let _watcher = watcher.ok();
+    let (_watcher, _cap_watcher) = (watcher.ok(), cap_watcher.ok());
     axum::serve(listener, router(state)).with_graceful_shutdown(shutdown).await
 }
 
@@ -111,5 +117,25 @@ fn report_flows(state: &AppState) {
     }
     for (name, reason) in list["invalid"].as_object().into_iter().flatten() {
         println!("flujo inválido: {name}: {}", reason.as_str().unwrap_or_default());
+    }
+}
+
+/// Una línea por capacidad cargada o inválida, y avisos de directorio ausente y de `exec` apagado.
+fn report_capabilities(state: &AppState) {
+    let dir = &state.cfg.hub.capabilities_dir;
+    if !dir.is_dir() {
+        eprintln!("aviso: no existe el directorio de capacidades {}", dir.display());
+    }
+    let list = state.capabilities.list();
+    for (name, cap) in list["capabilities"].as_object().into_iter().flatten() {
+        let (kind, id) =
+            (cap["provider"]["type"].as_str().unwrap_or("?"), cap["provider"]["id"].as_str().unwrap_or("?"));
+        println!("capacidad cargada: {name} v{} ({kind}: {id})", cap["version"].as_str().unwrap_or("?"));
+        if kind == "exec" && !state.cfg.hub.allow_exec {
+            eprintln!("aviso: {name} usa exec y hub.allow_exec está desactivado");
+        }
+    }
+    for (name, reason) in list["invalid"].as_object().into_iter().flatten() {
+        println!("capacidad inválida: {name}: {}", reason.as_str().unwrap_or_default());
     }
 }

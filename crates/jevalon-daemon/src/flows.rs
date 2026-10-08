@@ -8,11 +8,13 @@ use notify::{EventKind as FsKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
+use std::sync::{OnceLock, RwLock};
 
 const SOURCE: &str = "daemon";
+
+type Hook = Box<dyn Fn(&Registry) + Send + Sync>;
 
 #[derive(Default)]
 struct Inner {
@@ -27,11 +29,23 @@ struct Inner {
 pub struct Registry {
     inner: RwLock<Inner>,
     counter: AtomicU64,
+    on_change: OnceLock<Hook>,
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Aviso, con el cerrojo ya soltado, cada vez que cambia el conjunto de flujos vigentes.
+    pub fn set_on_change(&self, hook: impl Fn(&Registry) + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(hook));
+    }
+
+    fn changed(&self) {
+        if let Some(hook) = self.on_change.get() {
+            hook(self);
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<Flow>> {
@@ -68,6 +82,8 @@ impl Registry {
                 let event = loaded_event(&name, *version, &flow);
                 inner.flows.insert(name, Arc::new(flow));
                 bus.publish(event);
+                drop(inner);
+                self.changed();
             }
             Err(reason) => {
                 if inner.invalid.get(&name) == Some(&reason) {
@@ -86,6 +102,10 @@ impl Registry {
         if inner.invalid.remove(name).is_some() || was_loaded {
             let trace_id = format!("flow:{name}:removed:{}", self.tick());
             bus.publish(new_event(&trace_id, 1, SOURCE, EventKind::FlowRemoved { flow: name.into() }));
+        }
+        drop(inner);
+        if was_loaded {
+            self.changed();
         }
     }
 

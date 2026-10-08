@@ -36,7 +36,7 @@ async fn pump(mut socket: WebSocket, state: AppState, mut rx: Receiver<Event>) {
     }
 }
 
-/// Anuncia los backends configurados (solo nombres) y reproduce los `FLOW_LOADED` vigentes;
+/// Anuncia los backends configurados (solo nombres) y reproduce los `FLOW_LOADED` y `CAPABILITY_LOADED` vigentes;
 /// devuelve `false` si el cliente ya no está.
 async fn send_initial(socket: &mut WebSocket, state: &AppState) -> bool {
     let names = state.cfg.backends.keys().cloned().collect();
@@ -44,7 +44,7 @@ async fn send_initial(socket: &mut WebSocket, state: &AppState) -> bool {
     if !send(socket, &backends).await {
         return false;
     }
-    for event in state.flows.loaded_events() {
+    for event in state.flows.loaded_events().into_iter().chain(state.capabilities.loaded_events()) {
         if !send(socket, &event).await {
             return false;
         }

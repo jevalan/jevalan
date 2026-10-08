@@ -113,6 +113,7 @@ fn embedded_config(
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
     let mut cfg = load(config.as_deref(), &env).map_err(|e| invalid(format!("configuración inválida: {e}")))?;
     cfg.addr = addr;
+    cfg.hub.dotenv = dotenv.clone();
     Ok((cfg, Switches::new()))
 }
 

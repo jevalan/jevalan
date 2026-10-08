@@ -17,15 +17,28 @@ pub struct Config {
 }
 
 /// Ajustes del hub de decisiones; `exec` queda apagado salvo opt-in explícito del anfitrión.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Hub {
     pub capabilities_dir: PathBuf,
     pub allow_exec: bool,
+    /// Variables del `.env` leído al arrancar; alimentan el `env` de los proveedores `exec` sin tocar el proceso.
+    pub dotenv: BTreeMap<String, String>,
 }
 
 impl Default for Hub {
     fn default() -> Self {
-        Self { capabilities_dir: PathBuf::from("./capabilities"), allow_exec: false }
+        Self { capabilities_dir: PathBuf::from("./capabilities"), allow_exec: false, dotenv: BTreeMap::new() }
+    }
+}
+
+// Los valores del `.env` son secretos: solo se muestran los nombres.
+impl std::fmt::Debug for Hub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hub")
+            .field("capabilities_dir", &self.capabilities_dir)
+            .field("allow_exec", &self.allow_exec)
+            .field("dotenv", &self.dotenv.keys().collect::<Vec<_>>())
+            .finish()
     }
 }
 
@@ -144,7 +157,7 @@ fn build(raw: RawConfig, env: &dyn Fn(&str) -> Option<String>) -> Result<Config,
         Some(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
         None => raw.hub.allow_exec.unwrap_or(false),
     };
-    let hub = Hub { capabilities_dir, allow_exec };
+    let hub = Hub { capabilities_dir, allow_exec, ..Hub::default() };
     Ok(Config { addr, token, backends, default_backend, flows_dir, hub })
 }
 

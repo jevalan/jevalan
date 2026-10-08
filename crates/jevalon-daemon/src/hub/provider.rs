@@ -37,7 +37,7 @@ pub async fn invoke(state: &AppState, cap: &Capability, input: &Value, tracer: &
             }
             let started = Instant::now();
             emit_request(tracer, &cap.provider_id);
-            let result = exec::run(command, env, input, deadline).await;
+            let result = exec::run(command, env, &state.cfg.hub.dotenv, input, deadline).await;
             emit_response(tracer, &cap.provider_id, result.is_ok(), 0, started);
             plain(finish(result, cap))
         }

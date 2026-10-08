@@ -2,23 +2,30 @@
 
 mod exec;
 mod provider;
+mod registry;
 pub mod route;
 
 use jevalon_hub::capability::Capability;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, PoisonError, RwLock};
 
 #[derive(Default)]
 struct Inner {
     caps: BTreeMap<String, Arc<Capability>>,
     invalid: BTreeMap<String, String>,
+    /// Sube en cada carga válida y sobrevive al borrado.
+    versions: BTreeMap<String, u64>,
+    /// Texto del fichero con que se cargó cada capacidad vigente: una relectura idéntica es un no-op.
+    texts: BTreeMap<String, String>,
 }
 
-/// Registro mínimo en memoria; la carga desde disco llega aparte.
+/// Registro de capacidades; la carga desde disco y la recarga viven en `registry.rs`.
 #[derive(Default)]
 pub struct CapRegistry {
     inner: RwLock<Inner>,
+    counter: AtomicU64,
 }
 
 impl CapRegistry {
@@ -29,6 +36,7 @@ impl CapRegistry {
     pub fn insert(&self, cap: Capability) {
         let mut inner = self.write();
         inner.invalid.remove(&cap.name);
+        *inner.versions.entry(cap.name.clone()).or_insert(0) += 1;
         inner.caps.insert(cap.name.clone(), Arc::new(cap));
     }
 

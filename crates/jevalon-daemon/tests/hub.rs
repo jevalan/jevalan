@@ -15,6 +15,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 const WAKE_FLOW: &str = include_str!("../../../flows/agent-wakeup.yaml");
+const SPECIALIST_ENV_PROBE: &str = "SOLO_EN_DOTENV";
 const SPECIALIST: &str = env!("CARGO_BIN_EXE_fake-specialist");
 
 fn caps_dir() -> PathBuf {
@@ -61,10 +62,15 @@ struct Daemon {
 
 /// Daemon con el flujo `agent-wakeup`, ambos backends en `backend` y las capacidades dadas (nombre, YAML).
 async fn start(backend: &str, allow_exec: bool, caps: &[(&str, String)]) -> Daemon {
+    start_with(backend, allow_exec, &[], caps).await
+}
+
+async fn start_with(backend: &str, allow_exec: bool, dotenv: &[(&str, &str)], caps: &[(&str, String)]) -> Daemon {
     let dir = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
     let mut cfg = cfg_with(&[("ollama", backend, None), ("typesafe", backend, None)], None);
     cfg.flows_dir = dir.0.clone();
     cfg.hub.allow_exec = allow_exec;
+    cfg.hub.dotenv = dotenv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let state = AppState::new(cfg);
     let watcher = state.load_flows().unwrap();
     for (name, yaml) in caps {
@@ -243,6 +249,22 @@ async fn exec_env_is_not_inherited() {
     let listed = exec_daemon(&["TYPESAFE_API_KEY"], 5000).await;
     let reply = risk(&listed, json!({ "mode": "env" }), None).await;
     assert_eq!(reply["decision"]["reason"], "TYPESAFE_API_KEY=clave-de-prueba", "{reply}");
+}
+
+#[tokio::test]
+async fn dotenv_values_reach_exec_only_when_listed() {
+    // La variable solo existe en el mapa del `.env`, no en el proceso.
+    let dotenv = [("SOLO_EN_DOTENV", "valor-del-dotenv")];
+    let caps = |env: &[&str]| [("tool.risk", exec_yaml(env, 5000))];
+    let source = SPECIALIST_ENV_PROBE;
+
+    let listed = start_with("http://127.0.0.1:1", true, &dotenv, &caps(&[source])).await;
+    let reply = risk(&listed, json!({ "mode": "env" }), None).await;
+    assert_eq!(reply["decision"]["reason"], "SOLO_EN_DOTENV=valor-del-dotenv", "{reply}");
+
+    let unlisted = start_with("http://127.0.0.1:1", true, &dotenv, &caps(&[])).await;
+    let reply = risk(&unlisted, json!({ "mode": "env" }), None).await;
+    assert_eq!(reply["decision"]["reason"], "none", "{reply}");
 }
 
 #[tokio::test]
