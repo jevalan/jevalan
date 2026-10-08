@@ -1,11 +1,8 @@
-server:
-  addr: "127.0.0.1:8080"
-engine:
-  jev:  { url: "http://localhost:9001", timeout_ms: 800 }
-  laya: { url: "http://localhost:9002", timeout_ms: 800 }
-hooks:
-  order: [is-malicious, jev-skill-router, jev-belay]
-  confidence_threshold: 0.7
-  timeout_ms: 500
-log:
-  level: info
+# Copy to config.yaml and run: jevalon serve --config config.yaml
+# Precedence: flags > JEVALON_* environment > this file > defaults.
+server: { addr: "127.0.0.1:8080", token_env: JEVALON_TOKEN }
+backends:
+  typesafe: { url: "https://api.typesafe.ai", api_key_env: TYPESAFE_API_KEY, timeout_ms: 2000 }
+  ollama: { url: "http://localhost:11434", timeout_ms: 5000 }
+default_backend: ollama
+flows_dir: ./flows
