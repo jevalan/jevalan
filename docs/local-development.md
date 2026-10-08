@@ -100,6 +100,8 @@ If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every r
 | `POST /v1/systemone` | Same, against `default_backend` |
 | `POST /v1/decide/{flow}` | Runs a decision flow |
 | `GET /v1/flows` | Loaded flows and the invalid ones, with the reason |
+| `POST /v1/hub` | Asks a typed decision to a capability (see [Decision hub](#decision-hub)) |
+| `GET /v1/hub/capabilities` | Loaded capabilities and the invalid ones, with the reason |
 | `GET /events` | WebSocket, one JSON event per message |
 | `GET /healthz` | `ok`, no auth |
 
@@ -158,19 +160,105 @@ curl -s http://127.0.0.1:8080/v1/flows
 
 ## Decision hub
 
-Capabilities are YAML files in `hub.capabilities_dir` (see `capabilities/`); the file name is the
-capability name (`agent.wakeup.yaml`). Each one maps a typed request to a provider: a `flow`, an
-`exec` process or an `http` endpoint. Consumers call `POST /v1/hub`; `GET /v1/hub/capabilities`
-lists the loaded capabilities (never the command, env or URL) and the invalid ones with their reason.
+The hub routes a typed decision request to a specialist by capability. The design lives in
+[`docs/superpowers/specs/2026-10-08-decision-hub-design.md`](superpowers/specs/2026-10-08-decision-hub-design.md)
+and the wire contract (`jev-hub/0.1`) in
+[`hub-contract.md`](../../jev/jev-awesome/docs/hub-contract.md)
+(`E:/workspace/personal/jev/jev-awesome/docs/hub-contract.md`).
+
+### Capabilities
+
+A capability is a YAML file in `hub.capabilities_dir` (see [`capabilities/`](../capabilities)); the
+file name is the capability name (`agent.wakeup.yaml`). It declares a `version`, a `description`,
+an `input_schema` and a `decision_schema` (JSON Schema, inline or `{ $file: ... }` relative to the
+directory), a `provider` and `defaults.deadline_ms`. The provider is one of:
+
+| Provider | Key | What serves the request |
+|---|---|---|
+| Flow | `flow` | A decision flow of `flows_dir` (`agent.wakeup` is served by `agent-wakeup`) |
+| Exec | `exec` | A local process: `command` plus the names listed in `env` |
+| Http | `http` | A POST to `url` |
+
+`abstain_when` and `error_when` are optional expressions over the provider's `response` that turn
+a reply into `abstain` or `error` (Toolgate: `response.source == 'no-opinion'` and `'fail-mode'`).
+
+Requests and replies are validated against the schemas, and the reply `status` is `ok`,
+`abstain` or `error` (with a stable `error.code` such as `unknown_capability`, `provider_failed`
+or `deadline_exceeded`).
 
 `exec` providers are off by default: set `hub.allow_exec: true` (or `JEVALON_ALLOW_EXEC=1`) to run
 them. The process gets an empty environment plus `PATH`, `SystemRoot` and the names in its `env`
 list, resolved from the daemon's environment first and then from `./.env`.
 
+```yaml
+# config.yaml (see config.example.yaml)
+hub:
+  capabilities_dir: ./capabilities
+  allow_exec: false   # exec providers launch local processes; opt in explicitly
+```
+
 The directory is watched like `flows_dir`: a valid save replaces the capability, an invalid one
 keeps the previous version, deleting the file stops serving it (`unknown_capability`), and a
 `flow` capability becomes invalid while its flow is missing. `serve` prints one line per
 capability and warns when an `exec` capability is loaded with `allow_exec` off.
+
+On the event bus, `CAPABILITY_LOADED` announces each capability with its provider type, the
+serving `flow` (flow providers only), the `description` and the top-level property names of both
+schemas (`input_fields`, `decision_fields`). It never carries the command, the environment or the
+URL, and neither does `GET /v1/hub/capabilities`.
+
+### Asking for a decision
+
+`agent.wakeup` (served by the `agent-wakeup` flow) decides whether a sleeping agent is worth
+waking. With `from_user: true` a rule wakes it at once and no backend is called:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/hub   -H 'Content-Type: application/json'   -d '{"protocol_version":"jev-hub/0.1","request_id":"r1","capability":"agent.wakeup","capability_version":"1","input":{"waiting_for":"CI to finish","from_user":true,"skipped":0}}'
+```
+
+```json
+{"capability":"agent.wakeup","capability_version":"1","decision":{"reason":"user-message","wake":true},"protocol_version":"jev-hub/0.1","provider":{"id":"jevalon-flow","version":"0.1.0"},"request_id":"r1","status":"ok","trace":{"cost":"not_measured","elapsed_ms":0,"path":[{"answer":true,"backend":"-","confidence":1.0,"duration_ms":0,"model":"-","node":"user","port":"true"}],"trace_id":"18dc8a7fc5ebc55c0001"}}
+```
+
+Without `from_user` the flow asks its System One backend (`typesafe` by default) whether the
+`event` or `observation` justify waking the agent, so that backend must be reachable:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/hub   -H 'Content-Type: application/json'   -d '{"protocol_version":"jev-hub/0.1","request_id":"r2","capability":"agent.wakeup","capability_version":"1","input":{"waiting_for":"CI to finish","event":"build failed on main","skipped":2}}'
+```
+
+`tool.risk` is served by the Toolgate CLI as an `exec` provider (it needs `allow_exec`):
+
+```bash
+curl -s http://127.0.0.1:8080/v1/hub   -H 'Content-Type: application/json'   -d '{"protocol_version":"jev-hub/0.1","request_id":"r3","capability":"tool.risk","capability_version":"1","input":{"tool_name":"Bash","tool_input":{"command":"rm -rf /tmp/build"}}}'
+```
+
+Optional `constraints.deadline_ms` can only shorten the capability's default deadline.
+If `toolgate` is not installed, or `allow_exec` is off, the reply is `status: error` with a code
+(`provider_failed` for a missing binary), never a crash.
+
+```bash
+curl -s http://127.0.0.1:8080/v1/hub/capabilities
+```
+
+### Installing Toolgate
+
+Toolgate needs Node 20+ and, for its System One calls, `TYPESAFE_API_KEY` (listed in the
+capability's `env`, so put it in the environment or in `./.env`):
+
+```bash
+npm i -g @riskaverse/toolgate
+toolgate decide --help
+```
+
+### In the demo
+
+`jevalon tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary
+directory, with `allow_exec` on, and serves `tool.risk` with a simulated specialist (a hidden
+`jevalon mock-specialist` subcommand that mimics Toolgate with dumb rules over `tool_input`).
+Select the `toolgate` chip in the topology (`n` / `N`) and press `x` to make it fail on the spot;
+the capability answers `error`; press `x` again to bring it back. Open the capability card with
+`enter` on its port to see its description, fields and latest responses.
 
 ## Dashboard
 
