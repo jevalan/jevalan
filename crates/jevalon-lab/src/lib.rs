@@ -1,5 +1,7 @@
 //! Laboratorio Jev: carga `lab/`, ejecuta los fixtures y escribe `runs/`.
 
+mod budget;
+mod live;
 mod load;
 mod run;
 mod write;
@@ -13,6 +15,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub use budget::ask;
+pub use live::{LiveOpts, Mode};
 pub use run::Filter;
 
 pub(crate) struct Case {
@@ -72,6 +76,32 @@ pub struct RunOutcome {
     pub report: String,
     pub run_dir: Option<PathBuf>,
     pub write_error: Option<String>,
+    /// El presupuesto cortó la ejecución a medias.
+    pub stopped: bool,
+}
+
+impl ResultLine {
+    /// Línea vacía de un fixture para un target; la ejecución la va rellenando.
+    pub(crate) fn blank(case: &Case, target: &str, repeat: u32, source: &str) -> Self {
+        Self {
+            fixture: case.fixture.id.clone(),
+            fixture_version: case.fixture.version,
+            capability: case.cap.name.clone(),
+            target: target.into(),
+            repeat,
+            source: source.into(),
+            status: "skipped".into(),
+            code: None,
+            passed: false,
+            failed_asserts: Vec::new(),
+            skipped: None,
+            elapsed_ms: 0,
+            confidence: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+        }
+    }
 }
 
 impl Lab {

@@ -56,12 +56,24 @@ fn git_commit() -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+/// Lo que consumió una ejecución con llamadas reales.
+#[derive(Default)]
+pub struct Consumed {
+    pub calls: u64,
+    pub cost_usd: f64,
+    pub stopped: bool,
+    pub repeat: u32,
+    /// Modelo que devolvió el backend (`body.model`), por target.
+    pub reported: BTreeMap<String, String>,
+}
+
 pub fn write_run(
     lab: &Lab,
     mode: &str,
     stamp: &Stamp,
     results: &[ResultLine],
     report: &str,
+    used: &Consumed,
 ) -> Result<PathBuf, String> {
     let dir = lab.runs_dir.join(&stamp.run_id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -69,9 +81,12 @@ pub fn write_run(
         .config
         .targets
         .iter()
-        .map(|(n, t)| (n, json!({ "backend": t.backend, "model": t.model, "reported_model": "unknown" })))
+        .map(|(n, t)| {
+            let reported = used.reported.get(n).map_or("unknown", String::as_str);
+            (n, json!({ "backend": t.backend, "model": t.model, "reported_model": reported }))
+        })
         .collect();
-    let manifest: Value = json!({
+    let mut manifest: Value = json!({
         "run_id": stamp.run_id,
         "mode": mode,
         "started_at_utc": stamp.utc,
@@ -80,8 +95,15 @@ pub fn write_run(
         "lab_yaml_hash": fnv1a64(&lab.yaml),
         "targets": targets,
         "budget": lab.config.budget.map(|b| json!({ "max_calls": b.max_calls, "max_cost_usd": b.max_cost_usd })),
-        "calls": 0,
+        "calls": used.calls,
+        "cost_usd": used.cost_usd,
     });
+    if used.repeat > 0 {
+        manifest["repeat"] = json!(used.repeat);
+    }
+    if used.stopped {
+        manifest["stopped"] = json!("budget");
+    }
     let manifest = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     let lines: Vec<String> = results.iter().filter_map(|r| serde_json::to_string(r).ok()).collect();
     for (name, text) in [

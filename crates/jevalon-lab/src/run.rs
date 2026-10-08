@@ -1,11 +1,12 @@
 //! Ejecución de la matriz de fixtures.
 
 use crate::{Case, FailedAssert, Lab, ResultLine, RunOutcome, write};
-use jevalon_daemon::hub::execute::execute;
+use jevalon_daemon::hub::execute::{Executed, execute};
 use jevalon_daemon::hub::transport::{Recordings, Transport, system_one_reply};
 use jevalon_hub::capability::Provider;
-use jevalon_hub::envelope::parse_request;
+use jevalon_hub::envelope::{HubRequest, parse_request};
 use jevalon_hub::lab::assert::assert;
+use jevalon_hub::lab::fixture::Fixture;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -32,35 +33,19 @@ impl Lab {
         }
         let failed = results.iter().any(|r| r.skipped.is_none() && !r.passed);
         let report = write::offline_report(&results);
-        let (run_dir, write_error) = match write::write_run(self, "offline", &started, &results, &report) {
-            Ok(dir) => (Some(dir), None),
-            Err(e) => (None, Some(e)),
-        };
-        RunOutcome { results, failed, report, run_dir, write_error }
+        let (run_dir, write_error) =
+            match write::write_run(self, "offline", &started, &results, &report, &write::Consumed::default()) {
+                Ok(dir) => (Some(dir), None),
+                Err(e) => (None, Some(e)),
+            };
+        RunOutcome { results, failed, report, run_dir, write_error, stopped: false }
     }
 
     async fn offline_case(&self, case: &Case) -> ResultLine {
         let (cap, fx) = (&case.cap, &case.fixture);
         let is_flow = matches!(cap.provider, Provider::Flow { .. });
         let target = if is_flow { self.order.first().cloned().unwrap_or_default() } else { cap.provider_id.clone() };
-        let mut line = ResultLine {
-            fixture: fx.id.clone(),
-            fixture_version: fx.version,
-            capability: cap.name.clone(),
-            target: target.clone(),
-            repeat: 1,
-            source: "replay".into(),
-            status: "skipped".into(),
-            code: None,
-            passed: false,
-            failed_asserts: Vec::new(),
-            skipped: None,
-            elapsed_ms: 0,
-            confidence: None,
-            input_tokens: None,
-            output_tokens: None,
-            cost_usd: None,
-        };
+        let mut line = ResultLine::blank(case, &target, 1, "replay");
 
         // El replay manual manda; la cassette solo completa las claves que faltan.
         let nodes = self.jev_nodes(cap);
@@ -90,11 +75,7 @@ impl Lab {
             }
         }
 
-        let body = json!({
-            "protocol_version": "jev-hub/0.1", "request_id": fx.id,
-            "capability": cap.name, "capability_version": cap.version, "input": fx.input,
-        });
-        let req = match parse_request(body.to_string().as_bytes()) {
+        let req = match request(case) {
             Ok(req) => req,
             Err(e) => {
                 line.skipped = Some(e);
@@ -108,14 +89,30 @@ impl Lab {
             line.skipped = Some(format!("falta la grabación de {key}"));
             return line;
         }
-        let failures = assert(fx, &done.response);
-        line.status = done.response["status"].as_str().unwrap_or("error").to_string();
-        line.code = done.response["error"]["code"].as_str().map(String::from);
-        line.passed = failures.is_empty();
-        line.failed_asserts = failures.into_iter().map(|f| FailedAssert { why: f.why, reason: f.reason }).collect();
-        line.confidence = done.measure.confidence;
-        line.input_tokens = done.measure.input_tokens;
-        line.output_tokens = done.measure.output_tokens;
+        finish_line(&mut line, fx, &done);
         line
     }
+}
+
+/// La petición `jev-hub` de un fixture.
+pub(crate) fn request(case: &Case) -> Result<HubRequest, String> {
+    let (cap, fx) = (&case.cap, &case.fixture);
+    let body = json!({
+        "protocol_version": "jev-hub/0.1", "request_id": fx.id,
+        "capability": cap.name, "capability_version": cap.version, "input": fx.input,
+    });
+    parse_request(body.to_string().as_bytes())
+}
+
+/// Vuelca la respuesta y la medida en la línea y evalúa las aserciones.
+pub(crate) fn finish_line(line: &mut ResultLine, fx: &Fixture, done: &Executed) {
+    let failures = assert(fx, &done.response);
+    line.status = done.response["status"].as_str().unwrap_or("error").to_string();
+    line.code = done.response["error"]["code"].as_str().map(String::from);
+    line.passed = failures.is_empty();
+    line.failed_asserts = failures.into_iter().map(|f| FailedAssert { why: f.why, reason: f.reason }).collect();
+    line.elapsed_ms = done.measure.elapsed_ms;
+    line.confidence = done.measure.confidence;
+    line.input_tokens = done.measure.input_tokens;
+    line.output_tokens = done.measure.output_tokens;
 }

@@ -54,7 +54,7 @@ enum Cmd {
         #[arg(long)]
         config: Option<PathBuf>,
     },
-    /// Laboratorio: comprueba fixtures y los reproduce sin red.
+    /// Laboratorio: comprueba, reproduce, graba y mide fixtures.
     Lab {
         #[command(subcommand)]
         action: LabAction,
@@ -83,6 +83,41 @@ enum LabAction {
         /// Solo este fixture.
         #[arg(long)]
         fixture: Option<String>,
+        #[command(flatten)]
+        args: LabArgs,
+    },
+    /// Llama a los backends reales y graba cassettes (con presupuesto).
+    Record {
+        /// Solo esta capacidad.
+        capability: Option<String>,
+        /// Solo este fixture.
+        #[arg(long)]
+        fixture: Option<String>,
+        /// Solo este target.
+        #[arg(long)]
+        target: Option<String>,
+        /// No pedir confirmación.
+        #[arg(long)]
+        yes: bool,
+        #[command(flatten)]
+        args: LabArgs,
+    },
+    /// Fixtures × targets × repeticiones contra backends reales (con presupuesto).
+    Live {
+        /// Solo esta capacidad.
+        capability: Option<String>,
+        /// Solo este fixture.
+        #[arg(long)]
+        fixture: Option<String>,
+        /// Solo este target.
+        #[arg(long)]
+        target: Option<String>,
+        /// Repeticiones; sustituye al `repeat` de lab.yaml.
+        #[arg(long)]
+        repeat: Option<u32>,
+        /// No pedir confirmación.
+        #[arg(long)]
+        yes: bool,
         #[command(flatten)]
         args: LabArgs,
     },

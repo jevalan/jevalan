@@ -1,5 +1,6 @@
 use jevalon_daemon::config::{Backend, Config, load};
-use jevalon_lab::{Filter, Lab};
+use jevalon_daemon::mock::spawn_mock;
+use jevalon_lab::{Filter, Lab, LiveOpts, Mode, ask};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -160,4 +161,233 @@ async fn runs_dir_has_manifest_results_and_report() {
     assert_eq!(results.lines().count(), 2);
     assert!(results.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()));
     assert!(std::fs::read_to_string(dir.join("report.md")).unwrap().contains("## agent.wakeup"));
+}
+
+// ---- record y live contra los mocks de la demo ----
+
+const SECRET: &str = "sk-dummy-secret-0123456789";
+
+const LIVE_YAML: &str = r#"targets:
+  jev: { backend: typesafe, model: jev-latest }
+  nimble: { backend: ollama, model: nimble, local: true }
+budget: { max_calls: 50, max_cost_usd: 10.0 }
+repeat: 2
+prices:
+  jev-latest: { input_per_mtok: 1.0, output_per_mtok: 2.0 }
+"#;
+
+const LIVE_WAKE: &str = r#"
+id: ev
+version: 1
+input: { waiting_for: "un correo", skipped: 0, event: "llegó" }
+replay:
+  worth: { answer: 0.8, confidence: 0.9 }
+expect:
+  - cel: "status == 'ok'"
+    why: "El flujo siempre decide"
+"#;
+
+/// Config con `typesafe` (clave ficticia) y `ollama` apuntando a sendos mocks.
+async fn live_cfg() -> Config {
+    let mut cfg = cfg();
+    for (name, api_key) in [("typesafe", Some(SECRET.to_string())), ("ollama", None)] {
+        let mock = spawn_mock(7, (0, 1), 0.0).await.unwrap();
+        let timeout = std::time::Duration::from_secs(2);
+        cfg.backends.insert(name.into(), Backend { url: mock.url, api_key, timeout });
+    }
+    cfg
+}
+
+fn live_base(yaml: &str) -> Tmp {
+    let t = Tmp::new();
+    t.put("lab.yaml", yaml);
+    t.put("fixtures/agent.wakeup/ev.yaml", LIVE_WAKE);
+    t.put("fixtures/tool.risk/rm-root.yaml", RISK);
+    t
+}
+
+async fn live_lab(t: &Tmp, cfg: &Config) -> Lab {
+    let mut lab = Lab::load(&t.lab(), cfg).unwrap_or_else(|e| panic!("{e:?}"));
+    lab.runs_dir = t.0.join("runs");
+    lab
+}
+
+fn yes() -> LiveOpts {
+    LiveOpts { yes: true, ..LiveOpts::default() }
+}
+
+fn no_prompt(_: &str) -> bool {
+    panic!("no debía pedir confirmación")
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() { out.extend(files(&path)) } else { out.push(path) }
+    }
+    out
+}
+
+fn wake_only() -> Filter {
+    Filter { capability: Some("agent.wakeup".into()), fixture: None }
+}
+
+fn manifest(dir: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn budget_aborts_before_starting() {
+    let t = live_base(&LIVE_YAML.replace("max_calls: 50", "max_calls: 3").replace("repeat: 2", "repeat: 3"));
+    let lab = live_lab(&t, &live_cfg().await).await;
+    // 2 targets × 3 repeticiones × 1 nodo Jev = 6 llamadas previstas > 3.
+    let err = lab.live(Mode::Live, &wake_only(), &yes(), &mut no_prompt).await.err().unwrap();
+    assert!(err.contains("presupuesto insuficiente") && err.contains('6'), "{err}");
+    assert!(!t.0.join("runs").exists(), "no debía escribir nada");
+
+    let t = live_base(&LIVE_YAML.replace("budget: { max_calls: 50, max_cost_usd: 10.0 }\n", ""));
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let err = lab.live(Mode::Live, &wake_only(), &yes(), &mut no_prompt).await.err().unwrap();
+    assert!(err.contains("budget"), "{err}");
+}
+
+#[tokio::test]
+async fn budget_stops_midway() {
+    // Cada token cuesta un dólar: la primera ejecución ya agota los 1,00 USD.
+    let yaml = LIVE_YAML
+        .replace("input_per_mtok: 1.0, output_per_mtok: 2.0", "input_per_mtok: 1000000.0, output_per_mtok: 1000000.0")
+        .replace("max_cost_usd: 10.0", "max_cost_usd: 1.0")
+        .replace("repeat: 2", "repeat: 3");
+    let t = live_base(&yaml);
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let opts = LiveOpts { target: Some("jev".into()), ..yes() };
+    let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert!(out.stopped);
+    assert_eq!(out.results.len(), 1, "las demás no llegan a salir");
+    assert!(out.report.contains("stopped: budget"), "{}", out.report);
+    let m = manifest(&out.run_dir.clone().unwrap());
+    assert_eq!((m["stopped"].as_str(), m["calls"].as_u64()), (Some("budget"), Some(1)));
+}
+
+#[tokio::test]
+async fn record_writes_cassettes_without_secrets() {
+    let t = live_base(LIVE_YAML);
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let before = std::fs::read_to_string(t.lab().join("fixtures/agent.wakeup/ev.yaml")).unwrap();
+    let out = lab.live(Mode::Record, &wake_only(), &yes(), &mut no_prompt).await.unwrap();
+    assert!(out.write_error.is_none(), "{:?}", out.write_error);
+    assert_eq!(out.results.len(), 2, "record no repite");
+
+    let cassette = t.lab().join("cassettes/agent.wakeup/ev/jev.json");
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cassette).unwrap()).unwrap();
+    assert_eq!((json["target"].as_str(), json["backend"].as_str()), (Some("jev"), Some("typesafe")));
+    assert!(json["recorded_at"].is_string());
+    assert!(json["replies"]["worth"]["body"]["answers"]["worth"]["noul"].is_number());
+    assert!(t.lab().join("cassettes/agent.wakeup/ev/nimble.json").is_file());
+    assert_eq!(std::fs::read_to_string(t.lab().join("fixtures/agent.wakeup/ev.yaml")).unwrap(), before);
+
+    for file in files(&t.0) {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(!text.contains(SECRET), "la clave aparece en {}", file.display());
+    }
+
+    // Lo grabado sirve de base al offline cuando el fixture no trae replay.
+    let bare = LIVE_WAKE.replace("replay:\n  worth: { answer: 0.8, confidence: 0.9 }\n", "");
+    t.put("fixtures/agent.wakeup/ev.yaml", &bare);
+    let out = live_lab(&t, &live_cfg().await).await.offline(&wake_only()).await;
+    assert!(out.results[0].passed && out.results[0].source == "cassette", "{}", out.report);
+}
+
+#[tokio::test]
+async fn live_report_has_one_row_per_target() {
+    let t = live_base(LIVE_YAML);
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let out = lab.live(Mode::Live, &Filter::default(), &yes(), &mut no_prompt).await.unwrap();
+    println!("{}", out.report);
+    let wake: Vec<_> = out.results.iter().filter(|r| r.capability == "agent.wakeup").collect();
+    assert_eq!(wake.len(), 4);
+    assert!(wake.iter().all(|r| r.source == "live"));
+    assert!(out.report.contains("| jev |") && out.report.contains("| nimble |"), "{}", out.report);
+    assert!(out.report.contains("$0 (local)"), "{}", out.report);
+    // `exec` sigue desactivado en la config de prueba: el fixture sale skipped y no cuenta.
+    let risk = out.results.iter().find(|r| r.capability == "tool.risk").unwrap();
+    assert!(risk.skipped.as_deref().unwrap().contains("allow_exec"));
+    let m = manifest(&out.run_dir.unwrap());
+    assert_eq!((m["mode"].as_str(), m["calls"].as_u64()), (Some("live"), Some(4)));
+    assert_eq!(m["targets"]["jev"]["reported_model"], "jev-latest", "{m}");
+    let jev = out.results.iter().find(|r| r.target == "jev").unwrap();
+    assert!(jev.cost_usd.is_some_and(|c| c > 0.0), "con precio y tokens el coste es conocido");
+}
+
+/// Especialista HTTP mínimo: contesta siempre el mismo veredicto.
+fn http_specialist() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().flatten() {
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = conn.read(&mut buf).unwrap_or(0);
+                seen.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&seen).to_lowercase();
+                let Some(head) = text.find("\r\n\r\n") else { if n == 0 { break } else { continue } };
+                let len = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)));
+                if n == 0 || seen.len() >= head + 4 + len.unwrap_or(0) {
+                    break;
+                }
+            }
+            let body = r#"{"verdict":"deny","reason":"destructivo","source":"model"}"#;
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json";
+            let reply = format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            let _ = conn.write_all(reply.as_bytes());
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn exec_capability_uses_its_provider_as_single_target() {
+    let t = live_base(LIVE_YAML);
+    let caps = t.0.join("caps");
+    std::fs::create_dir_all(&caps).unwrap();
+    let cap = format!(
+        "version: \"1\"\ndescription: x\ninput_schema: {{ type: object }}\ndecision_schema: {{ type: object }}\nprovider: {{ id: spec, http: {{ url: \"{}\" }} }}\ndefaults: {{ deadline_ms: 3000 }}\n",
+        http_specialist()
+    );
+    std::fs::write(caps.join("tool.risk.yaml"), cap).unwrap();
+    std::fs::remove_dir_all(t.lab().join("fixtures/agent.wakeup")).unwrap();
+    let mut cfg = live_cfg().await;
+    cfg.hub.capabilities_dir = caps;
+    let lab = live_lab(&t, &cfg).await;
+    let filter = Filter { capability: Some("tool.risk".into()), fixture: None };
+    let out = lab.live(Mode::Record, &filter, &yes(), &mut no_prompt).await.unwrap();
+    println!("{}", out.report);
+    assert_eq!(out.results.len(), 1, "los targets de lab.yaml no se aplican");
+    let r = &out.results[0];
+    assert_eq!((r.target.as_str(), r.source.as_str(), r.passed), ("spec", "live", true));
+    assert!(out.report.contains("| spec |"), "{}", out.report);
+    let cassette = std::fs::read_to_string(t.lab().join("cassettes/tool.risk/rm-root/spec.json")).unwrap();
+    assert!(cassette.contains("destructivo"));
+}
+
+#[tokio::test]
+async fn confirmation_is_required_without_yes() {
+    let t = live_base(LIVE_YAML);
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let mut asked = 0;
+    let mut confirm = |msg: &str| {
+        asked += 1;
+        assert!(msg.contains("llamadas previstas"), "{msg}");
+        ask(msg, &mut &b""[..])
+    };
+    let err = lab.live(Mode::Live, &wake_only(), &LiveOpts::default(), &mut confirm).await.err().unwrap();
+    assert!(err.contains("cancelado"), "{err}");
+    assert_eq!(asked, 1);
+    assert!(!t.0.join("runs").exists(), "sin confirmación no se ejecuta nada");
+    assert!(ask("¿?", &mut &b"s\n"[..]) && !ask("¿?", &mut &b"n\n"[..]));
 }
