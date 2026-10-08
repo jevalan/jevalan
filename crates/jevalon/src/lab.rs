@@ -5,6 +5,15 @@ use jevalon_lab::{Filter, Lab, LiveOpts, Mode, ask};
 use std::process::ExitCode;
 
 pub fn run(action: LabAction) -> ExitCode {
+    // La pila de 1 MB del hilo principal en Windows no alcanza para los futuros del hub en depuración.
+    let worker = std::thread::Builder::new().stack_size(32 << 20).spawn(move || run_inner(action));
+    match worker.map(|w| w.join()) {
+        Ok(Ok(code)) => code,
+        _ => ExitCode::FAILURE,
+    }
+}
+
+fn run_inner(action: LabAction) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -28,7 +37,11 @@ pub fn run(action: LabAction) -> ExitCode {
 }
 
 fn open(args: &LabArgs) -> Result<Lab, ExitCode> {
-    let cfg = load_cfg(args.config.as_deref())?;
+    // Sin configuración explícita, la del propio laboratorio: sus backends no llevan claves y bastan para offline.
+    let own = args.lab_dir.join("config.yaml");
+    let config =
+        args.config.clone().or_else(|| (std::env::var_os("JEVALON_CONFIG").is_none() && own.is_file()).then_some(own));
+    let cfg = load_cfg(config.as_deref())?;
     Lab::load(&args.lab_dir, &cfg).map_err(|problems| {
         problems.iter().for_each(|p| eprintln!("{p}"));
         ExitCode::FAILURE

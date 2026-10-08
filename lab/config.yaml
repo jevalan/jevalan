@@ -1,0 +1,11 @@
+# Configuración del daemon para el laboratorio (se usa si no se pasa --config ni JEVALON_CONFIG).
+# Sin claves: offline no llama a nadie. Para record/live, copia este fichero, añade
+# `api_key_env: TYPESAFE_API_KEY` al backend typesafe y pásalo con --config.
+backends:
+  typesafe: { url: "https://api.typesafe.ai", timeout_ms: 2000 }
+  ollama: { url: "http://localhost:11434", timeout_ms: 5000 }
+default_backend: ollama
+flows_dir: ./flows
+hub:
+  capabilities_dir: ./capabilities
+  allow_exec: false

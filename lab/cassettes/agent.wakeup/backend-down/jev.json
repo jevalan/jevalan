@@ -1,0 +1,14 @@
+{
+  "recorded_at": "2026-10-08T12:00:00Z",
+  "target": "jev",
+  "backend": "typesafe",
+  "model": "jev-latest",
+  "replies": {
+    "worth": {
+      "status": 500,
+      "body": {
+        "error": "backend caído"
+      }
+    }
+  }
+}

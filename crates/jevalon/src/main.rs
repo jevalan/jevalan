@@ -125,7 +125,7 @@ enum LabAction {
 
 #[derive(clap::Args)]
 struct LabArgs {
-    /// Fichero de configuración del daemon; sin él, `JEVALON_CONFIG` o los valores por defecto.
+    /// Fichero de configuración del daemon; sin él, `JEVALON_CONFIG`, el `config.yaml` del laboratorio o los valores por defecto.
     #[arg(long)]
     config: Option<PathBuf>,
     /// Directorio del laboratorio.

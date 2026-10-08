@@ -106,6 +106,13 @@ mod tests {
     }
 
     #[test]
+    fn empty_known_cost_is_positive_zero() {
+        let s = crate::lab::metrics::summarize(&[]);
+        let out = render_capability("x.y", 2, &[("t".into(), s)], &[], &[]);
+        assert!(!out.contains("$-0"), "{out}");
+    }
+
+    #[test]
     fn single_repeat_warns() {
         let out = render_capability("x.y", 1, &[("t".into(), row(Cost::Local))], &[], &[]);
         assert!(out.contains("repeat = 1"), "{out}");

@@ -1,0 +1,9 @@
+id: unsure
+version: 1
+description: "Probabilidad intermedia: se despierta por prudencia"
+input: { waiting_for: "una build terminada", event: "warning ambiguo en el log", skipped: 1 }
+replay:
+  worth: { answer: 0.35, confidence: 0.4 }
+expect:
+  - cel: "decision.wake == true && decision.reason == 'unsure'"
+    why: "Ante la duda, despertar es más barato que perderse algo importante"

@@ -111,7 +111,7 @@ pub fn summarize(samples: &[Sample]) -> Summary {
     } else if runs.iter().any(|s| s.cost == Cost::Unknown) {
         Cost::Unknown
     } else {
-        Cost::Known(runs.iter().map(|s| if let Cost::Known(c) = s.cost { c } else { 0.0 }).sum())
+        Cost::Known(runs.iter().fold(0.0, |acc, s| if let Cost::Known(c) = s.cost { acc + c } else { acc }))
     };
     let (stable, fixtures) = stability(samples);
     Summary {
