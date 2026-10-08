@@ -7,15 +7,17 @@ use jevalon_daemon::simulate::spawn_simulator;
 use jevalon_daemon::{AppState, router};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 /// Daemon con los dos flujos de ejemplo contra dos mocks fiables; `typesafe` lleva clave.
-async fn demo_daemon() -> (String, TempDir) {
+async fn demo_daemon() -> (String, TempDir, Arc<AtomicBool>) {
     let dir = TempDir::with(&[("agent-guard.yaml", GUARD), ("model-route.yaml", ROUTE)]);
-    let typesafe = spawn_mock(1, (0, 5), 0.0).await.unwrap();
-    let ollama = spawn_mock(2, (0, 5), 0.0).await.unwrap();
+    let typesafe = spawn_mock(1, (0, 5), 0.0).await.unwrap().url;
+    let ollama_mock = spawn_mock(2, (0, 5), 0.0).await.unwrap();
+    let ollama = ollama_mock.url;
     let mut cfg = common::cfg_with(&[("ollama", &ollama, None), ("typesafe", &typesafe, Some("dummy"))], None);
     cfg.flows_dir = dir.0.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -26,12 +28,12 @@ async fn demo_daemon() -> (String, TempDir) {
         let _watcher = watcher;
         axum::serve(listener, router(state)).await
     });
-    (format!("http://{addr}"), dir)
+    (format!("http://{addr}"), dir, ollama_mock.down)
 }
 
 #[tokio::test]
 async fn agent_guard_runs_end_to_end_against_the_mocks() {
-    let (daemon, _dir) = demo_daemon().await;
+    let (daemon, _dir, _down) = demo_daemon().await;
     for _ in 0..10 {
         let resp = reqwest::Client::new()
             .post(format!("{daemon}/v1/decide/agent-guard"))
@@ -48,7 +50,7 @@ async fn agent_guard_runs_end_to_end_against_the_mocks() {
 
 #[tokio::test]
 async fn simulator_produces_decisions_and_passthroughs() {
-    let (daemon, _dir) = demo_daemon().await;
+    let (daemon, _dir, _down) = demo_daemon().await;
     let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap();
     let seen: Arc<Mutex<BTreeSet<String>>> = Arc::default();
     let sink = seen.clone();
@@ -68,4 +70,20 @@ async fn simulator_produces_decisions_and_passthroughs() {
     .await;
     sim.abort();
     assert!(done, "{:?}", seen.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_downed_backend_sends_the_flow_through_error() {
+    let (daemon, _dir, down) = demo_daemon().await;
+    down.store(true, Ordering::Relaxed);
+    let resp = reqwest::Client::new()
+        .post(format!("{daemon}/v1/decide/model-route"))
+        .json(&json!({ "state": "refactor" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let reply: Value = resp.json().await.unwrap();
+    let ports: Vec<&str> = reply["path"].as_array().unwrap().iter().map(|s| s["port"].as_str().unwrap()).collect();
+    assert!(ports.contains(&"error"), "{reply}");
 }

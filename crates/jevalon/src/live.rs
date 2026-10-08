@@ -2,13 +2,15 @@
 
 use crate::{finish, now_seed, read_dotenv};
 use jevalon_daemon::config::{Config, load};
-use jevalon_daemon::mock::demo_config;
+use jevalon_daemon::mock::{Switches, demo_config};
 use jevalon_daemon::probe::{Probe, probe, wait_healthy};
 use jevalon_daemon::simulate::spawn_simulator;
 use jevalon_tui::fx::FxMode;
+use jevalon_tui::screen::BackendToggle;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const STARTUP_WAIT: Duration = Duration::from_secs(5);
@@ -34,6 +36,7 @@ pub fn run(opts: Opts) -> ExitCode {
     };
     // El entorno ya lo lee clap; el `.env` solo rellena el hueco.
     let dotenv = read_dotenv();
+    let mut switches = Switches::new();
     let mut token = opts.token.or_else(|| dotenv.get("JEVALON_TOKEN").cloned());
 
     match runtime.block_on(probe(&base)) {
@@ -44,7 +47,10 @@ pub fn run(opts: Opts) -> ExitCode {
         }
         Probe::Down => {
             let cfg = match embedded_config(&runtime, &base, &opts.config, opts.demo, &dotenv) {
-                Ok(cfg) => cfg,
+                Ok((cfg, s)) => {
+                    switches = s;
+                    cfg
+                }
                 Err((code, msg)) => {
                     eprintln!("{msg}");
                     return code;
@@ -62,7 +68,11 @@ pub fn run(opts: Opts) -> ExitCode {
         spawn_simulator(base, token.clone(), opts.rate, now_seed());
     }
     // Al volver de aquí caen el runtime, el daemon propio, los mocks y el simulador.
-    finish(jevalon_tui::run::run(jevalon_tui::live::spawn(opts.url, token), opts.fx, "live"))
+    // Solo el daemon propio de la demo tiene mocks que derribar.
+    let toggle: Option<BackendToggle> = (!switches.is_empty()).then(|| {
+        Box::new(move |name: &str| switches.get(name).map(|down| !down.fetch_not(Ordering::Relaxed))) as BackendToggle
+    });
+    finish(jevalon_tui::run::run(jevalon_tui::live::spawn(opts.url, token), opts.fx, "live", toggle))
 }
 
 fn fail(msg: &str) -> ExitCode {
@@ -89,7 +99,7 @@ fn embedded_config(
     config: &Option<PathBuf>,
     demo: bool,
     dotenv: &std::collections::BTreeMap<String, String>,
-) -> Result<Config, Failure> {
+) -> Result<(Config, Switches), Failure> {
     let invalid = |m: String| (ExitCode::from(2), m);
     let host = base.split("://").nth(1).unwrap_or_default();
     let addr: SocketAddr = host
@@ -103,7 +113,7 @@ fn embedded_config(
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
     let mut cfg = load(config.as_deref(), &env).map_err(|e| invalid(format!("configuración inválida: {e}")))?;
     cfg.addr = addr;
-    Ok(cfg)
+    Ok((cfg, Switches::new()))
 }
 
 /// Espera a que el daemon propio conteste, o a que muera diciendo por qué.

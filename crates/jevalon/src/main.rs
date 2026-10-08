@@ -74,7 +74,7 @@ fn read_dotenv() -> std::collections::BTreeMap<String, String> {
 
 fn tui_fake(fx: FxMode, fake_rate: f64, fake_seed: Option<u64>) -> ExitCode {
     let seed = fake_seed.unwrap_or_else(now_seed);
-    finish(jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx, "fake"))
+    finish(jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx, "fake", None))
 }
 
 fn now_seed() -> u64 {

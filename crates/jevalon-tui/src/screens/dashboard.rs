@@ -24,6 +24,9 @@ const KEYS: &[KeyHint] = &[
     KeyHint { key: "↑↓ enter", desc: "elegir decisión y abrir su traza (feed)" },
 ];
 
+const KEY_TOGGLE: KeyHint = KeyHint { key: "x", desc: "apagar / encender backend" };
+const NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(4);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Topology,
@@ -73,6 +76,11 @@ pub fn header(ctx: &Ctx) -> Line<'static> {
             theme::text(),
         ),
     ];
+    if let Some((text, born)) = &ctx.notice
+        && ctx.now.saturating_duration_since(*born) < NOTICE_TTL
+    {
+        spans.push(Span::styled(format!(" · {text}"), theme::accent()));
+    }
     if ctx.paused {
         spans.push(Span::styled(" · PAUSA", theme::error()));
     }
@@ -161,6 +169,17 @@ impl Screen for Dashboard {
                     return Some(Nav::Push(Box::new(FlowScreen::new(flow.clone()))));
                 }
             }
+            Msg::Key(k)
+                if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('x') && self.focus == Focus::Topology =>
+            {
+                if let (Some(NodeId::Backend(name)), Some(toggle)) = (self.topo_view.selected(), &ctx.toggle)
+                    && let Some(down) = toggle(name)
+                {
+                    let text =
+                        if down { format!("{name} apagado (x para encender)") } else { format!("{name} encendido") };
+                    ctx.notice = Some((text, ctx.now));
+                }
+            }
             Msg::Key(_) if self.focus == Focus::Topology => {
                 self.topo_view.handle(msg, self.topo_area);
             }
@@ -211,6 +230,9 @@ impl Screen for Dashboard {
             Focus::Feed => &KEYS[6..],
         };
         let mut footer_keys = vec![KEYS[0]];
+        if ctx.toggle.is_some() && self.focus == Focus::Topology {
+            footer_keys.push(KEY_TOGGLE);
+        }
         footer_keys.extend_from_slice(panel_keys);
         f.render_widget(Paragraph::new(footer(&footer_keys)), foot);
 
@@ -449,5 +471,59 @@ mod tests {
         ctx.now = t0 + std::time::Duration::from_secs(1);
         render(&mut d, &ctx);
         assert!(!d.animating());
+    }
+
+    type Calls = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+    fn with_toggle() -> (Ctx, Calls) {
+        let calls = Calls::default();
+        let sink = calls.clone();
+        let mut ctx = loaded();
+        ctx.toggle = Some(Box::new(move |name| {
+            sink.lock().unwrap().push(name.to_string());
+            Some(true)
+        }));
+        (ctx, calls)
+    }
+
+    /// Dibuja y recorre los nodos con `n` hasta tener un backend seleccionado.
+    fn select_backend(d: &mut Dashboard, ctx: &mut Ctx) -> String {
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| d.draw(ctx, f, f.area())).unwrap();
+        for _ in 0..24 {
+            d.update(ctx, &press(KeyCode::Char('n')));
+            if let Some(NodeId::Backend(name)) = d.topo_view.selected() {
+                return name.clone();
+            }
+        }
+        panic!("ningún backend seleccionable");
+    }
+
+    #[test]
+    fn x_toggles_the_selected_backend() {
+        let mut d = settled();
+        let (mut ctx, calls) = with_toggle();
+        let name = select_backend(&mut d, &mut ctx);
+        d.update(&mut ctx, &press(KeyCode::Char('x')));
+        assert_eq!(calls.lock().unwrap().as_slice(), std::slice::from_ref(&name));
+        let text = |l: Line| l.spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        assert!(text(header(&ctx)).contains(&format!("{name} apagado (x para encender)")));
+    }
+
+    #[test]
+    fn x_without_toggle_does_nothing() {
+        let mut d = settled();
+        let mut ctx = loaded();
+        select_backend(&mut d, &mut ctx);
+        assert!(d.update(&mut ctx, &press(KeyCode::Char('x'))).is_none());
+        assert!(ctx.notice.is_none());
+    }
+
+    #[test]
+    fn x_hint_only_with_toggle() {
+        let mut d = settled();
+        let (with, _) = with_toggle();
+        assert!(render(&mut d, &with).contains("x apagar"));
+        assert!(!render(&mut d, &loaded()).contains("x apagar"));
     }
 }

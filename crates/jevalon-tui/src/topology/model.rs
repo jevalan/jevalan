@@ -80,6 +80,8 @@ pub struct Topology {
     /// Orden de llegada de las trazas; puede contener ids ya cerrados.
     pub(super) route_order: VecDeque<String>,
     pub(super) packets: Vec<Packet>,
+    /// Color del último resultado de cada puerto; el LED lo conserva hasta el siguiente.
+    pub(super) last_status: BTreeMap<String, PacketStatus>,
 }
 
 impl Default for Topology {
@@ -100,6 +102,7 @@ impl Topology {
             trace_routes: HashMap::new(),
             route_order: VecDeque::new(),
             packets: Vec::new(),
+            last_status: BTreeMap::new(),
         }
     }
 
@@ -130,6 +133,11 @@ impl Topology {
 
     pub fn port_backend_edges(&self) -> impl Iterator<Item = (&str, &str)> {
         self.port_backend_edges.iter().map(|(p, b)| (p.as_str(), b.as_str()))
+    }
+
+    /// Último resultado visto en el puerto, si lo hubo.
+    pub fn port_status(&self, port: &str) -> Option<&PacketStatus> {
+        self.last_status.get(port)
     }
 
     pub fn packets(&self) -> &[Packet] {

@@ -310,7 +310,9 @@ impl TopologyView {
         let port_led = |name: &str| {
             let port = NodeId::Port(name.into());
             let touches = |p: &&Packet| topo.display(&p.from) == port || topo.display(&p.to) == port;
-            topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| theme::packet(&p.status))
+            // El paquete en vuelo destella; si no lo hay, manda el último resultado del puerto.
+            let live = topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| &p.status);
+            live.or_else(|| topo.port_status(name)).map(theme::packet)
         };
         for (id, p) in &self.last_layout {
             let mut led = None;
@@ -629,6 +631,24 @@ mod tests {
         let mut buf = Buffer::empty(area);
         TopologyView::new().render(&topo, t0 + PACKET_TTL / 3, FxMode::Events, area, &mut buf);
         insta::assert_snapshot!(text(&buf, area));
+    }
+
+    #[test]
+    fn port_led_stays_lit_with_the_last_result() {
+        let now = Instant::now();
+        let mut topo = loaded_topo(now);
+        topo.reduce(&req("a", "crush"), now);
+        let done =
+            EventKind::DecisionMade { flow: "agent-guard".into(), outcome: "deny".into(), path_len: 1, duration_ms: 1 };
+        topo.reduce(&Event { kind: done, seq: 2, ..req("a", "crush") }, now);
+        let later = now + PACKET_TTL * 2;
+        topo.tick(later);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, later, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        assert_eq!(out.matches("[●]").count(), 1, "{out}");
+        assert!(out.contains("[○]"));
     }
 
     #[test]

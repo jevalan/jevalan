@@ -50,6 +50,9 @@ pub struct KeyHint {
     pub desc: &'static str,
 }
 
+/// Interruptor de backends de la demo: recibe el nombre y devuelve si queda apagado; `None` si no lo conoce.
+pub type BackendToggle = Box<dyn Fn(&str) -> Option<bool> + Send>;
+
 /// Estado compartido por todas las pantallas.
 pub struct Ctx {
     pub store: Store,
@@ -67,6 +70,10 @@ pub struct Ctx {
     pub source_status: Option<SourceStatus>,
     /// Cues del último tick; caducan al terminar el tick.
     pub cues: Vec<Cue>,
+    /// Solo existe en la demo con daemon propio.
+    pub toggle: Option<BackendToggle>,
+    /// Aviso efímero para la cabecera, con la hora en que nació.
+    pub notice: Option<(String, Instant)>,
 }
 
 impl Ctx {
@@ -83,6 +90,8 @@ impl Ctx {
             source_closed: false,
             source_status: None,
             cues: Vec::new(),
+            toggle: None,
+            notice: None,
         }
     }
 }

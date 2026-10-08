@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,30 +20,48 @@ struct Mock {
     rng: Mutex<Rng>,
     latency_ms: (u64, u64),
     fail_rate: f64,
+    down: Arc<AtomicBool>,
 }
 
-/// Levanta el mock en `127.0.0.1:0` y devuelve su URL base.
-pub async fn spawn_mock(seed: u64, latency_ms: (u64, u64), fail_rate: f64) -> std::io::Result<String> {
-    let mock = Arc::new(Mock { rng: Mutex::new(Rng::new(seed)), latency_ms, fail_rate });
+/// Mock en marcha: su URL base y el interruptor que lo "derriba" (responde 500 al instante).
+pub struct MockHandle {
+    pub url: String,
+    pub down: Arc<AtomicBool>,
+}
+
+/// Interruptores de los backends de la demo, por nombre.
+pub type Switches = BTreeMap<String, Arc<AtomicBool>>;
+
+/// Levanta el mock en `127.0.0.1:0`.
+pub async fn spawn_mock(seed: u64, latency_ms: (u64, u64), fail_rate: f64) -> std::io::Result<MockHandle> {
+    let down = Arc::new(AtomicBool::new(false));
+    let mock = Arc::new(Mock { rng: Mutex::new(Rng::new(seed)), latency_ms, fail_rate, down: down.clone() });
     let app = Router::new().route("/v1/systemone", post(answer)).with_state(mock);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok(url)
+    Ok(MockHandle { url, down })
 }
 
-/// Configuración de demostración: `typesafe` (con clave ficticia) y `ollama` apuntan a sendos mocks.
-pub async fn demo_config(addr: SocketAddr, seed: u64) -> std::io::Result<Config> {
+/// Configuración de demostración: `typesafe` (con clave ficticia) y `ollama` apuntan a sendos mocks, con sus interruptores.
+pub async fn demo_config(addr: SocketAddr, seed: u64) -> std::io::Result<(Config, Switches)> {
     let mut backends = BTreeMap::new();
+    let mut switches = Switches::new();
     for (i, name) in ["typesafe", "ollama"].into_iter().enumerate() {
-        let url = spawn_mock(seed.wrapping_add(i as u64), (30, 400), 0.05).await?;
+        let MockHandle { url, down } = spawn_mock(seed.wrapping_add(i as u64), (30, 400), 0.05).await?;
+        switches.insert(name.to_string(), down);
         let api_key = (name == "typesafe").then(|| "demo-key".to_string());
         backends.insert(name.to_string(), Backend { url, api_key, timeout: Duration::from_secs(5) });
     }
-    Ok(Config { addr, token: None, backends, default_backend: "ollama".into(), flows_dir: PathBuf::from("./flows") })
+    let cfg =
+        Config { addr, token: None, backends, default_backend: "ollama".into(), flows_dir: PathBuf::from("./flows") };
+    Ok((cfg, switches))
 }
 
 async fn answer(State(mock): State<Arc<Mock>>, body: Bytes) -> Response {
+    if mock.down.load(Ordering::Relaxed) {
+        return reply_json(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "mock caído" }));
+    }
     // Todo lo aleatorio se decide antes del primer `await`: el cerrojo no cruza esperas.
     let (delay, fail, reply) = {
         let mut rng = mock.rng.lock().unwrap_or_else(PoisonError::into_inner);
@@ -123,4 +142,27 @@ fn confidence(rng: &mut Rng) -> f64 {
 
 fn round(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn post(url: &str) -> reqwest::Response {
+        let body = json!({ "model": "m", "questions": { "q": { "type": "noul" } } });
+        reqwest::Client::new().post(format!("{url}/v1/systemone")).json(&body).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn down_mock_returns_500_and_recovers() {
+        let mock = spawn_mock(1, (0, 1), 0.0).await.unwrap();
+        mock.down.store(true, Ordering::Relaxed);
+        let resp = post(&mock.url).await;
+        assert_eq!(resp.status(), 500);
+        assert_eq!(resp.json::<Value>().await.unwrap()["error"], "mock caído");
+        mock.down.store(false, Ordering::Relaxed);
+        let resp = post(&mock.url).await;
+        assert_eq!(resp.status(), 200);
+        assert!(resp.json::<Value>().await.unwrap()["answers"]["q"]["noul"].is_number());
+    }
 }

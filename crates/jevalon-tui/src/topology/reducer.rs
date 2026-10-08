@@ -56,14 +56,19 @@ impl Topology {
                 if outcome == "deny" {
                     cues.push(Cue::Denied(flow.clone()));
                 }
+                self.last_status.insert(flow.clone(), PacketStatus::Outcome(outcome.clone()));
                 self.finish(e, PacketStatus::Outcome(outcome.clone()), now);
             }
             EventKind::PassthroughDone { status, .. } => {
                 let status = if (200..300).contains(status) { PacketStatus::Ok } else { PacketStatus::Failed };
+                self.last_status.insert(PASSTHROUGH.to_string(), status.clone());
                 self.finish(e, status, now);
             }
             EventKind::Error { stage, .. } => {
                 cues.push(Cue::Error(stage.clone()));
+                if let Some(port) = self.trace_port(&e.trace_id) {
+                    self.last_status.insert(port, PacketStatus::Failed);
+                }
                 self.finish(e, PacketStatus::Failed, now);
             }
             EventKind::FlowLoaded { flow, definition, .. } => {
@@ -73,7 +78,12 @@ impl Topology {
                     self.ensure_backend(backend);
                 }
             }
-            EventKind::FlowRemoved { flow } => self.ports.retain(|p| p != flow || p == PASSTHROUGH),
+            EventKind::FlowRemoved { flow } => {
+                self.ports.retain(|p| p != flow || p == PASSTHROUGH);
+                if flow != PASSTHROUGH {
+                    self.last_status.remove(flow);
+                }
+            }
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
             | EventKind::FlowInvalid { .. }
@@ -85,6 +95,7 @@ impl Topology {
     /// Olvida los puertos de flujo; `passthrough` es fijo.
     pub fn clear_flow_ports(&mut self) {
         self.ports.retain(|p| p == PASSTHROUGH);
+        self.last_status.retain(|p, _| p == PASSTHROUGH);
     }
 
     /// Caduca paquetes y despide a los clientes que llevan `CLIENT_GONE` sin hacer nada.
@@ -244,6 +255,54 @@ mod tests {
         let before = t.packets().len();
         t.reduce(&decision("a", "allow"), now);
         assert_eq!(t.packets().len(), before, "la traza ya está olvidada");
+    }
+
+    #[test]
+    fn port_keeps_last_outcome() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        assert_eq!(t.port_status("agent-guard"), None);
+        t.reduce(&req("a", "crush"), now);
+        t.reduce(&decision("a", "allow"), now);
+        t.tick(now + PACKET_TTL * 2);
+        assert_eq!(t.port_status("agent-guard"), Some(&PacketStatus::Outcome("allow".into())));
+        t.reduce(&req("b", "crush"), now);
+        t.reduce(&ev("b", EventKind::Error { stage: "backend".into(), message: "x".into() }), now);
+        assert_eq!(t.port_status("agent-guard"), Some(&PacketStatus::Failed));
+    }
+
+    #[test]
+    fn passthrough_port_keeps_last_status() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        let r = EventKind::RequestReceived {
+            client: "crush".into(),
+            endpoint: Endpoint::Systemone,
+            flow: None,
+            backend: Some("ollama".into()),
+        };
+        let done =
+            |status| EventKind::PassthroughDone { backend: "ollama".into(), model: "m".into(), status, duration_ms: 3 };
+        t.reduce(&ev("p", r.clone()), now);
+        t.reduce(&ev("p", done(200)), now);
+        assert_eq!(t.port_status(PASSTHROUGH), Some(&PacketStatus::Ok));
+        t.reduce(&ev("q", r), now);
+        t.reduce(&ev("q", done(502)), now);
+        assert_eq!(t.port_status(PASSTHROUGH), Some(&PacketStatus::Failed));
+    }
+
+    #[test]
+    fn last_status_cleared_with_port() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("agent-guard", &[]), now);
+        t.reduce(&req("a", "crush"), now);
+        t.reduce(&decision("a", "deny"), now);
+        t.reduce(&ev("f", EventKind::FlowRemoved { flow: "agent-guard".into() }), now);
+        assert_eq!(t.port_status("agent-guard"), None);
+        t.reduce(&decision("z", "allow"), now);
+        t.clear_flow_ports();
+        assert_eq!(t.port_status("agent-guard"), None);
     }
 
     #[test]

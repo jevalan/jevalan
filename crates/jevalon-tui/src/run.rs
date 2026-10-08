@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::fx::FxMode;
-use crate::screen::{Feed, Msg};
+use crate::screen::{BackendToggle, Feed, Msg};
 use crate::screens::dashboard::Dashboard;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
@@ -11,7 +11,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-pub fn run(rx: Receiver<Feed>, fx: FxMode, source: &'static str) -> io::Result<()> {
+pub fn run(rx: Receiver<Feed>, fx: FxMode, source: &'static str, toggle: Option<BackendToggle>) -> io::Result<()> {
     // ratatui::init encadena este hook: primero restaura el terminal y después suelta el ratón.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -20,15 +20,22 @@ pub fn run(rx: Receiver<Feed>, fx: FxMode, source: &'static str) -> io::Result<(
     }));
     let mut terminal = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture)?;
-    let result = event_loop(&mut terminal, &rx, fx, source);
+    let result = event_loop(&mut terminal, &rx, fx, source, toggle);
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
 
-fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Feed>, fx: FxMode, source: &'static str) -> io::Result<()> {
+fn event_loop(
+    terminal: &mut DefaultTerminal,
+    rx: &Receiver<Feed>,
+    fx: FxMode,
+    source: &'static str,
+    toggle: Option<BackendToggle>,
+) -> io::Result<()> {
     let mut app = App::new(Box::new(Dashboard::new()), fx, Instant::now());
     app.ctx.source = source;
+    app.ctx.toggle = toggle;
     loop {
         if app.needs_redraw() {
             terminal.draw(|f| app.draw(f))?;

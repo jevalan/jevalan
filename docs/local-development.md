@@ -17,6 +17,11 @@ embedded daemon in the same process (no output on stdout) with two mock System O
 traffic (`--rate` requests per second) so every panel has something to show. Everything dies
 when the TUI exits.
 
+When the demo owns the embedded daemon, you can knock a mock backend over live: select its chip
+in the topology (`n` / `N`) and press `x`. The mock then answers `500` at once, the chip goes
+`down` after three failed responses and flows take their `error` port; press `x` again to bring
+it back. With an already-running daemon (or `--fake`) the key is absent.
+
 Plain `jevalon tui` (without `--demo`) also auto-starts a daemon when none answers, loading
 `--config` or the defaults and `.env` just like `serve`, but sends no traffic and uses real
 backends. If the port answers but is not jevalon, it exits with code 2.
@@ -190,6 +195,7 @@ cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 | Key | Action |
 |---|---|
 | `tab` | Switch focus between topology and feed |
+| `x` | Knock down / bring back the selected backend (topology focus; only in the embedded `--demo`) |
 | `enter` | Open the flow (topology port) |
 | `arrows` or `hjkl` | Move the view (topology) |
 | `+` `-` | Zoom |

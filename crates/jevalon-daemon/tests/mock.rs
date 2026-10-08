@@ -49,7 +49,7 @@ async fn ask(url: &str, body: Value) -> (u16, Value) {
 
 #[tokio::test]
 async fn answers_are_accepted_for_every_question_type() {
-    let url = spawn_mock(7, (0, 1), 0.0).await.unwrap();
+    let url = spawn_mock(7, (0, 1), 0.0).await.unwrap().url;
     for (ty, yaml) in [("noul", NOUL), ("choice", CHOICE), ("score", SCORE)] {
         let flow = node_flow(yaml);
         let node = &flow.nodes["q"];
@@ -86,14 +86,14 @@ fn valid() -> Value {
 
 #[tokio::test]
 async fn full_fail_rate_always_gives_500() {
-    let url = spawn_mock(1, (0, 1), 1.0).await.unwrap();
+    let url = spawn_mock(1, (0, 1), 1.0).await.unwrap().url;
     let (status, body) = ask(&url, valid()).await;
     assert_eq!((status, body["error"].as_str()), (500, Some("mock failure")));
 }
 
 #[tokio::test]
 async fn zero_fail_rate_never_gives_500() {
-    let url = spawn_mock(2, (0, 1), 0.0).await.unwrap();
+    let url = spawn_mock(2, (0, 1), 0.0).await.unwrap().url;
     for _ in 0..20 {
         assert_eq!(ask(&url, valid()).await.0, 200);
     }
@@ -101,7 +101,7 @@ async fn zero_fail_rate_never_gives_500() {
 
 #[tokio::test]
 async fn malformed_requests_give_400() {
-    let url = spawn_mock(3, (0, 1), 0.0).await.unwrap();
+    let url = spawn_mock(3, (0, 1), 0.0).await.unwrap().url;
     let raw = reqwest::Client::new().post(format!("{url}/v1/systemone")).body("no es json").send().await.unwrap();
     assert_eq!(raw.status(), 400);
     let (status, body) = ask(&url, json!({ "model": "m" })).await;
