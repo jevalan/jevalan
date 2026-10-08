@@ -13,6 +13,20 @@ pub struct Config {
     pub backends: BTreeMap<String, Backend>,
     pub default_backend: String,
     pub flows_dir: PathBuf,
+    pub hub: Hub,
+}
+
+/// Ajustes del hub de decisiones; `exec` queda apagado salvo opt-in explícito del anfitrión.
+#[derive(Debug, Clone)]
+pub struct Hub {
+    pub capabilities_dir: PathBuf,
+    pub allow_exec: bool,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self { capabilities_dir: PathBuf::from("./capabilities"), allow_exec: false }
+    }
 }
 
 #[derive(Clone)]
@@ -41,6 +55,15 @@ struct RawConfig {
     backends: Option<BTreeMap<String, RawBackend>>,
     default_backend: Option<String>,
     flows_dir: Option<PathBuf>,
+    #[serde(default)]
+    hub: RawHub,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawHub {
+    capabilities_dir: Option<PathBuf>,
+    allow_exec: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -113,7 +136,16 @@ fn build(raw: RawConfig, env: &dyn Fn(&str) -> Option<String>) -> Result<Config,
     }
     let flows_dir =
         env("JEVALON_FLOWS_DIR").map(PathBuf::from).or(raw.flows_dir).unwrap_or_else(|| PathBuf::from("./flows"));
-    Ok(Config { addr, token, backends, default_backend, flows_dir })
+    let capabilities_dir = env("JEVALON_CAPABILITIES_DIR")
+        .map(PathBuf::from)
+        .or(raw.hub.capabilities_dir)
+        .unwrap_or_else(|| Hub::default().capabilities_dir);
+    let allow_exec = match env("JEVALON_ALLOW_EXEC") {
+        Some(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+        None => raw.hub.allow_exec.unwrap_or(false),
+    };
+    let hub = Hub { capabilities_dir, allow_exec };
+    Ok(Config { addr, token, backends, default_backend, flows_dir, hub })
 }
 
 /// Lee líneas `CLAVE=valor`; ignora vacías, comentarios y el prefijo `export`.
@@ -209,6 +241,18 @@ flows_dir: ./misflujos
     #[test]
     fn unknown_default_backend_is_an_error() {
         assert!(load_yaml("default_backend: nada", &[]).is_err());
+    }
+
+    #[test]
+    fn hub_defaults_and_overrides() {
+        let cfg = load_yaml("", &[]).unwrap();
+        assert_eq!((cfg.hub.capabilities_dir, cfg.hub.allow_exec), (PathBuf::from("./capabilities"), false));
+        let yaml = "hub: { capabilities_dir: ./caps, allow_exec: true }";
+        let cfg = load_yaml(yaml, &[]).unwrap();
+        assert_eq!((cfg.hub.capabilities_dir, cfg.hub.allow_exec), (PathBuf::from("./caps"), true));
+        let pairs = [("JEVALON_CAPABILITIES_DIR", "/otro"), ("JEVALON_ALLOW_EXEC", "false")];
+        let cfg = load_yaml(yaml, &pairs).unwrap();
+        assert_eq!((cfg.hub.capabilities_dir, cfg.hub.allow_exec), (PathBuf::from("/otro"), false));
     }
 
     #[test]

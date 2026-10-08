@@ -53,8 +53,14 @@ pub async fn demo_config(addr: SocketAddr, seed: u64) -> std::io::Result<(Config
         let api_key = (name == "typesafe").then(|| "demo-key".to_string());
         backends.insert(name.to_string(), Backend { url, api_key, timeout: Duration::from_secs(5) });
     }
-    let cfg =
-        Config { addr, token: None, backends, default_backend: "ollama".into(), flows_dir: PathBuf::from("./flows") };
+    let cfg = Config {
+        addr,
+        token: None,
+        backends,
+        default_backend: "ollama".into(),
+        flows_dir: PathBuf::from("./flows"),
+        hub: Default::default(),
+    };
     Ok((cfg, switches))
 }
 

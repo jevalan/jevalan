@@ -202,6 +202,7 @@ mod tests {
             ]),
             default_backend: "ollama".into(),
             flows_dir: dir.into(),
+            hub: Default::default(),
         }
     }
 

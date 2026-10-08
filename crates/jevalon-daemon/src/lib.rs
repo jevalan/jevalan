@@ -4,7 +4,9 @@ pub mod auth;
 pub mod bus;
 pub mod config;
 pub mod decide;
+pub mod flowrun;
 pub mod flows;
+pub mod hub;
 pub mod mock;
 pub mod probe;
 pub mod proxy;
@@ -31,6 +33,7 @@ pub struct AppState {
     pub bus: Bus,
     pub http: reqwest::Client,
     pub flows: Arc<Registry>,
+    pub capabilities: Arc<hub::CapRegistry>,
     /// Identifica este arranque del proceso en el `trace_id` de `BACKENDS`.
     pub boot: Arc<str>,
 }
@@ -42,6 +45,7 @@ impl AppState {
             bus: Bus::new(BUS_CAPACITY),
             http: reqwest::Client::new(),
             flows: Arc::new(Registry::new()),
+            capabilities: Arc::new(hub::CapRegistry::new()),
             boot: bus::new_trace_id().into(),
         }
     }
@@ -59,6 +63,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/systemone", post(proxy::default))
         .route("/v1/decide/{flow}", post(decide::decide))
         .route("/v1/flows", get(decide::flows))
+        .route("/v1/hub", post(hub::route::hub))
+        .route("/v1/hub/capabilities", get(hub::route::capabilities))
         .route("/events", get(ws::events))
         .route("/healthz", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))

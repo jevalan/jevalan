@@ -1389,6 +1389,7 @@ dependencies = [
  "futures-util",
  "jevalon-events",
  "jevalon-flow",
+ "jevalon-hub",
  "notify",
  "reqwest",
  "serde",

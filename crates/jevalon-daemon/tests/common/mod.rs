@@ -71,6 +71,7 @@ pub fn cfg_with(backends: &[(&str, &str, Option<&str>)], token: Option<&str>) ->
         backends: map,
         default_backend: backends[0].0.to_string(),
         flows_dir: "./flows".into(),
+        hub: Default::default(),
     }
 }
 
