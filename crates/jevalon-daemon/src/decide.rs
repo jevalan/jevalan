@@ -63,9 +63,25 @@ async fn drive(
     echo: Option<String>,
 ) -> Response {
     let started = Instant::now();
-    let mut run = Run::new(flow);
+    let mut run = Run::new(flow, input.clone());
     loop {
         match run.next() {
+            Next::Ruled(step) => {
+                tracer.emit(EventKind::NodeStart {
+                    flow: name.into(),
+                    node: step.node.clone(),
+                    node_type: "rule".into(),
+                    backend: step.backend.clone(),
+                    model: step.model.clone(),
+                });
+                tracer.emit(EventKind::NodeEnd {
+                    flow: name.into(),
+                    node: step.node,
+                    answer: step.answer,
+                    confidence: step.confidence.unwrap_or(1.0),
+                    port: step.port,
+                });
+            }
             Next::Ask { node, backend, model, question } => {
                 tracer.emit(EventKind::NodeStart {
                     flow: name.into(),

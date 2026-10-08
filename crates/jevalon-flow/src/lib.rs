@@ -8,6 +8,8 @@ pub use model::{Criteria, Defaults, FlowDef, NodeDef, NodeType, OutputDef};
 pub use run::{Next, PathStep, Reply, Run, binary_confidence, question, reply_from_response, request_body};
 pub use validate::{Flow, FlowError, Node, parse, validate};
 
+/// Backend y modelo simbólicos de un nodo rule: no consulta a nadie.
+pub const RULE_BACKEND: &str = "-";
 pub const DEFAULT_THRESHOLD: f64 = 0.5;
 pub const DEFAULT_MIN_CONFIDENCE: f64 = 0.5;
 /// Puerto común: el backend falló o devolvió algo inservible.

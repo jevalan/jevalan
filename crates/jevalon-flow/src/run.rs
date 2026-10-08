@@ -25,9 +25,22 @@ pub struct PathStep {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Next<'f> {
-    Ask { node: &'f str, backend: &'f str, model: &'f str, question: Value },
-    Outcome { outcome: &'f str, data: Option<&'f Value> },
-    Failed { node: String, error: String },
+    Ask {
+        node: &'f str,
+        backend: &'f str,
+        model: &'f str,
+        question: Value,
+    },
+    /// Un nodo `rule` se evalúa sin preguntar a nadie: ya queda registrado en el camino.
+    Ruled(PathStep),
+    Outcome {
+        outcome: &'f str,
+        data: Option<&'f Value>,
+    },
+    Failed {
+        node: String,
+        error: String,
+    },
 }
 
 enum Pos {
@@ -38,17 +51,40 @@ enum Pos {
 /// Una ejecución de un flujo. No hace I/O: quien la conduce pregunta al backend.
 pub struct Run<'f> {
     flow: &'f Flow,
+    input: Value,
     pos: Pos,
     path: Vec<PathStep>,
 }
 
 impl<'f> Run<'f> {
-    pub fn new(flow: &'f Flow) -> Self {
-        Self { flow, pos: Pos::At(flow.start.clone()), path: Vec::new() }
+    pub fn new(flow: &'f Flow, input: Value) -> Self {
+        Self { flow, input, pos: Pos::At(flow.start.clone()), path: Vec::new() }
     }
 
-    pub fn next(&self) -> Next<'f> {
+    // El nombre `next` viene fijado por la interfaz de la tarea; no es un Iterator.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Next<'f> {
         let flow = self.flow;
+        if let Pos::At(name) = &self.pos
+            && let Some((k, n)) = flow.nodes.get_key_value(name.as_str())
+            && n.ty == NodeType::Rule
+        {
+            let when = n.when.as_deref().unwrap_or("false");
+            let (answer, port) = match eval_rule(when, &self.input, &self.path) {
+                Ok(b) => (Value::Bool(b), if b { "true" } else { "false" }.to_string()),
+                Err(_) if n.out.contains_key(ERROR) => (Value::Null, ERROR.to_string()),
+                Err(e) => {
+                    self.pos = Pos::Failed(k.clone(), e);
+                    let step = rule_step(k, Value::Null, ERROR);
+                    self.path.push(step.clone());
+                    return Next::Ruled(step);
+                }
+            };
+            self.pos = Pos::At(n.out[&port].clone());
+            let step = rule_step(k, answer, &port);
+            self.path.push(step.clone());
+            return Next::Ruled(step);
+        }
         match &self.pos {
             Pos::Failed(node, error) => Next::Failed { node: node.clone(), error: error.clone() },
             Pos::At(name) => match flow.nodes.get_key_value(name.as_str()) {
@@ -66,6 +102,9 @@ impl<'f> Run<'f> {
         let Pos::At(current) = &self.pos else { return None };
         let flow = self.flow;
         let (name, node) = flow.nodes.get_key_value(current.as_str())?;
+        if node.ty == NodeType::Rule {
+            return None;
+        }
         let step = |answer: Value, confidence: Option<f64>, port: &str| PathStep {
             node: name.clone(),
             backend: node.backend.clone(),
@@ -111,6 +150,7 @@ fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
             let p = r.answer.as_f64().filter(|p| (0.0..=1.0).contains(p)).ok_or("noul debe ser un número en [0, 1]")?;
             Ok(if p >= node.threshold { "true" } else { "false" }.into())
         }
+        NodeType::Rule => Err("rule no recibe respuestas".into()),
         NodeType::Choice => {
             let c = r.answer.as_str().ok_or("choice debe ser un texto")?;
             match &node.criteria {
@@ -128,6 +168,32 @@ fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
                 .map(|(_, (_, _, p))| p.clone())
                 .ok_or_else(|| format!("score fuera de escala: {s}"))
         }
+    }
+}
+
+fn rule_step(node: &str, answer: Value, port: &str) -> PathStep {
+    PathStep {
+        node: node.into(),
+        backend: crate::RULE_BACKEND.into(),
+        model: crate::RULE_BACKEND.into(),
+        confidence: Some(1.0),
+        answer,
+        port: port.into(),
+        duration_ms: 0,
+    }
+}
+
+/// Evalúa una regla con `input` (el estado) y `answers` (nodo → respuesta ya obtenida).
+fn eval_rule(when: &str, input: &Value, path: &[PathStep]) -> Result<bool, String> {
+    let program = cel::Program::compile(when).map_err(|e| e.to_string())?;
+    let answers: Map<String, Value> = path.iter().map(|s| (s.node.clone(), s.answer.clone())).collect();
+    let mut ctx = cel::Context::default();
+    ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;
+    ctx.add_variable("answers", Value::Object(answers)).map_err(|e| e.to_string())?;
+    match program.execute(&ctx) {
+        Ok(cel::Value::Bool(b)) => Ok(b),
+        Ok(other) => Err(format!("la regla no devuelve un booleano: {other:?}")),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -192,7 +258,7 @@ mod tests {
 
     /// Alimenta el flujo con `replies` en orden y devuelve el final y los puertos recorridos.
     fn drive(flow: &Flow, replies: Vec<Result<Reply, String>>) -> (String, Vec<String>) {
-        let mut run = Run::new(flow);
+        let mut run = Run::new(flow, json!({}));
         for r in replies {
             assert!(matches!(run.next(), Next::Ask { .. }), "sobran respuestas");
             run.answer(r, 1);
@@ -201,6 +267,7 @@ mod tests {
             Next::Outcome { outcome, .. } => outcome.to_string(),
             Next::Failed { node, .. } => format!("failed:{node}"),
             Next::Ask { node, .. } => format!("ask:{node}"),
+            Next::Ruled(step) => format!("ruled:{}", step.node),
         };
         (end, run.path().iter().map(|s| s.port.clone()).collect())
     }
@@ -270,7 +337,7 @@ mod tests {
     #[test]
     fn answer_after_the_end_is_ignored() {
         let flow = guard();
-        let mut run = Run::new(&flow);
+        let mut run = Run::new(&flow, json!({}));
         run.answer(ok(json!(0.9), 0.9), 1);
         assert!(run.answer(ok(json!(0.9), 0.9), 1).is_none());
         assert_eq!(run.path().len(), 1);
@@ -279,7 +346,7 @@ mod tests {
     #[test]
     fn path_records_backend_model_and_duration() {
         let flow = guard();
-        let mut run = Run::new(&flow);
+        let mut run = Run::new(&flow, json!({}));
         let step = run.answer(ok(json!(0.1), 0.7), 42).unwrap().clone();
         assert_eq!(
             step,
@@ -349,5 +416,66 @@ mod tests {
     fn example_flows_are_valid() {
         guard();
         parse("model-route", include_str!("../../../flows/model-route.yaml"), &BACKENDS, "ollama").unwrap();
+    }
+
+    const RULES: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: user
+nodes:
+  user: { type: rule, when: "has(input.from_user) && input.from_user", out: { "true": yes, "false": ask } }
+  ask:
+    type: noul
+    instructions: "¿Sí?"
+    out: { "true": yes, "false": check }
+  check: { type: rule, when: "answers.ask < 0.1", out: { "true": no, "false": yes, error: no } }
+outputs:
+  yes: { outcome: yes }
+  no: { outcome: no }
+"#;
+
+    fn rules() -> Flow {
+        parse("rules", RULES, &BACKENDS, "ollama").unwrap()
+    }
+
+    #[test]
+    fn rule_true_skips_the_backend() {
+        let flow = rules();
+        let mut run = Run::new(&flow, json!({"from_user": true}));
+        let Next::Ruled(step) = run.next() else { panic!("se esperaba una regla") };
+        assert_eq!((step.node.as_str(), step.port.as_str(), step.backend.as_str()), ("user", "true", "-"));
+        assert_eq!(step.answer, json!(true));
+        assert!(matches!(run.next(), Next::Outcome { outcome: "yes", .. }));
+    }
+
+    #[test]
+    fn rule_false_then_ask_then_rule_on_answers() {
+        let flow = rules();
+        let mut run = Run::new(&flow, json!({}));
+        assert!(matches!(run.next(), Next::Ruled(_)));
+        assert!(matches!(run.next(), Next::Ask { node: "ask", .. }));
+        run.answer(ok(json!(0.05), 0.9), 1);
+        let Next::Ruled(step) = run.next() else { panic!("se esperaba la segunda regla") };
+        assert_eq!((step.node.as_str(), step.port.as_str()), ("check", "true"));
+        assert!(matches!(run.next(), Next::Outcome { outcome: "no", .. }));
+    }
+
+    #[test]
+    fn rule_error_takes_its_error_port() {
+        let flow = parse("rules", &RULES.replace("answers.ask < 0.1", "answers.ask"), &BACKENDS, "ollama").unwrap();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        run.next();
+        run.answer(ok(json!(0.05), 0.9), 1);
+        let Next::Ruled(step) = run.next() else { panic!() };
+        assert_eq!(step.port, "error");
+    }
+
+    #[test]
+    fn rule_error_without_error_port_fails() {
+        let flow = rules();
+        let mut run = Run::new(&flow, json!({"from_user": "sí"}));
+        let Next::Ruled(step) = run.next() else { panic!() };
+        assert_eq!(step.port, "error");
+        assert!(matches!(run.next(), Next::Failed { .. }));
     }
 }

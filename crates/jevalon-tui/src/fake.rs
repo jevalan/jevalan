@@ -208,9 +208,28 @@ fn decide(out: &mut Out, rng: &mut Rng, client: &str, flow: &Flow, down: Option<
             backend: None,
         },
     );
-    let mut run = Run::new(flow);
+    let mut run = Run::new(flow, serde_json::Value::Null);
     loop {
         match run.next() {
+            Next::Ruled(step) => {
+                t += 1;
+                let start = EventKind::NodeStart {
+                    flow: name.into(),
+                    node: step.node.clone(),
+                    node_type: "rule".into(),
+                    backend: step.backend.clone(),
+                    model: step.model.clone(),
+                };
+                out.push(t, start);
+                let end = EventKind::NodeEnd {
+                    flow: name.into(),
+                    node: step.node,
+                    answer: step.answer,
+                    confidence: step.confidence.unwrap_or(1.0),
+                    port: step.port,
+                };
+                out.push(t, end);
+            }
             Next::Ask { node, backend, model, .. } => {
                 t += rng.range(1, 5);
                 out.push(

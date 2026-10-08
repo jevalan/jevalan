@@ -23,6 +23,9 @@ pub struct Node {
     pub ty: NodeType,
     #[serde(default)]
     pub instructions: String,
+    /// Solo `rule`: expresión CEL ya compilada como texto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     pub criteria: Option<Criteria>,
     pub threshold: f64,
     pub backend: String,
@@ -44,6 +47,7 @@ pub enum FlowError {
     MissingPort { node: String, port: String },
     UnknownPort { node: String, port: String },
     BadCriteria { node: String, reason: String },
+    BadExpression { node: String, reason: String },
     BadRanges { node: String, reason: String },
     OutOfRange { node: String, field: &'static str },
     UnknownBackend { node: String, backend: String },
@@ -63,6 +67,7 @@ impl fmt::Display for FlowError {
             Self::MissingPort { node, port } => write!(f, "{node} no cablea el puerto {port:?}"),
             Self::UnknownPort { node, port } => write!(f, "{node} cablea un puerto desconocido: {port:?}"),
             Self::BadCriteria { node, reason } => write!(f, "{node}: {reason}"),
+            Self::BadExpression { node, reason } => write!(f, "{node}: expresión CEL inválida: {reason}"),
             Self::BadRanges { node, reason } => write!(f, "{node}: rangos inválidos: {reason}"),
             Self::OutOfRange { node, field } => write!(f, "{node}: {field} debe estar en [0, 1]"),
             Self::UnknownBackend { node, backend } => write!(f, "{node}: backend desconocido {backend:?}"),
@@ -107,6 +112,31 @@ fn valid_name(s: &str) -> bool {
 
 fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backend: &str) -> Result<Node, FlowError> {
     let bad = |reason: &str| FlowError::BadCriteria { node: name.into(), reason: reason.into() };
+    if d.when.is_some() && d.ty != NodeType::Rule {
+        return Err(bad("when solo vale para rule"));
+    }
+    if d.ty == NodeType::Rule {
+        let when = d.when.clone().ok_or_else(|| bad("rule necesita when"))?;
+        if let Err(e) = cel::Program::compile(&when) {
+            return Err(FlowError::BadExpression { node: name.into(), reason: e.to_string() });
+        }
+        if d.criteria.is_some() || d.threshold.is_some() || d.backend.is_some() || d.model.is_some() {
+            return Err(bad("rule solo admite when y out"));
+        }
+        check_ports(name, d, def, &["true".to_string(), "false".to_string()], false)?;
+        return Ok(Node {
+            ty: NodeType::Rule,
+            instructions: String::new(),
+            when: Some(when),
+            criteria: None,
+            threshold: DEFAULT_THRESHOLD,
+            backend: crate::RULE_BACKEND.into(),
+            model: crate::RULE_BACKEND.into(),
+            min_confidence: 0.0,
+            out: d.out.clone(),
+            ranges: Vec::new(),
+        });
+    }
     let backend =
         d.backend.clone().or_else(|| def.defaults.backend.clone()).unwrap_or_else(|| default_backend.to_string());
     if !backends.contains(&backend.as_str()) {
@@ -142,10 +172,36 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
             ranges.iter().map(|(_, _, p)| p.clone()).collect()
         }
         (NodeType::Score, _) => return Err(bad("score necesita entre 2 y 26 niveles")),
+        (NodeType::Rule, _) => unreachable!("rule se valida antes"),
     };
 
+    check_ports(name, d, def, &answer_ports, true)?;
+
+    Ok(Node {
+        ty: d.ty,
+        instructions: d.instructions.clone(),
+        when: None,
+        criteria: d.criteria.clone(),
+        threshold,
+        backend,
+        model,
+        min_confidence,
+        out: d.out.clone(),
+        ranges,
+    })
+}
+
+/// Puertos de `d`: solo los de respuesta, `error` y `low-confidence` (si `allow_low_confidence`), y cada destino existe.
+fn check_ports(
+    name: &str,
+    d: &NodeDef,
+    def: &FlowDef,
+    answer_ports: &[String],
+    allow_low_confidence: bool,
+) -> Result<(), FlowError> {
     for (port, target) in &d.out {
-        if port != ERROR && port != LOW_CONFIDENCE && !answer_ports.contains(port) {
+        let common = port == ERROR || (allow_low_confidence && port == LOW_CONFIDENCE);
+        if !common && !answer_ports.contains(port) {
             return Err(FlowError::UnknownPort { node: name.into(), port: port.clone() });
         }
         if !def.nodes.contains_key(target) && !def.outputs.contains_key(target) {
@@ -155,18 +211,7 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
     if let Some(port) = answer_ports.iter().find(|p| !d.out.contains_key(*p)) {
         return Err(FlowError::MissingPort { node: name.into(), port: port.clone() });
     }
-
-    Ok(Node {
-        ty: d.ty,
-        instructions: d.instructions.clone(),
-        criteria: d.criteria.clone(),
-        threshold,
-        backend,
-        model,
-        min_confidence,
-        out: d.out.clone(),
-        ranges,
-    })
+    Ok(())
 }
 
 /// Rangos `a..b` de un score: semiabiertos, ordenados, contiguos y cubriendo `[0, levels-1]`.
@@ -434,5 +479,52 @@ outputs:
         let back: Flow = serde_json::from_value(json).unwrap();
         assert!(back.nodes.values().all(|n| n.instructions.is_empty()));
         assert_eq!(back.start, f.start);
+    }
+
+    const RULES: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: user
+nodes:
+  user: { type: rule, when: "has(input.from_user) && input.from_user", out: { "true": yes, "false": ask } }
+  ask:
+    type: noul
+    instructions: "¿Sí?"
+    out: { "true": yes, "false": no }
+outputs:
+  yes: { outcome: ok }
+  no: { outcome: ok }
+"#;
+
+    #[test]
+    fn rule_node_is_valid_and_needs_no_backend() {
+        let f = ok(RULES);
+        let r = &f.nodes["user"];
+        assert_eq!(r.ty, NodeType::Rule);
+        assert_eq!(r.when.as_deref(), Some("has(input.from_user) && input.from_user"));
+        assert_eq!((r.backend.as_str(), r.model.as_str()), (crate::RULE_BACKEND, crate::RULE_BACKEND));
+    }
+
+    #[test]
+    fn rule_without_when_is_invalid() {
+        let y = RULES.replace(r#"when: "has(input.from_user) && input.from_user", "#, "");
+        assert!(matches!(err(&y), FlowError::BadCriteria { .. }));
+    }
+
+    #[test]
+    fn broken_cel_is_invalid_not_a_panic() {
+        let y = RULES.replace("has(input.from_user) && input.from_user", "input. &&");
+        assert!(matches!(err(&y), FlowError::BadExpression { .. }));
+    }
+
+    #[test]
+    fn when_on_a_noul_is_invalid() {
+        let y = RULES.replace(r#"instructions: "¿Sí?""#, "instructions: \"¿Sí?\"\n    when: \"true\"");
+        assert!(matches!(err(&y), FlowError::BadCriteria { .. }));
+    }
+
+    #[test]
+    fn rule_must_wire_true_and_false() {
+        let y = RULES.replace(r#", "false": ask"#, "");
+        assert!(matches!(err(&y), FlowError::MissingPort { .. }));
     }
 }

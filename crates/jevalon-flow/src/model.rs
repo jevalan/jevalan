@@ -32,6 +32,7 @@ pub enum NodeType {
     Choice,
     Score,
     Noul,
+    Rule,
 }
 
 impl NodeType {
@@ -41,6 +42,7 @@ impl NodeType {
             Self::Choice => "choice",
             Self::Score => "score",
             Self::Noul => "noul",
+            Self::Rule => "rule",
         }
     }
 }
@@ -59,7 +61,11 @@ pub enum Criteria {
 pub struct NodeDef {
     #[serde(rename = "type")]
     pub ty: NodeType,
+    #[serde(default)]
     pub instructions: String,
+    /// Solo `rule`: expresión CEL que devuelve un booleano.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criteria: Option<Criteria>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
