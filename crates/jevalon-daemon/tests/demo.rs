@@ -1,0 +1,71 @@
+mod common;
+
+use common::{GUARD, ROUTE, TempDir, eventually};
+use futures_util::StreamExt;
+use jevalon_daemon::mock::spawn_mock;
+use jevalon_daemon::simulate::spawn_simulator;
+use jevalon_daemon::{AppState, router};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
+
+/// Daemon con los dos flujos de ejemplo contra dos mocks fiables; `typesafe` lleva clave.
+async fn demo_daemon() -> (String, TempDir) {
+    let dir = TempDir::with(&[("agent-guard.yaml", GUARD), ("model-route.yaml", ROUTE)]);
+    let typesafe = spawn_mock(1, (0, 5), 0.0).await.unwrap();
+    let ollama = spawn_mock(2, (0, 5), 0.0).await.unwrap();
+    let mut cfg = common::cfg_with(&[("ollama", &ollama, None), ("typesafe", &typesafe, Some("dummy"))], None);
+    cfg.flows_dir = dir.0.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = AppState::new(cfg);
+    let watcher = state.load_flows().unwrap();
+    tokio::spawn(async move {
+        let _watcher = watcher;
+        axum::serve(listener, router(state)).await
+    });
+    (format!("http://{addr}"), dir)
+}
+
+#[tokio::test]
+async fn agent_guard_runs_end_to_end_against_the_mocks() {
+    let (daemon, _dir) = demo_daemon().await;
+    for _ in 0..10 {
+        let resp = reqwest::Client::new()
+            .post(format!("{daemon}/v1/decide/agent-guard"))
+            .json(&json!({ "state": "ls -la" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        let reply: Value = resp.json().await.unwrap();
+        let ports: Vec<&str> = reply["path"].as_array().unwrap().iter().map(|s| s["port"].as_str().unwrap()).collect();
+        assert!(!ports.contains(&"error"), "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn simulator_produces_decisions_and_passthroughs() {
+    let (daemon, _dir) = demo_daemon().await;
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap();
+    let seen: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+    let sink = seen.clone();
+    tokio::spawn(async move {
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let event: Value = serde_json::from_str(&text).unwrap();
+            sink.lock().unwrap().insert(event["type"].as_str().unwrap_or_default().to_string());
+        }
+    });
+
+    let sim = spawn_simulator(daemon, None, 100.0, 5);
+
+    let done = eventually(|| async {
+        let seen = seen.lock().unwrap();
+        seen.contains("DECISION_MADE") && seen.contains("PASSTHROUGH_DONE")
+    })
+    .await;
+    sim.abort();
+    assert!(done, "{:?}", seen.lock().unwrap());
+}

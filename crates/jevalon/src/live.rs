@@ -1,0 +1,134 @@
+//! `jevalon tui` contra un daemon: lo usa si ya late, lo convoca en el propio proceso si no.
+
+use crate::{finish, now_seed, read_dotenv};
+use jevalon_daemon::config::{Config, load};
+use jevalon_daemon::mock::demo_config;
+use jevalon_daemon::probe::{Probe, probe, wait_healthy};
+use jevalon_daemon::simulate::spawn_simulator;
+use jevalon_tui::fx::FxMode;
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+const STARTUP_WAIT: Duration = Duration::from_secs(5);
+
+pub struct Opts {
+    pub url: String,
+    pub token: Option<String>,
+    pub fx: FxMode,
+    pub config: Option<PathBuf>,
+    pub demo: bool,
+    pub rate: f64,
+}
+
+pub fn run(opts: Opts) -> ExitCode {
+    // Todo lo previo a la terminal: ahí aún se puede protestar por stderr con decoro.
+    let Some(base) = http_base(&opts.url) else {
+        eprintln!("error: --url debe ser ws:// o wss:// con host y puerto, no «{}»", opts.url);
+        return ExitCode::from(2);
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => return fail(&e.to_string()),
+    };
+    // El entorno ya lo lee clap; el `.env` solo rellena el hueco.
+    let dotenv = read_dotenv();
+    let mut token = opts.token.or_else(|| dotenv.get("JEVALON_TOKEN").cloned());
+
+    match runtime.block_on(probe(&base)) {
+        Probe::Jevalon => {}
+        Probe::Foreign => {
+            eprintln!("error: en {base} escucha algo que no es jevalon; use otro --url o libere el puerto");
+            return ExitCode::from(2);
+        }
+        Probe::Down => {
+            let cfg = match embedded_config(&runtime, &base, &opts.config, opts.demo, &dotenv) {
+                Ok(cfg) => cfg,
+                Err((code, msg)) => {
+                    eprintln!("{msg}");
+                    return code;
+                }
+            };
+            token = token.or_else(|| cfg.token.clone());
+            let server = runtime.spawn(jevalon_daemon::serve_quiet(cfg, std::future::pending()));
+            if let Err(msg) = runtime.block_on(await_daemon(&base, &server)) {
+                return fail(&msg);
+            }
+        }
+    }
+    if opts.demo {
+        let _guard = runtime.enter();
+        spawn_simulator(base, token.clone(), opts.rate, now_seed());
+    }
+    // Al volver de aquí caen el runtime, el daemon propio, los mocks y el simulador.
+    finish(jevalon_tui::run::run(jevalon_tui::live::spawn(opts.url, token), opts.fx, "live"))
+}
+
+fn fail(msg: &str) -> ExitCode {
+    eprintln!("error: {msg}");
+    ExitCode::FAILURE
+}
+
+/// `ws://host:port/events` -> `http://host:port`.
+fn http_base(url: &str) -> Option<String> {
+    let (scheme, rest) = match (url.strip_prefix("ws://"), url.strip_prefix("wss://")) {
+        (Some(rest), _) => ("http", rest),
+        (_, Some(rest)) => ("https", rest),
+        _ => return None,
+    };
+    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
+    Some(format!("{scheme}://{host}"))
+}
+
+type Failure = (ExitCode, String);
+
+fn embedded_config(
+    runtime: &tokio::runtime::Runtime,
+    base: &str,
+    config: &Option<PathBuf>,
+    demo: bool,
+    dotenv: &std::collections::BTreeMap<String, String>,
+) -> Result<Config, Failure> {
+    let invalid = |m: String| (ExitCode::from(2), m);
+    let host = base.split("://").nth(1).unwrap_or_default();
+    let addr: SocketAddr = host
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+        .ok_or_else(|| invalid(format!("error: no se entiende la dirección {host}")))?;
+    if demo {
+        return runtime.block_on(demo_config(addr, now_seed())).map_err(|e| (ExitCode::FAILURE, format!("error: {e}")));
+    }
+    let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
+    let mut cfg = load(config.as_deref(), &env).map_err(|e| invalid(format!("configuración inválida: {e}")))?;
+    cfg.addr = addr;
+    Ok(cfg)
+}
+
+/// Espera a que el daemon propio conteste, o a que muera diciendo por qué.
+async fn await_daemon(base: &str, server: &tokio::task::JoinHandle<std::io::Result<()>>) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + STARTUP_WAIT;
+    while !server.is_finished() && tokio::time::Instant::now() < deadline {
+        if wait_healthy(base, Duration::from_millis(100)).await {
+            return Ok(());
+        }
+    }
+    if server.is_finished() {
+        return Err("el daemon propio se detuvo nada más nacer (¿puerto ocupado?)".into());
+    }
+    Err(format!("el daemon propio no contesta en {base}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::http_base;
+
+    #[test]
+    fn ws_url_becomes_http_base() {
+        assert_eq!(http_base("ws://127.0.0.1:8080/events").as_deref(), Some("http://127.0.0.1:8080"));
+        assert_eq!(http_base("wss://h:1").as_deref(), Some("https://h:1"));
+        assert_eq!(http_base("http://h:1/events"), None);
+        assert_eq!(http_base("ws:///events"), None);
+    }
+}

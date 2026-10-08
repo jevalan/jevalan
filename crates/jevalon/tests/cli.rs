@@ -43,3 +43,37 @@ fn serve_with_bad_config_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("inexistente"));
 }
+
+#[test]
+fn tui_help_lists_the_demo_options() {
+    let help = String::from_utf8_lossy(&jevalon(&["tui", "--help"]).stdout).into_owned();
+    assert!(help.contains("--demo") && help.contains("--rate") && help.contains("--config"), "{help}");
+}
+
+#[test]
+fn fake_and_demo_conflict() {
+    let out = jevalon(&["tui", "--fake", "--demo"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot be used with"));
+}
+
+#[test]
+fn foreign_listener_makes_tui_exit_2_before_the_terminal() {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK
+content-length: 7
+
+no soy!",
+            );
+        }
+    });
+    let out = jevalon(&["tui", "--url", &format!("ws://127.0.0.1:{port}/events")]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no es jevalon"));
+}

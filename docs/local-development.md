@@ -5,6 +5,22 @@ jevalon is a local hub for System One decisions: a daemon (`jevalon serve`) that
 that watches it live. The design lives in
 [`docs/superpowers/specs/2026-10-07-system-one-core-design.md`](superpowers/specs/2026-10-07-system-one-core-design.md).
 
+## Quick demo
+
+```bash
+cargo run -p jevalon -- tui --demo
+```
+
+If a daemon is already listening at `--url`, the dashboard uses it. Otherwise it starts an
+embedded daemon in the same process (no output on stdout) with two mock System One backends
+(`typesafe` and `ollama`) and the flows in `./flows`. Either way, `--demo` adds simulated
+traffic (`--rate` requests per second) so every panel has something to show. Everything dies
+when the TUI exits.
+
+Plain `jevalon tui` (without `--demo`) also auto-starts a daemon when none answers, loading
+`--config` or the defaults and `.env` just like `serve`, but sends no traffic and uses real
+backends. If the port answers but is not jevalon, it exits with code 2.
+
 ## Requirements
 
 - Rust toolchain (stable) with the MSVC target on Windows.
@@ -155,6 +171,9 @@ cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 | `--fake` | Feed the TUI with simulated traces | off |
 | `--fake-rate` | Simulated requests per second | `2.0` |
 | `--fake-seed` | Generator seed; omit for a different run each time | random |
+| `--demo` | Mock backends if the daemon must be started, plus simulated traffic (conflicts with `--fake`) | off |
+| `--rate` | Simulated requests per second for `--demo` | `2.0` |
+| `--config` | Config file for the embedded daemon, when one has to be started | none |
 
 ### Global keys
 

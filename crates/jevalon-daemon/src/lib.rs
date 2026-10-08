@@ -5,7 +5,11 @@ pub mod bus;
 pub mod config;
 pub mod decide;
 pub mod flows;
+pub mod mock;
+pub mod probe;
 pub mod proxy;
+mod rng;
+pub mod simulate;
 pub mod ws;
 
 use axum::Router;
@@ -15,6 +19,7 @@ use axum::routing::{get, post};
 use bus::Bus;
 use config::Config;
 use flows::Registry;
+use std::future::Future;
 use std::sync::Arc;
 
 const BODY_LIMIT: usize = 64 * 1024;
@@ -59,17 +64,29 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub async fn serve(cfg: Config) -> std::io::Result<()> {
+    run(cfg, false, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+}
+
+/// Como `serve`, pero sin escribir en stdout ni stderr (no estropea una TUI) y con parada a voluntad.
+pub async fn serve_quiet(cfg: Config, shutdown: impl Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
+    run(cfg, true, shutdown).await
+}
+
+async fn run(cfg: Config, quiet: bool, shutdown: impl Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     let addr = listener.local_addr()?;
     let state = AppState::new(cfg);
-    let _watcher = state.load_flows().map_err(|e| eprintln!("sin recarga en caliente: {e}")).ok();
-    report_flows(&state);
-    println!("jevalon escuchando en http://{addr}");
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
+    let watcher = state.load_flows();
+    if !quiet {
+        let _ = watcher.as_ref().map_err(|e| eprintln!("sin recarga en caliente: {e}"));
+        report_flows(&state);
+        println!("jevalon escuchando en http://{addr}");
+    }
+    let _watcher = watcher.ok();
+    axum::serve(listener, router(state)).with_graceful_shutdown(shutdown).await
 }
 
 /// Una línea por flujo cargado o inválido, y aviso si falta el directorio. Nunca claves ni tokens.
