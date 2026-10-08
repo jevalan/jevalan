@@ -8,4 +8,5 @@ rust-version.workspace = true
 jevalon-daemon = { path = "../jevalon-daemon" }
 jevalon-tui = { path = "../jevalon-tui" }
 clap = { version = "4", features = ["derive", "env"] }
+serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

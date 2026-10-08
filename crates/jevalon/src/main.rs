@@ -1,4 +1,5 @@
 mod live;
+mod specialist;
 
 use clap::{Parser, Subcommand};
 use jevalon_daemon::config::{load, parse_dotenv};
@@ -52,6 +53,17 @@ enum Cmd {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Especialista simulado (lo usa la demo como proveedor `exec`).
+    #[command(hide = true)]
+    MockSpecialist {
+        capability: String,
+        /// Responde siempre `fail-mode`.
+        #[arg(long)]
+        fail: bool,
+        /// Falla mientras exista este fichero.
+        #[arg(long)]
+        fail_flag: Option<PathBuf>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -64,6 +76,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Serve { config } => serve(config),
+        Cmd::MockSpecialist { capability, fail, fail_flag } => specialist::run(&capability, fail, fail_flag.as_deref()),
     }
 }
 

@@ -87,3 +87,56 @@ async fn a_downed_backend_sends_the_flow_through_error() {
     let ports: Vec<&str> = reply["path"].as_array().unwrap().iter().map(|s| s["port"].as_str().unwrap()).collect();
     assert!(ports.contains(&"error"), "{reply}");
 }
+
+/// Daemon de demo con el binario `fake-specialist` en lugar de `jevalon mock-specialist`.
+async fn demo_hub_daemon() -> String {
+    let specialist = vec![env!("CARGO_BIN_EXE_fake-specialist").to_string()];
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (mut cfg, _switches) = jevalon_daemon::mock::demo_config(addr, 7, specialist).await.unwrap();
+    cfg.flows_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flows");
+    let state = AppState::new(cfg);
+    let (flows, caps) = (state.load_flows().unwrap(), state.load_capabilities().unwrap());
+    tokio::spawn(async move {
+        let _watchers = (flows, caps);
+        axum::serve(listener, router(state)).await
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn demo_serves_both_capabilities() {
+    let daemon = demo_hub_daemon().await;
+    for (capability, input) in [
+        ("agent.wakeup", json!({ "waiting_for": "x", "from_user": true, "skipped": 0 })),
+        ("tool.risk", json!({ "tool_name": "Read", "tool_input": {} })),
+    ] {
+        let body = json!({
+            "protocol_version": "jev-hub/0.1", "request_id": "r", "capability": capability,
+            "capability_version": "1", "input": input,
+        });
+        let resp = reqwest::Client::new().post(format!("{daemon}/v1/hub")).json(&body).send().await.unwrap();
+        let reply: Value = resp.json().await.unwrap();
+        let status = reply["status"].as_str().unwrap_or_default();
+        assert!(["ok", "abstain"].contains(&status), "{capability}: {reply}");
+        assert_ne!(reply["error"]["code"], "provider_disabled", "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn simulator_reaches_the_hub() {
+    let daemon = demo_hub_daemon().await;
+    let (mut ws, _) = connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap();
+    let seen = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+    let sink = seen.clone();
+    tokio::spawn(async move {
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let event: Value = serde_json::from_str(&text).unwrap();
+            sink.lock().unwrap().insert(event["type"].as_str().unwrap_or_default().to_string());
+        }
+    });
+    let sim = spawn_simulator(daemon, None, 100.0, 3);
+    let done = eventually(|| async { seen.lock().unwrap().contains("HUB_RESPONSE") }).await;
+    sim.abort();
+    assert!(done, "{:?}", seen.lock().unwrap());
+}

@@ -1378,6 +1378,7 @@ dependencies = [
  "clap",
  "jevalon-daemon",
  "jevalon-tui",
+ "serde_json",
  "tokio",
 ]
 

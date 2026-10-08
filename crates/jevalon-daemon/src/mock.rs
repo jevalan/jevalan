@@ -1,6 +1,6 @@
 //! Backend System One de mentirijillas: respuestas coherentes con cada tipo de pregunta, latencia y fallos a gusto.
 
-use crate::config::{Backend, Config};
+use crate::config::{Backend, Config, Hub};
 use crate::rng::Rng;
 use axum::Router;
 use axum::body::Bytes;
@@ -29,8 +29,25 @@ pub struct MockHandle {
     pub down: Arc<AtomicBool>,
 }
 
-/// Interruptores de los backends de la demo, por nombre.
-pub type Switches = BTreeMap<String, Arc<AtomicBool>>;
+/// Interruptor de un proveedor de la demo: un mock que se «derriba» o un fichero cuya presencia hace fallar al especialista.
+pub enum Switch {
+    Mock(Arc<AtomicBool>),
+    Flag(PathBuf),
+}
+
+impl Switch {
+    /// Lo invierte y devuelve si el proveedor queda caído.
+    pub fn toggle(&self) -> bool {
+        match self {
+            Switch::Mock(down) => !down.fetch_not(Ordering::Relaxed),
+            Switch::Flag(path) if path.exists() => std::fs::remove_file(path).is_err(),
+            Switch::Flag(path) => std::fs::write(path, b"").is_ok(),
+        }
+    }
+}
+
+/// Interruptores de los proveedores de la demo, por nombre.
+pub type Switches = BTreeMap<String, Switch>;
 
 /// Levanta el mock en `127.0.0.1:0`.
 pub async fn spawn_mock(seed: u64, latency_ms: (u64, u64), fail_rate: f64) -> std::io::Result<MockHandle> {
@@ -43,25 +60,72 @@ pub async fn spawn_mock(seed: u64, latency_ms: (u64, u64), fail_rate: f64) -> st
     Ok(MockHandle { url, down })
 }
 
-/// Configuración de demostración: `typesafe` (con clave ficticia) y `ollama` apuntan a sendos mocks, con sus interruptores.
-pub async fn demo_config(addr: SocketAddr, seed: u64) -> std::io::Result<(Config, Switches)> {
+/// Configuración de demostración: `typesafe` (con clave ficticia) y `ollama` apuntan a sendos mocks, y el hub
+/// registra `agent.wakeup` y `tool.risk` (este con `specialist` como comando `exec`) en un directorio temporal.
+pub async fn demo_config(addr: SocketAddr, seed: u64, specialist: Vec<String>) -> std::io::Result<(Config, Switches)> {
     let mut backends = BTreeMap::new();
     let mut switches = Switches::new();
     for (i, name) in ["typesafe", "ollama"].into_iter().enumerate() {
         let MockHandle { url, down } = spawn_mock(seed.wrapping_add(i as u64), (30, 400), 0.05).await?;
-        switches.insert(name.to_string(), down);
+        switches.insert(name.to_string(), Switch::Mock(down));
         let api_key = (name == "typesafe").then(|| "demo-key".to_string());
         backends.insert(name.to_string(), Backend { url, api_key, timeout: Duration::from_secs(5) });
     }
+    let (capabilities_dir, flag) = write_capabilities(seed, specialist)?;
+    switches.insert("toolgate".into(), Switch::Flag(flag));
+    let hub = Hub { capabilities_dir, allow_exec: true, ..Hub::default() };
     let cfg = Config {
         addr,
         token: None,
         backends,
         default_backend: "ollama".into(),
         flows_dir: PathBuf::from("./flows"),
-        hub: Default::default(),
+        hub,
     };
     Ok((cfg, switches))
+}
+
+/// Escribe las dos capacidades de la demo y devuelve su directorio y el fichero que apaga al especialista.
+fn write_capabilities(seed: u64, mut specialist: Vec<String>) -> std::io::Result<(PathBuf, PathBuf)> {
+    let dir = std::env::temp_dir().join(format!("jevalon-demo-{}-{seed:x}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let flag = dir.join("toolgate.down");
+    specialist.extend(["--fail-flag".into(), flag.display().to_string()]);
+    let schema = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
+    let caps = [
+        (
+            "agent.wakeup",
+            json!({
+                "version": "1",
+                "description": "¿Merece la pena despertar a un agente dormido?",
+                "input_schema": schema(include_str!("../../../capabilities/schemas/agent.wakeup.input.json")),
+                "decision_schema": schema(include_str!("../../../capabilities/schemas/agent.wakeup.decision.json")),
+                "provider": { "id": "jevalon-flow", "flow": "agent-wakeup" },
+                "defaults": { "deadline_ms": 3000 },
+            }),
+        ),
+        (
+            "tool.risk",
+            json!({
+                "version": "1",
+                "description": "Riesgo de una llamada a herramienta (especialista simulado)",
+                "input_schema": schema(include_str!("../../../capabilities/schemas/tool.risk.input.json")),
+                "decision_schema": schema(include_str!("../../../capabilities/schemas/tool.risk.decision.json")),
+                "provider": {
+                    "id": "toolgate",
+                    "exec": { "command": specialist },
+                    "abstain_when": "response.source == 'no-opinion'",
+                    "error_when": "response.source == 'fail-mode'",
+                },
+                "defaults": { "deadline_ms": 5000 },
+            }),
+        ),
+    ];
+    for (name, cap) in caps {
+        let yaml = serde_yaml::to_string(&cap).map_err(std::io::Error::other)?;
+        std::fs::write(dir.join(format!("{name}.yaml")), yaml)?;
+    }
+    Ok((dir, flag))
 }
 
 async fn answer(State(mock): State<Arc<Mock>>, body: Bytes) -> Response {

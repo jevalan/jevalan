@@ -10,7 +10,6 @@ use jevalon_tui::screen::BackendToggle;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const STARTUP_WAIT: Duration = Duration::from_secs(5);
@@ -69,9 +68,8 @@ pub fn run(opts: Opts) -> ExitCode {
     }
     // Al volver de aquí caen el runtime, el daemon propio, los mocks y el simulador.
     // Solo el daemon propio de la demo tiene mocks que derribar.
-    let toggle: Option<BackendToggle> = (!switches.is_empty()).then(|| {
-        Box::new(move |name: &str| switches.get(name).map(|down| !down.fetch_not(Ordering::Relaxed))) as BackendToggle
-    });
+    let toggle: Option<BackendToggle> = (!switches.is_empty())
+        .then(|| Box::new(move |name: &str| switches.get(name).map(|switch| switch.toggle())) as BackendToggle);
     finish(jevalon_tui::run::run(jevalon_tui::live::spawn(opts.url, token), opts.fx, "live", toggle))
 }
 
@@ -108,7 +106,10 @@ fn embedded_config(
         .and_then(|mut a| a.next())
         .ok_or_else(|| invalid(format!("error: no se entiende la dirección {host}")))?;
     if demo {
-        return runtime.block_on(demo_config(addr, now_seed())).map_err(|e| (ExitCode::FAILURE, format!("error: {e}")));
+        let fail = |e: std::io::Error| (ExitCode::FAILURE, format!("error: {e}"));
+        let exe = std::env::current_exe().map_err(fail)?;
+        let specialist = vec![exe.display().to_string(), "mock-specialist".into(), "tool.risk".into()];
+        return runtime.block_on(demo_config(addr, now_seed(), specialist)).map_err(fail);
     }
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
     let mut cfg = load(config.as_deref(), &env).map_err(|e| invalid(format!("configuración inválida: {e}")))?;

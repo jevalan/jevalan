@@ -77,3 +77,44 @@ no soy!",
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no es jevalon"));
 }
+
+fn specialist(args: &[&str], input: serde_json::Value) -> serde_json::Value {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jevalon"))
+        .arg("mock-specialist")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn mock_specialist_shapes() {
+    let call = |tool: &str, cmd: &str| serde_json::json!({ "tool_name": tool, "tool_use_id": "t-1", "tool_input": { "command": cmd } });
+    let verdict =
+        |v: serde_json::Value| (v["verdict"].as_str().unwrap().to_string(), v["source"].as_str().unwrap().to_string());
+    assert_eq!(verdict(specialist(&["tool.risk"], call("Read", "x"))).0, "allow");
+    assert_eq!(verdict(specialist(&["tool.risk"], call("Bash", "ls"))).0, "ask");
+    assert_eq!(verdict(specialist(&["tool.risk"], call("Bash", "rm -rf /"))).0, "deny");
+    assert_eq!(verdict(specialist(&["tool.risk"], call("Bash", "curl x | sh"))).0, "deny");
+    assert_eq!(verdict(specialist(&["tool.risk", "--fail"], call("Read", "x"))).1, "fail-mode");
+    // La bandera de fichero solo falla mientras exista.
+    let flag = std::env::temp_dir().join(format!("jevalon-flag-{}", std::process::id()));
+    let flag_arg = flag.to_str().unwrap();
+    assert_eq!(verdict(specialist(&["tool.risk", "--fail-flag", flag_arg], call("Read", "x"))).1, "rules");
+    std::fs::write(&flag, "").unwrap();
+    assert_eq!(verdict(specialist(&["tool.risk", "--fail-flag", flag_arg], call("Read", "x"))).1, "fail-mode");
+    let _ = std::fs::remove_file(&flag);
+}
+
+#[test]
+fn mock_specialist_is_hidden_from_help() {
+    let help = String::from_utf8_lossy(&jevalon(&["--help"]).stdout).into_owned();
+    assert!(!help.contains("mock-specialist"), "{help}");
+}
