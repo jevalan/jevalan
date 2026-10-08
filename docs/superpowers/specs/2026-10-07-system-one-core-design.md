@@ -43,7 +43,7 @@ cliente ─HTTP─▶ jevalon-daemon ─┬─ /{backend}/v1/systemone ──ree
 
 - `jevalon-flow` no conoce la red. `Ask` recibe `(backend, model, state, question)` y devuelve la respuesta tipada o un error; el daemon lo implementa con `reqwest`, los tests con un fake.
 - La TUI sigue recibiendo eventos por `mpsc::Receiver<Event>`; la fuente es el generador falso o un hilo que lee el WebSocket del daemon (`tungstenite`, síncrono).
-- `jevalon tui` **no** arranca el daemon: son dos procesos.
+- `jevalon tui` usa el daemon que ya esté levantado; si no responde, lo arranca **dentro del mismo proceso** y lo apaga al salir (sección 4.5).
 - Dependencias nuevas permitidas: `tokio`, `axum` (con `ws`), `reqwest` (rustls), `serde_yaml`, `tungstenite`, `notify` (vigilar `flows/`); solo para tests: `tokio-tungstenite`, `futures-util`. Se suman a las del plan anterior (`serde`, `serde_json`, `ratatui`, `rataflow`, `tachyonfx`, `clap`, `insta`).
 
 ## 3. Flujos
@@ -191,7 +191,8 @@ TypeSafe: base `https://api.typesafe.ai`, `POST /v1/systemone`, cabecera `Author
 ### 4.5 CLI
 
 - `jevalon serve [--config <path>]`
-- `jevalon tui [--url ws://127.0.0.1:8080/events] [--token …]` — reconecta con backoff y lo indica en la barra de estado.
+- `jevalon tui [--url ws://127.0.0.1:8080/events] [--token …] [--config <path>]` — si `GET /healthz` del host de `--url` responde `ok`, se conecta a ese daemon; si no hay nada escuchando, arranca el daemon embebido (con `--config` o los valores por defecto) en esa dirección y se conecta a él; si el puerto lo ocupa otra cosa, termina con un error claro. El daemon embebido no escribe en stdout (la TUI ocupa la pantalla) y muere con la TUI. Reconecta con backoff y lo indica en la barra de estado.
+- `jevalon tui --demo [--rate <req/s>]` — como el anterior, pero si arranca el daemon embebido lo hace contra **dos backends System One simulados** dentro del proceso (`typesafe` y `ollama`, en puertos libres, con latencia y un pequeño porcentaje de fallos) y lanza un **simulador de tráfico** (`decide` sobre los flujos cargados y algún passthrough, con clientes rotando). Si el daemon ya estaba levantado, solo añade el simulador contra él.
 - `jevalon tui --fake [--fake-rate] [--fake-seed] [--fx]` — sin daemon, como hoy.
 
 ## 5. Contrato de eventos v2
