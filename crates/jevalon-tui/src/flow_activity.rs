@@ -61,6 +61,12 @@ impl FlowActivity {
         }
     }
 
+    /// Olvida todo el estado por flujo (al reconectar, el daemon reenvía los flujos vigentes).
+    pub fn clear_flows(&mut self) {
+        self.flows.clear();
+        self.packets.clear();
+    }
+
     /// Retira los paquetes cuya vida ha expirado.
     pub fn tick(&mut self, now: Instant) {
         self.packets.retain(|p| now.saturating_duration_since(p.born) < PACKET_TTL);

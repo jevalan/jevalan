@@ -12,6 +12,17 @@ fn tui_help_lists_the_live_source_options() {
 }
 
 #[test]
+fn tui_help_hides_the_token_value() {
+    let out = Command::new(env!("CARGO_BIN_EXE_jevalon"))
+        .args(["tui", "--help"])
+        .env("JEVALON_TOKEN", "supersecret123")
+        .output()
+        .unwrap();
+    let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!all.contains("supersecret123"), "{all}");
+}
+
+#[test]
 fn unknown_fx_mode_is_rejected() {
     let out = jevalon(&["tui", "--fake", "--fx", "loud"]);
     assert!(!out.status.success());

@@ -130,3 +130,28 @@ async fn decide_emits_node_events() {
     let seqs: Vec<_> = seen[1..].iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert_eq!(seqs, (1..=10).collect::<Vec<_>>());
 }
+
+#[tokio::test]
+async fn client_trace_id_is_echoed_not_used() {
+    let (daemon, script, _dir) = guard_daemon().await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        say(&script, "destructive", 200, answer("destructive", "noul", json!(0.95), 0.9));
+        let body = json!({ "state": STATE, "client_trace_id": "abc", "trace_id": "abc" });
+        let (status, reply) = decide(&daemon, "agent-guard", body).await;
+        assert_eq!((status, reply["client_trace_id"].as_str()), (200, Some("abc")));
+        ids.push(reply["trace_id"].as_str().unwrap().to_string());
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert!(ids.iter().all(|id| id != "abc"));
+}
+
+#[tokio::test]
+async fn long_client_trace_id_is_400() {
+    let (daemon, _script, _dir) = guard_daemon().await;
+    for bad in [json!("x".repeat(129)), json!(7)] {
+        let (status, reply) = decide(&daemon, "agent-guard", json!({ "state": STATE, "client_trace_id": bad })).await;
+        assert_eq!(status, 400);
+        assert!(reply["error"].is_string());
+    }
+}

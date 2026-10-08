@@ -82,6 +82,11 @@ impl Topology {
         cues
     }
 
+    /// Olvida los puertos de flujo; `passthrough` es fijo.
+    pub fn clear_flow_ports(&mut self) {
+        self.ports.retain(|p| p == PASSTHROUGH);
+    }
+
     /// Caduca paquetes y despide a los clientes que llevan `CLIENT_GONE` sin hacer nada.
     pub fn tick(&mut self, now: Instant) -> Vec<Cue> {
         self.packets.retain(|p| progress(p, now) < 1.0);
@@ -302,6 +307,14 @@ mod tests {
         assert_eq!(t.ports(), [PASSTHROUGH]);
         t.reduce(&ev("r", EventKind::FlowRemoved { flow: PASSTHROUGH.into() }), now);
         assert_eq!(t.ports(), [PASSTHROUGH], "passthrough es fijo");
+    }
+
+    #[test]
+    fn clear_flow_ports_keeps_passthrough() {
+        let mut t = Topology::new();
+        t.reduce(&loaded("agent-guard", &[]), Instant::now());
+        t.clear_flow_ports();
+        assert_eq!(t.ports(), [PASSTHROUGH]);
     }
 
     #[test]

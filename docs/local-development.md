@@ -102,7 +102,7 @@ If the backend is unreachable the daemon answers `502`.
 
 ### Decide
 
-In `decide` the client is a body field (`client`), not a header. `trace_id` is optional.
+In `decide` the client is a body field (`client`), not a header. `client_trace_id` is optional: it is echoed in the reply, never used as the daemon's `trace_id`.
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/decide/agent-guard \

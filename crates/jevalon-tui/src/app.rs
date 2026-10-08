@@ -1,7 +1,7 @@
 //! Shell de la TUI al estilo Elm: un estado, mensajes, `update` y `draw`.
 
 use crate::fx::FxMode;
-use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
+use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen, SourceStatus};
 use crate::theme;
 use jevalon_events::{Event, EventKind};
 use jevalon_flow::Flow;
@@ -80,6 +80,12 @@ impl App {
             }
             Msg::Status(status) => {
                 self.ctx.source_status = Some(status.clone());
+                if *status == SourceStatus::Connected {
+                    // Los flujos son estado: el daemon los reenvía al conectar, y lo local puede estar obsoleto.
+                    self.ctx.flows.clear();
+                    self.ctx.topo.clear_flow_ports();
+                    self.ctx.activity.clear_flows();
+                }
                 self.dirty = true;
                 return;
             }
@@ -141,7 +147,10 @@ impl App {
 
     fn apply(&mut self, e: Event) {
         let now = self.ctx.now;
-        if self.ctx.store.ingest(e.clone(), now) {
+        // Cargar y quitar flujos es idempotente: se aplica aunque la traza ya constara.
+        let fresh = self.ctx.store.ingest(e.clone(), now);
+        let is_flow = matches!(e.kind, EventKind::FlowLoaded { .. } | EventKind::FlowRemoved { .. });
+        if fresh || is_flow {
             let cues = self.ctx.topo.reduce(&e, now);
             self.ctx.cues.extend(cues);
             self.track_flows(&e.kind);
@@ -213,7 +222,6 @@ fn draw_help(f: &mut Frame, area: Rect, keys: &[KeyHint]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen::SourceStatus;
     use crate::topology::Cue;
     use jevalon_events::{Endpoint, SCHEMA_VERSION};
     use ratatui::Terminal;
@@ -356,8 +364,16 @@ mod tests {
         assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["model-route"]);
     }
 
+    /// `FLOW_LOADED` de `agent-guard` con la descripción dada y el `(trace_id, seq)` fijos.
+    fn guard_loaded(description: &str) -> Msg {
+        let mut def = serde_json::to_value(&crate::fake::flows()[0]).unwrap();
+        def["description"] = description.into();
+        let kind = EventKind::FlowLoaded { flow: "agent-guard".into(), nodes: 1, definition: def };
+        flow_event("flow:agent-guard:1", kind)
+    }
+
     #[test]
-    fn replayed_flow_loaded_is_ignored() {
+    fn replayed_flow_loaded_is_idempotent() {
         let (mut a, _) = app();
         let loaded = crate::fake::loaded_events(&crate::fake::flows());
         let first =
@@ -367,6 +383,32 @@ mod tests {
         a.update(Msg::Event(Box::new(first)));
         assert_eq!(a.ctx.flows.len(), 1);
         assert_eq!(a.ctx.topo.ports(), ["agent-guard", "passthrough"]);
+    }
+
+    #[test]
+    fn reconnect_resyncs_flows() {
+        let (mut a, _) = app();
+        let loaded = crate::fake::loaded_events(&crate::fake::flows());
+        for e in &loaded {
+            a.update(Msg::Event(Box::new(e.clone())));
+        }
+        assert_eq!(a.ctx.flows.len(), 2);
+        a.update(Msg::Status(SourceStatus::Connected));
+        assert!(a.ctx.flows.is_empty());
+        let again =
+            loaded.iter().find(|e| matches!(&e.kind, EventKind::FlowLoaded { flow, .. } if flow == "agent-guard"));
+        a.update(Msg::Event(Box::new(again.unwrap().clone())));
+        assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["agent-guard"]);
+        assert_eq!(a.ctx.topo.ports(), ["agent-guard", "passthrough"]);
+    }
+
+    #[test]
+    fn restarted_daemon_updates_a_flow() {
+        let (mut a, _) = app();
+        a.update(guard_loaded("X"));
+        a.update(Msg::Status(SourceStatus::Connected));
+        a.update(guard_loaded("Y"));
+        assert_eq!(a.ctx.flows["agent-guard"].description, "Y");
     }
 
     #[test]

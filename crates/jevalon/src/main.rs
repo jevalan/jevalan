@@ -23,7 +23,7 @@ enum Cmd {
         #[arg(long, default_value = "ws://127.0.0.1:8080/events")]
         url: String,
         /// Token del daemon, si exige autenticación.
-        #[arg(long, env = "JEVALON_TOKEN")]
+        #[arg(long, env = "JEVALON_TOKEN", hide_env_values = true)]
         token: Option<String>,
         /// Efectos visuales: off, events o full.
         #[arg(long, env = "JEVALON_FX", default_value = "events")]
@@ -50,12 +50,19 @@ fn main() -> ExitCode {
     }
 }
 
+/// `.env` del directorio actual, si existe; vacío si no.
+fn read_dotenv() -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(".env").map(|text| parse_dotenv(&text)).unwrap_or_default()
+}
+
 fn tui(fake: bool, url: String, token: Option<String>, fx: FxMode, fake_rate: f64, fake_seed: Option<u64>) -> ExitCode {
     let result = if fake {
         let seed = fake_seed
             .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
         jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx, "fake")
     } else {
+        // El entorno del proceso ya lo lee clap; el `.env` solo rellena el hueco.
+        let token = token.or_else(|| read_dotenv().remove("JEVALON_TOKEN"));
         jevalon_tui::run::run(jevalon_tui::live::spawn(url, token), fx, "live")
     };
     match result {
@@ -68,7 +75,7 @@ fn tui(fake: bool, url: String, token: Option<String>, fx: FxMode, fake_rate: f6
 }
 
 fn serve(config: Option<PathBuf>) -> ExitCode {
-    let dotenv = std::fs::read_to_string(".env").map(|text| parse_dotenv(&text)).unwrap_or_default();
+    let dotenv = read_dotenv();
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
     let cfg = match load(config.as_deref(), &env) {
         Ok(cfg) => cfg,

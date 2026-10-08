@@ -63,10 +63,27 @@ pub async fn serve(cfg: Config) -> std::io::Result<()> {
     let addr = listener.local_addr()?;
     let state = AppState::new(cfg);
     let _watcher = state.load_flows().map_err(|e| eprintln!("sin recarga en caliente: {e}")).ok();
+    report_flows(&state);
     println!("jevalon escuchando en http://{addr}");
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
+}
+
+/// Una línea por flujo cargado o inválido, y aviso si falta el directorio. Nunca claves ni tokens.
+fn report_flows(state: &AppState) {
+    let dir = &state.cfg.flows_dir;
+    if !dir.is_dir() {
+        eprintln!("aviso: no existe el directorio de flujos {}", dir.display());
+    }
+    let list = state.flows.list();
+    for (name, flow) in list["flows"].as_object().into_iter().flatten() {
+        let nodes = flow["nodes"].as_object().map_or(0, |n| n.len());
+        println!("flujo cargado: {name} ({nodes} nodos)");
+    }
+    for (name, reason) in list["invalid"].as_object().into_iter().flatten() {
+        println!("flujo inválido: {name}: {}", reason.as_str().unwrap_or_default());
+    }
 }
