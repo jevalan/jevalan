@@ -218,6 +218,7 @@ cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 | Key | Action |
 |---|---|
 | `up` `down` | Scroll |
+| `t` | Toggle between the node path (default) and the event timeline |
 | `esc` | Back |
 
 ## Verification
