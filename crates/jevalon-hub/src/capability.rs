@@ -1,0 +1,320 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::fmt;
+use std::path::{Component, Path};
+use std::sync::Arc;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CapabilityDef {
+    version: String,
+    #[serde(default)]
+    description: String,
+    input_schema: Value,
+    decision_schema: Value,
+    provider: ProviderDef,
+    defaults: DefaultsDef,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefaultsDef {
+    deadline_ms: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderDef {
+    id: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    flow: Option<String>,
+    #[serde(default)]
+    exec: Option<ExecDef>,
+    #[serde(default)]
+    http: Option<HttpDef>,
+    #[serde(default)]
+    abstain_when: Option<String>,
+    #[serde(default)]
+    error_when: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecDef {
+    command: Vec<String>,
+    #[serde(default)]
+    env: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HttpDef {
+    url: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Provider {
+    Flow { flow: String },
+    Exec { command: Vec<String>, env: Vec<String> },
+    Http { url: String },
+}
+
+impl Provider {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Flow { .. } => "flow",
+            Self::Exec { .. } => "exec",
+            Self::Http { .. } => "http",
+        }
+    }
+}
+
+/// Capacidad validada. Los validadores JSON Schema se comparten entre clones.
+#[derive(Clone)]
+pub struct Capability {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub provider_id: String,
+    pub provider_version: Option<String>,
+    pub provider: Provider,
+    pub abstain_when: Option<String>,
+    pub error_when: Option<String>,
+    pub deadline_ms: u64,
+    pub input_schema: Value,
+    pub decision_schema: Value,
+    input: Arc<jsonschema::Validator>,
+    decision: Arc<jsonschema::Validator>,
+}
+
+impl fmt::Debug for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Capability({} v{} → {})", self.name, self.version, self.provider_id)
+    }
+}
+
+impl Capability {
+    pub fn check_input(&self, v: &Value) -> Result<(), String> {
+        first_error(&self.input, v)
+    }
+
+    pub fn check_decision(&self, v: &Value) -> Result<(), String> {
+        first_error(&self.decision, v)
+    }
+
+    /// Lo que `/v1/hub/capabilities` publica: nunca comando, entorno ni URL.
+    pub fn summary(&self) -> Value {
+        json!({
+            "version": self.version,
+            "description": self.description,
+            "provider": { "id": self.provider_id, "type": self.provider.kind() },
+            "input_schema": self.input_schema,
+            "decision_schema": self.decision_schema,
+            "defaults": { "deadline_ms": self.deadline_ms },
+        })
+    }
+}
+
+fn first_error(v: &jsonschema::Validator, value: &Value) -> Result<(), String> {
+    match v.iter_errors(value).next() {
+        Some(e) => Err(e.to_string()),
+        None => Ok(()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CapError {
+    Yaml(String),
+    BadName(String),
+    BadSchema(String),
+    BadFile(String),
+    BadProvider(String),
+    BadExpression(String),
+}
+
+impl fmt::Display for CapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Yaml(e) => write!(f, "YAML inválido: {e}"),
+            Self::BadName(n) => write!(f, "nombre de capacidad inválido: {n:?}"),
+            Self::BadSchema(e) => write!(f, "esquema inválido: {e}"),
+            Self::BadFile(e) => write!(f, "$file inválido: {e}"),
+            Self::BadProvider(e) => write!(f, "proveedor inválido: {e}"),
+            Self::BadExpression(e) => write!(f, "expresión CEL inválida: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for CapError {}
+
+pub fn valid_capability_name(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+}
+
+pub fn parse_capability(
+    name: &str,
+    yaml: &str,
+    base_dir: &Path,
+    flow_exists: &dyn Fn(&str) -> bool,
+) -> Result<Capability, CapError> {
+    if !valid_capability_name(name) {
+        return Err(CapError::BadName(name.into()));
+    }
+    let def: CapabilityDef = serde_yaml::from_str(yaml).map_err(|e| CapError::Yaml(e.to_string()))?;
+    if def.version.is_empty() || def.provider.id.is_empty() {
+        return Err(CapError::BadProvider("version y provider.id son obligatorios".into()));
+    }
+    let input_schema = resolve_file(def.input_schema, base_dir)?;
+    let decision_schema = resolve_file(def.decision_schema, base_dir)?;
+    let input = jsonschema::validator_for(&input_schema).map_err(|e| CapError::BadSchema(e.to_string()))?;
+    let decision = jsonschema::validator_for(&decision_schema).map_err(|e| CapError::BadSchema(e.to_string()))?;
+    for expr in [&def.provider.abstain_when, &def.provider.error_when].into_iter().flatten() {
+        cel::Program::compile(expr).map_err(|e| CapError::BadExpression(e.to_string()))?;
+    }
+    let p = def.provider;
+    let provider = match (p.flow, p.exec, p.http) {
+        (Some(flow), None, None) if flow_exists(&flow) => Provider::Flow { flow },
+        (Some(flow), None, None) => return Err(CapError::BadProvider(format!("flujo desconocido: {flow}"))),
+        (None, Some(e), None) if !e.command.is_empty() => Provider::Exec { command: e.command, env: e.env },
+        (None, Some(_), None) => return Err(CapError::BadProvider("exec.command está vacío".into())),
+        (None, None, Some(h)) if h.url.starts_with("http://") || h.url.starts_with("https://") => {
+            Provider::Http { url: h.url }
+        }
+        (None, None, Some(_)) => return Err(CapError::BadProvider("http.url debe ser http(s)".into())),
+        _ => return Err(CapError::BadProvider("declara exactamente uno de flow, exec o http".into())),
+    };
+    Ok(Capability {
+        name: name.into(),
+        version: def.version,
+        description: def.description,
+        provider_id: p.id,
+        provider_version: p.version,
+        provider,
+        abstain_when: p.abstain_when,
+        error_when: p.error_when,
+        deadline_ms: def.defaults.deadline_ms,
+        input_schema,
+        decision_schema,
+        input: Arc::new(input),
+        decision: Arc::new(decision),
+    })
+}
+
+/// `{ $file: "ruta" }` → el JSON de ese fichero, relativo a `base_dir` y sin salir de él.
+fn resolve_file(v: Value, base_dir: &Path) -> Result<Value, CapError> {
+    let Some(rel) = v.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("$file")).and_then(Value::as_str) else {
+        return Ok(v);
+    };
+    let path = Path::new(rel);
+    if path.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return Err(CapError::BadFile(format!("{rel}: debe ser relativa y sin '..'")));
+    }
+    let text = std::fs::read_to_string(base_dir.join(path)).map_err(|e| CapError::BadFile(format!("{rel}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| CapError::BadFile(format!("{rel}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../capabilities")
+    }
+
+    fn load(name: &str, yaml: &str) -> Result<Capability, CapError> {
+        parse_capability(name, yaml, &dir(), &|f| f == "agent-wakeup")
+    }
+
+    #[test]
+    fn example_capabilities_load() {
+        for name in ["agent.wakeup", "tool.risk"] {
+            let yaml = std::fs::read_to_string(dir().join(format!("{name}.yaml"))).unwrap();
+            load(name, &yaml).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    #[test]
+    fn names_need_a_dot() {
+        assert!(valid_capability_name("tool.risk"));
+        assert!(valid_capability_name("a-b.c-d.e"));
+        assert!(!valid_capability_name("tool"));
+        assert!(!valid_capability_name("Tool.Risk"));
+        assert!(!valid_capability_name("tool..risk"));
+    }
+
+    const EXEC: &str = r#"
+version: "1"
+input_schema: { type: object, required: [tool_name] }
+decision_schema: { type: object, required: [verdict] }
+provider:
+  id: toolgate
+  exec: { command: ["toolgate", "decide"], env: [TYPESAFE_API_KEY] }
+  abstain_when: "response.source == 'no-opinion'"
+defaults: { deadline_ms: 5000 }
+"#;
+
+    #[test]
+    fn exec_provider_parses_and_validates_payloads() {
+        let c = load("tool.risk", EXEC).unwrap();
+        assert!(
+            matches!(&c.provider, Provider::Exec { command, env } if command[0] == "toolgate" && env == &["TYPESAFE_API_KEY"])
+        );
+        assert!(c.check_input(&json!({"tool_name": "Bash"})).is_ok());
+        assert!(c.check_input(&json!({})).is_err());
+        assert!(c.check_decision(&json!({})).is_err());
+    }
+
+    #[test]
+    fn summary_hides_command_and_env() {
+        let s = load("tool.risk", EXEC).unwrap().summary().to_string();
+        assert!(!s.contains("toolgate\", \"decide") && !s.contains("TYPESAFE_API_KEY"), "{s}");
+        assert!(s.contains("\"exec\""));
+    }
+
+    #[test]
+    fn broken_cel_is_invalid_not_a_panic() {
+        let y = EXEC.replace("response.source == 'no-opinion'", "response. &&");
+        assert!(matches!(load("tool.risk", &y), Err(CapError::BadExpression(_))));
+    }
+
+    #[test]
+    fn file_ref_cannot_escape() {
+        let y = EXEC.replace("{ type: object, required: [tool_name] }", "{ $file: \"../Cargo.toml\" }");
+        assert!(matches!(load("tool.risk", &y), Err(CapError::BadFile(_))));
+    }
+
+    #[test]
+    fn exactly_one_provider_kind() {
+        let both = EXEC.replace("abstain_when", "flow: agent-wakeup\n  abstain_when");
+        assert!(matches!(load("tool.risk", &both), Err(CapError::BadProvider(_))));
+    }
+
+    #[test]
+    fn unknown_flow_is_invalid() {
+        let y = EXEC.replace(r#"exec: { command: ["toolgate", "decide"], env: [TYPESAFE_API_KEY] }"#, "flow: nope");
+        assert!(matches!(load("tool.risk", &y), Err(CapError::BadProvider(_))));
+    }
+
+    #[test]
+    fn bad_schema_is_invalid() {
+        let y = EXEC.replace("{ type: object, required: [verdict] }", "{ type: 42 }");
+        assert!(matches!(load("tool.risk", &y), Err(CapError::BadSchema(_))));
+    }
+
+    #[test]
+    fn http_url_must_be_http() {
+        let y = EXEC.replace(
+            r#"exec: { command: ["toolgate", "decide"], env: [TYPESAFE_API_KEY] }"#,
+            r#"http: { url: "ftp://x" }"#,
+        );
+        assert!(matches!(load("tool.risk", &y), Err(CapError::BadProvider(_))));
+    }
+}

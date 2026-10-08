@@ -1,0 +1,10 @@
+version: "1"
+description: "Riesgo de una llamada a herramienta (Toolgate)"
+input_schema: { $file: "schemas/tool.risk.input.json" }
+decision_schema: { $file: "schemas/tool.risk.decision.json" }
+provider:
+  id: toolgate
+  exec: { command: ["toolgate", "decide"], env: [TYPESAFE_API_KEY] }
+  abstain_when: "response.source == 'no-opinion'"
+  error_when: "response.source == 'fail-mode'"
+defaults: { deadline_ms: 5000 }
