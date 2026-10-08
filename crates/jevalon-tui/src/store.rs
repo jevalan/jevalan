@@ -1,6 +1,6 @@
 //! Estado derivado de los eventos: trazas completas y métricas. Lógica pura.
 
-use jevalon_events::{Event, EventKind, Verdict};
+use jevalon_events::{Event, EventKind};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -21,14 +21,15 @@ pub struct Decision {
     pub trace_id: String,
     pub ts: String,
     pub at: Instant,
-    pub verdict: Verdict,
+    pub outcome: String,
     pub client: String,
-    pub hook: String,
+    pub flow: String,
+    /// Confianza del último `NODE_END` de la traza; 0 si no hubo.
     pub confidence: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct EngineStats {
+pub struct BackendStats {
     pub calls: u64,
     pub failures: u64,
     pub last_ms: Option<i64>,
@@ -36,7 +37,7 @@ pub struct EngineStats {
     responses: u64,
 }
 
-impl EngineStats {
+impl BackendStats {
     pub fn avg_ms(&self) -> Option<f64> {
         (self.responses > 0).then(|| self.total_ms as f64 / self.responses as f64)
     }
@@ -48,49 +49,19 @@ pub struct ClientStats {
     pub last_seen: Instant,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct VerdictCounts {
-    pub allow: u64,
-    pub deny: u64,
-    pub abstain: u64,
-}
-
-impl VerdictCounts {
-    fn add(&mut self, v: Verdict) {
-        match v {
-            Verdict::Allow => self.allow += 1,
-            Verdict::Deny => self.deny += 1,
-            Verdict::Abstain => self.abstain += 1,
-        }
-    }
-
-    pub fn total(&self) -> u64 {
-        self.allow + self.deny + self.abstain
-    }
-
-    /// Porcentaje entero (0-100) de un veredicto; 0 si no hay datos.
-    pub fn pct(&self, v: Verdict) -> u64 {
-        let n = match v {
-            Verdict::Allow => self.allow,
-            Verdict::Deny => self.deny,
-            Verdict::Abstain => self.abstain,
-        };
-        if self.total() == 0 { 0 } else { (n * 100 + self.total() / 2) / self.total() }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Store {
     traces: HashMap<String, TraceRecord>,
     order: VecDeque<String>,
     decisions: VecDeque<Decision>,
     requests: VecDeque<Instant>,
-    verdicts: VerdictCounts,
-    hooks: BTreeMap<String, VerdictCounts>,
-    engines: BTreeMap<String, EngineStats>,
+    outcomes: BTreeMap<String, u64>,
+    /// Flujo → outcome → decisiones.
+    flows: BTreeMap<String, BTreeMap<String, u64>>,
+    backends: BTreeMap<String, BackendStats>,
     clients: BTreeMap<String, ClientStats>,
     errors: u64,
-    lagged: i64,
+    lagged: u64,
     dropped: u64,
 }
 
@@ -127,36 +98,31 @@ impl Store {
                 stats.requests += 1;
                 stats.last_seen = now;
             }
-            EventKind::HookEnd { hook, verdict, .. } => {
-                self.hooks.entry(hook.clone()).or_default().add(*verdict);
+            EventKind::BackendRequest { backend, .. } => {
+                self.backends.entry(backend.clone()).or_default().calls += 1;
             }
-            EventKind::EngineRequest { engine, .. } => {
-                self.engines.entry(engine.clone()).or_default().calls += 1;
-            }
-            EventKind::EngineResponse { engine, ok, duration_ms, .. } => {
-                let stats = self.engines.entry(engine.clone()).or_default();
+            EventKind::BackendResponse { backend, ok, duration_ms, .. } => {
+                let ms = *duration_ms as i64;
+                let stats = self.backends.entry(backend.clone()).or_default();
                 if !ok {
                     stats.failures += 1;
                 }
-                stats.last_ms = Some(*duration_ms);
-                stats.total_ms += duration_ms;
+                stats.last_ms = Some(ms);
+                stats.total_ms += ms;
                 stats.responses += 1;
             }
-            EventKind::DecisionMade { verdict, confidence, stops_at, .. } => {
-                self.verdicts.add(*verdict);
-                let hook = if stops_at.is_empty() {
-                    trace
-                        .events
-                        .iter()
-                        .rev()
-                        .find_map(|(_, ev)| match &ev.kind {
-                            EventKind::HookEnd { hook, .. } => Some(hook.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_else(|| "-".into())
-                } else {
-                    stops_at.clone()
-                };
+            EventKind::DecisionMade { flow, outcome, .. } => {
+                *self.outcomes.entry(outcome.clone()).or_default() += 1;
+                *self.flows.entry(flow.clone()).or_default().entry(outcome.clone()).or_default() += 1;
+                let confidence = trace
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|(_, ev)| match &ev.kind {
+                        EventKind::NodeEnd { confidence, .. } => Some(*confidence),
+                        _ => None,
+                    })
+                    .unwrap_or(0.0);
                 if self.decisions.len() == MAX_DECISIONS {
                     self.decisions.pop_back();
                 }
@@ -164,15 +130,20 @@ impl Store {
                     trace_id: e.trace_id.clone(),
                     ts: e.ts.clone(),
                     at: now,
-                    verdict: *verdict,
+                    outcome: outcome.clone(),
                     client: trace.client.clone().unwrap_or_else(|| "?".into()),
-                    hook,
-                    confidence: *confidence,
+                    flow: flow.clone(),
+                    confidence,
                 });
             }
             EventKind::Error { .. } => self.errors += 1,
-            EventKind::Lagged { dropped } => self.lagged += dropped,
-            EventKind::HookStart { .. } | EventKind::Routed { .. } | EventKind::ConfidenceScore { .. } => {}
+            EventKind::Lagged { dropped } => self.lagged += *dropped,
+            EventKind::NodeStart { .. }
+            | EventKind::NodeEnd { .. }
+            | EventKind::PassthroughDone { .. }
+            | EventKind::FlowLoaded { .. }
+            | EventKind::FlowInvalid { .. }
+            | EventKind::FlowRemoved { .. } => {}
         }
 
         trace.events.insert(pos, (now, e));
@@ -191,7 +162,7 @@ impl Store {
         self.dropped
     }
 
-    pub fn lagged(&self) -> i64 {
+    pub fn lagged(&self) -> u64 {
         self.lagged
     }
 
@@ -212,16 +183,28 @@ impl Store {
         self.decisions.iter()
     }
 
-    pub fn verdicts(&self) -> VerdictCounts {
-        self.verdicts
+    /// Decisiones por outcome, de todos los flujos.
+    pub fn outcomes(&self) -> &BTreeMap<String, u64> {
+        &self.outcomes
     }
 
-    pub fn hook(&self, name: &str) -> Option<VerdictCounts> {
-        self.hooks.get(name).copied()
+    pub fn outcome_total(&self) -> u64 {
+        self.outcomes.values().sum()
     }
 
-    pub fn engine(&self, name: &str) -> Option<&EngineStats> {
-        self.engines.get(name)
+    /// Porcentaje entero (0-100) de un outcome; 0 si no hay datos.
+    pub fn outcome_pct(&self, outcome: &str) -> u64 {
+        let total = self.outcome_total();
+        if total == 0 { 0 } else { (self.outcomes.get(outcome).copied().unwrap_or(0) * 100 + total / 2) / total }
+    }
+
+    /// Decisiones por outcome de un flujo.
+    pub fn flow(&self, name: &str) -> Option<&BTreeMap<String, u64>> {
+        self.flows.get(name)
+    }
+
+    pub fn backend(&self, name: &str) -> Option<&BackendStats> {
+        self.backends.get(name)
     }
 
     pub fn client(&self, name: &str) -> Option<&ClientStats> {
@@ -250,7 +233,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_events::SCHEMA_VERSION;
+    use jevalon_events::{Endpoint, SCHEMA_VERSION};
+    use serde_json::json;
 
     fn ev(trace: &str, seq: u64, kind: EventKind) -> Event {
         Event {
@@ -265,22 +249,56 @@ mod tests {
     }
 
     fn req(trace: &str, client: &str) -> Event {
-        ev(trace, 1, EventKind::RequestReceived { endpoint: "/v1/decide".into(), client: client.into() })
+        let kind = EventKind::RequestReceived {
+            client: client.into(),
+            endpoint: Endpoint::Decide,
+            flow: Some("agent-guard".into()),
+            backend: None,
+        };
+        ev(trace, 1, kind)
     }
 
-    fn hook_end(trace: &str, seq: u64, hook: &str, verdict: Verdict) -> Event {
-        ev(trace, seq, EventKind::HookEnd { hook: hook.into(), verdict, duration_ms: 3 })
+    fn node_end(trace: &str, seq: u64, confidence: f64) -> Event {
+        let kind = EventKind::NodeEnd {
+            flow: "agent-guard".into(),
+            node: "n".into(),
+            answer: json!(0.5),
+            confidence,
+            port: "true".into(),
+        };
+        ev(trace, seq, kind)
     }
 
-    fn decision(trace: &str, seq: u64, verdict: Verdict, stops_at: &str) -> Event {
-        ev(trace, seq, EventKind::DecisionMade { verdict, confidence: 0.8, stops_at: stops_at.into(), route: None })
+    fn decision(trace: &str, seq: u64, outcome: &str) -> Event {
+        let kind = EventKind::DecisionMade {
+            flow: "agent-guard".into(),
+            outcome: outcome.into(),
+            path_len: 1,
+            duration_ms: 5,
+        };
+        ev(trace, seq, kind)
+    }
+
+    fn backend_req(trace: &str, seq: u64) -> Event {
+        ev(trace, seq, EventKind::BackendRequest { backend: "ollama".into(), model: "m".into(), questions: 1 })
+    }
+
+    fn backend_resp(trace: &str, seq: u64, ok: bool, duration_ms: u64) -> Event {
+        let kind = EventKind::BackendResponse {
+            backend: "ollama".into(),
+            ok,
+            status: if ok { 200 } else { 0 },
+            duration_ms,
+            input_tokens: None,
+        };
+        ev(trace, seq, kind)
     }
 
     #[test]
     fn ingest_orders_by_seq_and_ignores_duplicates() {
         let mut s = Store::new();
         let now = Instant::now();
-        assert!(s.ingest(hook_end("t", 3, "is-malicious", Verdict::Allow), now));
+        assert!(s.ingest(node_end("t", 3, 0.9), now));
         assert!(s.ingest(req("t", "crush"), now));
         assert!(!s.ingest(req("t", "crush"), now));
         let seqs: Vec<u64> = s.trace("t").unwrap().events.iter().map(|(_, e)| e.seq).collect();
@@ -290,58 +308,64 @@ mod tests {
     }
 
     #[test]
-    fn decisions_record_client_and_deciding_hook() {
+    fn decision_takes_the_last_node_confidence() {
         let mut s = Store::new();
         let now = Instant::now();
         s.ingest(req("a", "crush"), now);
-        s.ingest(hook_end("a", 2, "jev-belay", Verdict::Allow), now);
-        s.ingest(decision("a", 3, Verdict::Allow, ""), now);
+        s.ingest(node_end("a", 2, 0.4), now);
+        s.ingest(node_end("a", 3, 0.93), now);
+        s.ingest(decision("a", 4, "allow"), now);
         s.ingest(req("b", "vscode"), now);
-        s.ingest(decision("b", 2, Verdict::Deny, "is-malicious"), now);
+        s.ingest(decision("b", 2, "deny"), now);
         let d: Vec<&Decision> = s.decisions().collect();
-        assert_eq!(d[0].trace_id, "b");
-        assert_eq!(d[0].hook, "is-malicious");
-        assert_eq!(d[0].client, "vscode");
-        assert_eq!(d[1].hook, "jev-belay");
-        assert_eq!(s.verdicts(), VerdictCounts { allow: 1, deny: 1, abstain: 0 });
-        assert_eq!(s.verdicts().pct(Verdict::Deny), 50);
-        assert_eq!(s.hook("jev-belay"), Some(VerdictCounts { allow: 1, deny: 0, abstain: 0 }));
+        assert_eq!((d[0].trace_id.as_str(), d[0].outcome.as_str(), d[0].client.as_str()), ("b", "deny", "vscode"));
+        assert_eq!(d[0].confidence, 0.0, "sin NODE_END la confianza es 0");
+        assert_eq!((d[1].flow.as_str(), d[1].confidence), ("agent-guard", 0.93));
+        assert_eq!(s.flow("agent-guard").unwrap()["allow"], 1);
     }
 
     #[test]
-    fn decision_without_hooks_or_request_uses_placeholders() {
-        let mut s = Store::new();
-        s.ingest(decision("x", 1, Verdict::Abstain, ""), Instant::now());
-        let d = s.decisions().next().unwrap();
-        assert_eq!((d.client.as_str(), d.hook.as_str()), ("?", "-"));
-    }
-
-    #[test]
-    fn engine_stats_track_calls_failures_and_latency() {
+    fn passthrough_is_not_a_decision() {
         let mut s = Store::new();
         let now = Instant::now();
-        s.ingest(ev("t", 1, EventKind::EngineRequest { engine: "jev".into(), hook: "h".into() }), now);
-        s.ingest(
-            ev(
-                "t",
-                2,
-                EventKind::EngineResponse { engine: "jev".into(), hook: "h".into(), ok: true, duration_ms: 100 },
-            ),
-            now,
-        );
-        s.ingest(ev("t", 3, EventKind::EngineRequest { engine: "jev".into(), hook: "h".into() }), now);
-        s.ingest(
-            ev(
-                "t",
-                4,
-                EventKind::EngineResponse { engine: "jev".into(), hook: "h".into(), ok: false, duration_ms: 800 },
-            ),
-            now,
-        );
-        let e = s.engine("jev").unwrap();
-        assert_eq!((e.calls, e.failures, e.last_ms), (2, 1, Some(800)));
-        assert_eq!(e.avg_ms(), Some(450.0));
-        assert!(s.engine("laya").is_none());
+        let done =
+            EventKind::PassthroughDone { backend: "ollama".into(), model: "m".into(), status: 200, duration_ms: 7 };
+        s.ingest(ev("p", 4, done), now);
+        assert_eq!(s.decisions().count(), 0);
+        assert_eq!(s.outcome_total(), 0);
+    }
+
+    #[test]
+    fn outcome_percentages() {
+        let mut s = Store::new();
+        let now = Instant::now();
+        assert_eq!(s.outcome_pct("allow"), 0);
+        for (i, o) in ["allow", "allow", "allow", "deny"].into_iter().enumerate() {
+            s.ingest(decision(&format!("t{i}"), 1, o), now);
+        }
+        assert_eq!((s.outcome_pct("allow"), s.outcome_pct("deny"), s.outcome_pct("abstain")), (75, 25, 0));
+        assert_eq!(s.outcome_total(), 4);
+    }
+
+    #[test]
+    fn decision_without_request_uses_a_placeholder_client() {
+        let mut s = Store::new();
+        s.ingest(decision("x", 1, "abstain"), Instant::now());
+        assert_eq!(s.decisions().next().unwrap().client, "?");
+    }
+
+    #[test]
+    fn backend_stats_track_calls_failures_and_latency() {
+        let mut s = Store::new();
+        let now = Instant::now();
+        s.ingest(backend_req("t", 1), now);
+        s.ingest(backend_resp("t", 2, true, 100), now);
+        s.ingest(backend_req("t", 3), now);
+        s.ingest(backend_resp("t", 4, false, 800), now);
+        let b = s.backend("ollama").unwrap();
+        assert_eq!((b.calls, b.failures, b.last_ms), (2, 1, Some(800)));
+        assert_eq!(b.avg_ms(), Some(450.0));
+        assert!(s.backend("typesafe").is_none());
     }
 
     #[test]
@@ -387,7 +411,7 @@ mod tests {
         let mut s = Store::new();
         let now = Instant::now();
         for i in 0..MAX_DECISIONS + 5 {
-            s.ingest(decision(&format!("t{i}"), 1, Verdict::Allow, ""), now);
+            s.ingest(decision(&format!("t{i}"), 1, "allow"), now);
         }
         assert_eq!(s.decisions().count(), MAX_DECISIONS);
         assert_eq!(s.decisions().next().unwrap().trace_id, format!("t{}", MAX_DECISIONS + 4));

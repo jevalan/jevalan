@@ -233,6 +233,16 @@ mod tests {
         term.backend().to_string()
     }
 
+    fn decision_event(trace: &str, outcome: &str) -> jevalon_events::Event {
+        let kind = jevalon_events::EventKind::DecisionMade {
+            flow: "agent-guard".into(),
+            outcome: outcome.into(),
+            path_len: 1,
+            duration_ms: 5,
+        };
+        jevalon_events::new_event(trace, 1, "test", kind)
+    }
+
     #[test]
     fn header_shows_source_rate_and_warnings() {
         let mut ctx = Ctx::new(FxMode::Full, Instant::now());
@@ -289,11 +299,8 @@ mod tests {
         let mut d = Dashboard::new();
         let now = Instant::now();
         let mut ctx = Ctx::new(FxMode::Events, now);
-        let mut rng = crate::fake::Rng::new(1);
         for i in 0..2 {
-            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", None) {
-                ctx.store.ingest(e, now);
-            }
+            ctx.store.ingest(decision_event(&format!("t{i}"), "allow"), now);
         }
         d.update(&mut ctx, &Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
         for _ in 0..5 {
@@ -309,9 +316,13 @@ mod tests {
         let mut d = settled();
         let now = Instant::now();
         let mut ctx = Ctx::new(FxMode::Events, now);
+        let flows = crate::fake::flows();
+        for e in crate::fake::loaded_events(&flows) {
+            ctx.topo.reduce(&e, now);
+        }
         let mut rng = crate::fake::Rng::new(3);
-        for i in 0..3 {
-            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", None) {
+        for i in 0..12 {
+            for (_, e) in crate::fake::trace(&mut rng, &format!("t{i}"), "crush", &flows, None) {
                 ctx.topo.reduce(&e, now);
                 ctx.store.ingest(e, now);
             }
@@ -325,9 +336,7 @@ mod tests {
     fn enter_opens_the_trace_and_esc_returns() {
         let now = Instant::now();
         let mut app = crate::app::App::new(Box::new(Dashboard::new()), FxMode::Events, now);
-        for (_, e) in crate::fake::trace(&mut crate::fake::Rng::new(2), "t1", "crush", None) {
-            app.update(Msg::Event(e));
-        }
+        app.update(Msg::Event(Box::new(decision_event("t1", "allow"))));
         app.update(Msg::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)));
         app.update(Msg::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
         assert_eq!(app.depth(), 2);
@@ -354,13 +363,16 @@ mod tests {
     }
 
     #[test]
-    fn a_deny_cue_flashes_the_hook_and_then_settles() {
+    fn a_deny_cue_flashes_the_port_and_then_settles() {
         let t0 = Instant::now();
         let mut d = settled();
         let mut ctx = Ctx::new(FxMode::Events, t0);
+        for e in crate::fake::loaded_events(&crate::fake::flows()) {
+            ctx.topo.reduce(&e, t0);
+        }
         render(&mut d, &ctx);
         assert!(!d.animating());
-        ctx.cues.push(crate::topology::Cue::Denied("is-malicious".into()));
+        ctx.cues.push(crate::topology::Cue::Denied("agent-guard".into()));
         d.update(&mut ctx, &Msg::Tick(t0));
         assert!(d.animating());
         ctx.cues.clear();

@@ -3,12 +3,13 @@
 use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
-use jevalon_events::{EventKind, Verdict};
+use jevalon_events::EventKind;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, Table};
+use serde_json::Value;
 
 pub struct TraceScreen {
     trace_id: String,
@@ -23,68 +24,57 @@ impl TraceScreen {
     }
 }
 
-pub fn detail(kind: &EventKind) -> String {
-    match kind {
-        EventKind::RequestReceived { client, endpoint } => {
-            format!("client {} · {}", client, endpoint)
-        }
-        EventKind::HookStart { input_digest, .. } => {
-            format!("digest {}", input_digest)
-        }
-        EventKind::Routed { target, reason } => {
-            format!("→ {} ({})", target, reason)
-        }
-        EventKind::ConfidenceScore { score, .. } => {
-            format!("score {:.2}", score)
-        }
-        EventKind::HookEnd { verdict, duration_ms, .. } => {
-            let v = match verdict {
-                Verdict::Allow => "allow",
-                Verdict::Deny => "deny",
-                Verdict::Abstain => "abstain",
-            };
-            format!("{} · {} ms", v, duration_ms)
-        }
-        EventKind::EngineRequest { engine, .. } => {
-            format!("→ {}", engine)
-        }
-        EventKind::EngineResponse { engine, ok, duration_ms, .. } => {
-            let status = if *ok { "ok" } else { "fallo" };
-            format!("{} {} · {} ms", engine, status, duration_ms)
-        }
-        EventKind::DecisionMade { verdict, confidence, stops_at, route } => {
-            let v = match verdict {
-                Verdict::Allow => "allow",
-                Verdict::Deny => "deny",
-                Verdict::Abstain => "abstain",
-            };
-            let mut s = format!("{} · conf {:.2}", v, confidence);
-            if !stops_at.is_empty() {
-                s.push_str(&format!(" · para en {}", stops_at));
-            }
-            if let Some(r) = route {
-                s.push_str(&format!(" · ruta {}", r));
-            }
-            s
-        }
-        EventKind::Error { stage, message } => {
-            format!("{}: {}", stage, message)
-        }
-        EventKind::Lagged { dropped } => {
-            format!("perdidos {}", dropped)
-        }
+/// Respuesta de un nodo en una palabra: número con dos decimales, texto, o «—» si el backend falló.
+fn answer_text(answer: &Value) -> String {
+    match answer {
+        Value::Null => "—".into(),
+        Value::String(t) => t.clone(),
+        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |x| format!("{x:.2}")),
+        other => other.to_string(),
     }
 }
 
-fn hook_field(kind: &EventKind) -> &str {
+pub fn detail(kind: &EventKind) -> String {
     match kind {
-        EventKind::HookStart { hook, .. }
-        | EventKind::ConfidenceScore { hook, .. }
-        | EventKind::HookEnd { hook, .. }
-        | EventKind::EngineRequest { hook, .. }
-        | EventKind::EngineResponse { hook, .. } => hook.as_str(),
-        EventKind::Error { stage, .. } => stage.as_str(),
-        _ => "-",
+        EventKind::RequestReceived { client, endpoint, flow, backend } => {
+            let target = flow.as_deref().or(backend.as_deref()).unwrap_or("-");
+            format!("cliente {client} · {endpoint:?} · {target}").to_lowercase()
+        }
+        EventKind::NodeStart { node_type, backend, model, .. } => format!("{node_type} · {backend}/{model}"),
+        EventKind::BackendRequest { backend, questions, .. } => format!("→ {backend} · {questions} preguntas"),
+        EventKind::BackendResponse { backend, status, duration_ms, .. } => {
+            format!("{backend} · {status} · {duration_ms} ms")
+        }
+        EventKind::NodeEnd { node, answer, confidence, port, .. } => {
+            format!("{node} · {} · conf {confidence:.2} · → {port}", answer_text(answer))
+        }
+        EventKind::DecisionMade { outcome, path_len, duration_ms, .. } => {
+            format!("{outcome} · {path_len} pasos · {duration_ms} ms")
+        }
+        EventKind::PassthroughDone { backend, model, status, duration_ms } => {
+            format!("{backend}/{model} · {status} · {duration_ms} ms")
+        }
+        EventKind::FlowLoaded { nodes, .. } => format!("{nodes} nodos"),
+        EventKind::FlowInvalid { reason, .. } => reason.clone(),
+        EventKind::FlowRemoved { .. } => "retirado".into(),
+        EventKind::Error { stage, message } => format!("{stage}: {message}"),
+        EventKind::Lagged { dropped } => format!("perdidos {dropped}"),
+    }
+}
+
+/// Columna «nodo»: el nodo, backend o flujo al que se refiere el evento.
+fn subject(kind: &EventKind) -> &str {
+    match kind {
+        EventKind::NodeStart { node, .. } | EventKind::NodeEnd { node, .. } => node,
+        EventKind::BackendRequest { backend, .. }
+        | EventKind::BackendResponse { backend, .. }
+        | EventKind::PassthroughDone { backend, .. } => backend,
+        EventKind::DecisionMade { flow, .. }
+        | EventKind::FlowLoaded { flow, .. }
+        | EventKind::FlowInvalid { flow, .. }
+        | EventKind::FlowRemoved { flow } => flow,
+        EventKind::Error { stage, .. } => stage,
+        EventKind::RequestReceived { .. } | EventKind::Lagged { .. } => "-",
     }
 }
 
@@ -126,17 +116,17 @@ impl Screen for TraceScreen {
         };
 
         let client = trace.client.as_deref().unwrap_or("?");
-        let verdict_event = trace.events.iter().rev().find(|(_, e)| matches!(e.kind, EventKind::DecisionMade { .. }));
-        let (verdict_text, verdict_style) = match verdict_event {
-            Some((_, e)) if matches!(e.kind, EventKind::DecisionMade { .. }) => {
-                if let EventKind::DecisionMade { verdict, .. } = e.kind {
-                    (format!("{:?}", verdict).to_lowercase(), theme::verdict(verdict))
-                } else {
-                    unreachable!()
-                }
-            }
-            _ => ("en curso".to_string(), theme::text()),
-        };
+        let (verdict_text, verdict_style) = trace
+            .events
+            .iter()
+            .rev()
+            .find_map(|(_, e)| match &e.kind {
+                EventKind::DecisionMade { outcome, .. } => Some((outcome.clone(), theme::outcome(outcome))),
+                EventKind::PassthroughDone { status, .. } => Some((format!("passthrough {status}"), theme::text())),
+                EventKind::Error { .. } => Some(("error".to_string(), theme::error())),
+                _ => None,
+            })
+            .unwrap_or_else(|| ("en curso".to_string(), theme::text()));
 
         let header = Line::from(vec![
             Span::styled(format!("traza {}", self.trace_id), theme::title()),
@@ -163,16 +153,16 @@ impl Screen for TraceScreen {
             let offset_ms = first_at.map_or(0, |first| at.duration_since(first).as_millis());
             let time = format!("{}ms", offset_ms);
             let kind = event.kind.name();
-            let hook = hook_field(&event.kind);
+            let subject = subject(&event.kind);
             let detail_str = detail(&event.kind);
 
             let style = match &event.kind {
                 EventKind::Error { .. } => theme::error(),
-                EventKind::DecisionMade { verdict, .. } => theme::verdict(*verdict),
+                EventKind::DecisionMade { outcome, .. } => theme::outcome(outcome),
                 _ => theme::text(),
             };
 
-            rows.push(Row::new(vec![seq, time, kind.to_string(), hook.to_string(), detail_str]).style(style));
+            rows.push(Row::new(vec![seq, time, kind.to_string(), subject.to_string(), detail_str]).style(style));
         }
 
         let table = Table::new(
@@ -185,7 +175,7 @@ impl Screen for TraceScreen {
                 ratatui::layout::Constraint::Min(20),
             ],
         )
-        .header(Row::new(vec!["seq", "+ms", "tipo", "hook", "detalle"]).style(theme::accent()))
+        .header(Row::new(vec!["seq", "+ms", "tipo", "nodo", "detalle"]).style(theme::accent()))
         .block(Block::bordered());
 
         let table_rect = Rect { x: area.x, y: area.y + header_height, width: area.width, height: table_area_height };
@@ -242,23 +232,42 @@ mod tests {
 
     #[test]
     fn details_per_kind() {
-        let d = EventKind::DecisionMade {
-            verdict: Verdict::Deny,
-            confidence: 0.912,
-            stops_at: "is-malicious".into(),
-            route: None,
+        let end = EventKind::NodeEnd {
+            flow: "agent-guard".into(),
+            node: "destructive".into(),
+            answer: serde_json::json!(0.912),
+            confidence: 0.93,
+            port: "false".into(),
         };
-        assert_eq!(detail(&d), "deny · conf 0.91 · para en is-malicious");
-        let r =
-            EventKind::EngineResponse { engine: "laya".into(), hook: "jev-belay".into(), ok: false, duration_ms: 800 };
-        assert_eq!(detail(&r), "laya fallo · 800 ms");
+        assert_eq!(detail(&end), "destructive · 0.91 · conf 0.93 · → false");
+        let failed = EventKind::NodeEnd {
+            flow: "f".into(),
+            node: "kind".into(),
+            answer: Value::Null,
+            confidence: 0.0,
+            port: "error".into(),
+        };
+        assert_eq!(detail(&failed), "kind · — · conf 0.00 · → error");
+        let d = EventKind::DecisionMade { flow: "f".into(), outcome: "deny".into(), path_len: 2, duration_ms: 412 };
+        assert_eq!(detail(&d), "deny · 2 pasos · 412 ms");
+        let e = EventKind::Error { stage: "backend".into(), message: "destructive: timeout".into() };
+        assert_eq!(detail(&e), "backend: destructive: timeout");
+        let r = EventKind::BackendResponse {
+            backend: "ollama".into(),
+            ok: true,
+            status: 200,
+            duration_ms: 38,
+            input_tokens: None,
+        };
+        assert_eq!(detail(&r), "ollama · 200 · 38 ms");
     }
 
     #[test]
     fn shows_the_timeline_of_a_trace() {
         let now = Instant::now();
         let mut ctx = Ctx::new(FxMode::Events, now);
-        for (offset, e) in crate::fake::trace(&mut crate::fake::Rng::new(5), "t1", "crush", None) {
+        for (offset, e) in crate::fake::trace(&mut crate::fake::Rng::new(5), "t1", "crush", &crate::fake::flows(), None)
+        {
             ctx.store.ingest(e, now + offset);
         }
         let out = render(&mut TraceScreen::new("t1".into()), &ctx);
@@ -274,7 +283,9 @@ mod tests {
         let now = Instant::now();
         for (mode, expected) in [(FxMode::Off, false), (FxMode::Events, false), (FxMode::Full, true)] {
             let mut ctx = Ctx::new(mode, now);
-            for (offset, e) in crate::fake::trace(&mut crate::fake::Rng::new(5), "t1", "crush", None) {
+            for (offset, e) in
+                crate::fake::trace(&mut crate::fake::Rng::new(5), "t1", "crush", &crate::fake::flows(), None)
+            {
                 ctx.store.ingest(e, now + offset);
             }
             let mut s = TraceScreen::new("t1".into());

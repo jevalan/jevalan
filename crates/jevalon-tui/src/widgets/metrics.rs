@@ -8,39 +8,25 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Sparkline, Widget};
 
-/// Línea de métricas agregadas: `allow X% · deny Y% · abstain Z% · err N · jev Xms · laya —`
+/// Línea de métricas agregadas: `allow 70% · deny 10% · err 0 · typesafe 120ms · ollama 40ms`
 pub fn summary(ctx: &Ctx) -> Line<'static> {
-    let v = ctx.store.verdicts();
-    let jev = ctx.store.engine("jev");
-    let laya = ctx.store.engine("laya");
+    let mut top: Vec<(&String, &u64)> = ctx.store.outcomes().iter().collect();
+    top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
 
-    let spans = vec![
-        Span::styled("allow ", theme::verdict(jevalon_events::Verdict::Allow)),
-        Span::raw(format!("{}% ", v.pct(jevalon_events::Verdict::Allow))),
-        Span::styled("· deny ", theme::text()),
-        Span::styled(
-            format!("{}% ", v.pct(jevalon_events::Verdict::Deny)),
-            theme::verdict(jevalon_events::Verdict::Deny),
-        ),
-        Span::styled("· abstain ", theme::text()),
-        Span::styled(
-            format!("{}% ", v.pct(jevalon_events::Verdict::Abstain)),
-            theme::verdict(jevalon_events::Verdict::Abstain),
-        ),
-        Span::styled("· err ", theme::text()),
-        Span::raw(format!("{} ", ctx.store.errors())),
-        Span::styled("· jev ", theme::text()),
-        Span::raw(match jev.and_then(|e| e.last_ms) {
-            Some(ms) => format!("{}ms ", ms),
-            None => "— ".into(),
-        }),
-        Span::styled("· laya ", theme::text()),
-        Span::raw(match laya.and_then(|e| e.last_ms) {
-            Some(ms) => format!("{}ms", ms),
+    let mut spans = Vec::new();
+    for (name, _) in top.into_iter().take(4) {
+        spans.push(Span::styled(format!("{name} "), theme::outcome(name)));
+        spans.push(Span::styled(format!("{}% · ", ctx.store.outcome_pct(name)), theme::text()));
+    }
+    spans.push(Span::styled("err ", theme::text()));
+    spans.push(Span::raw(format!("{}", ctx.store.errors())));
+    for name in ctx.topo.backends().map(|(n, _)| n) {
+        spans.push(Span::styled(format!(" · {name} "), theme::text()));
+        spans.push(Span::raw(match ctx.store.backend(name).and_then(|b| b.last_ms) {
+            Some(ms) => format!("{ms}ms"),
             None => "—".into(),
-        }),
-    ];
-
+        }));
+    }
     Line::from(spans)
 }
 
@@ -58,21 +44,21 @@ pub fn detail(ctx: &Ctx, id: &NodeId) -> Line<'static> {
                 Span::raw(format!("{}s", ago)),
             ])
         }
-        NodeId::Hook(name) => {
-            let counts = ctx.store.hook(name);
-            let c = counts.unwrap_or_default();
-            Line::from(vec![
-                Span::raw(format!("{} ", name)),
-                Span::styled("· allow ", theme::text()),
-                Span::raw(format!("{} ", c.allow)),
-                Span::styled("· deny ", theme::text()),
-                Span::raw(format!("{} ", c.deny)),
-                Span::styled("· abstain ", theme::text()),
-                Span::raw(format!("{}", c.abstain)),
-            ])
+        NodeId::Port(name) => {
+            let mut spans = vec![Span::raw(format!("{name} "))];
+            let outcomes = ctx.store.flow(name);
+            for (outcome, n) in outcomes.into_iter().flatten() {
+                spans.push(Span::styled("· ", theme::text()));
+                spans.push(Span::styled(format!("{outcome} "), theme::outcome(outcome)));
+                spans.push(Span::raw(format!("{n} ")));
+            }
+            if outcomes.is_none() {
+                spans.push(Span::styled("· sin decisiones", theme::text()));
+            }
+            Line::from(spans)
         }
-        NodeId::Engine(name) => {
-            let stats = ctx.store.engine(name);
+        NodeId::Backend(name) => {
+            let stats = ctx.store.backend(name);
             let (calls, failures, avg_str) = match stats {
                 Some(s) => (s.calls, s.failures, s.avg_ms().map(|a| format!("{:.0}ms", a)).unwrap_or("—".into())),
                 None => (0, 0, "—".into()),
@@ -149,7 +135,7 @@ mod tests {
     use crate::fx::FxMode;
     use crate::screen::Ctx;
     use crate::topology::NodeId;
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
+    use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION};
     use std::time::{Duration, Instant};
 
     fn ev(trace: &str, seq: u64, kind: EventKind) -> Event {
@@ -171,57 +157,53 @@ mod tests {
     fn ctx() -> Ctx {
         let now = Instant::now();
         let mut c = Ctx::new(FxMode::Events, now);
-        c.store.ingest(ev("a", 1, EventKind::RequestReceived { endpoint: "/".into(), client: "crush".into() }), now);
-        c.store.ingest(ev("a", 2, EventKind::EngineRequest { engine: "jev".into(), hook: "is-malicious".into() }), now);
-        c.store.ingest(
-            ev(
-                "a",
-                3,
-                EventKind::EngineResponse {
-                    engine: "jev".into(),
-                    hook: "is-malicious".into(),
-                    ok: true,
-                    duration_ms: 120,
-                },
-            ),
-            now,
-        );
-        c.store.ingest(
-            ev("a", 4, EventKind::HookEnd { hook: "is-malicious".into(), verdict: Verdict::Deny, duration_ms: 3 }),
-            now,
-        );
-        c.store.ingest(
-            ev(
-                "a",
-                5,
-                EventKind::DecisionMade {
-                    verdict: Verdict::Deny,
-                    confidence: 0.9,
-                    stops_at: "is-malicious".into(),
-                    route: None,
-                },
-            ),
-            now,
-        );
+        let kinds = [
+            EventKind::RequestReceived {
+                client: "crush".into(),
+                endpoint: Endpoint::Decide,
+                flow: Some("agent-guard".into()),
+                backend: None,
+            },
+            EventKind::BackendRequest { backend: "typesafe".into(), model: "m".into(), questions: 1 },
+            EventKind::BackendResponse {
+                backend: "typesafe".into(),
+                ok: true,
+                status: 200,
+                duration_ms: 120,
+                input_tokens: None,
+            },
+            EventKind::DecisionMade {
+                flow: "agent-guard".into(),
+                outcome: "deny".into(),
+                path_len: 1,
+                duration_ms: 130,
+            },
+        ];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let e = ev("a", i as u64 + 1, kind);
+            c.topo.reduce(&e, now);
+            c.store.ingest(e, now);
+        }
         c.now = now + Duration::from_secs(3);
         c
     }
 
     #[test]
     fn summary_line() {
-        assert_eq!(plain(summary(&ctx())), "allow 0% · deny 100% · abstain 0% · err 0 · jev 120ms · laya —");
+        assert_eq!(plain(summary(&ctx())), "deny 100% · err 0 · typesafe 120ms");
     }
 
     #[test]
     fn detail_lines() {
         let c = ctx();
         assert_eq!(plain(detail(&c, &NodeId::Client("crush".into()))), "crush · 1 peticiones · visto hace 3s");
+        assert_eq!(plain(detail(&c, &NodeId::Port("agent-guard".into()))), "agent-guard · deny 1 ");
+        assert_eq!(plain(detail(&c, &NodeId::Port("passthrough".into()))), "passthrough · sin decisiones");
         assert_eq!(
-            plain(detail(&c, &NodeId::Hook("is-malicious".into()))),
-            "is-malicious · allow 0 · deny 1 · abstain 0"
+            plain(detail(&c, &NodeId::Backend("typesafe".into()))),
+            "typesafe · 1 llamadas · 0 fallos · media 120ms"
         );
-        assert_eq!(plain(detail(&c, &NodeId::Engine("jev".into()))), "jev · 1 llamadas · 0 fallos · media 120ms");
-        assert_eq!(plain(detail(&c, &NodeId::Engine("laya".into()))), "laya · 0 llamadas · 0 fallos · media —");
+        assert_eq!(plain(detail(&c, &NodeId::Backend("ollama".into()))), "ollama · 0 llamadas · 0 fallos · media —");
         assert_eq!(plain(detail(&c, &NodeId::Hub)), "jevalon · 1 decisiones");
     }
 }

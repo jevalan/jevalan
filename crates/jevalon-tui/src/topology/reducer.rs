@@ -1,5 +1,8 @@
-use super::model::{CLIENT_GONE, Cue, EngineState, NodeId, Packet, PacketStatus, Topology, progress};
-use jevalon_events::{Event, EventKind, Verdict};
+use super::model::{
+    BackendState, CLIENT_GONE, Cue, DOWN_AFTER, NodeId, PASSTHROUGH, Packet, PacketStatus, Topology, progress,
+};
+use jevalon_events::{Endpoint, Event, EventKind};
+use serde_json::Value;
 use std::time::Instant;
 
 impl Topology {
@@ -7,49 +10,72 @@ impl Topology {
     pub fn reduce(&mut self, e: &Event, now: Instant) -> Vec<Cue> {
         let mut cues = Vec::new();
         match &e.kind {
-            EventKind::RequestReceived { client, .. } => {
+            EventKind::RequestReceived { client, endpoint, flow, backend } => {
                 if self.clients.insert(client.clone(), now).is_none() {
                     cues.push(Cue::ClientJoined(client.clone()));
                 }
                 self.refresh_visible();
-                self.trace_clients.insert(e.trace_id.clone(), client.clone());
+                let port = match (endpoint, flow) {
+                    (Endpoint::Decide, Some(flow)) => flow.clone(),
+                    _ => PASSTHROUGH.to_string(),
+                };
+                self.trace_routes.insert(e.trace_id.clone(), (client.clone(), port));
+                if let Some(backend) = backend {
+                    self.ensure_backend(backend);
+                }
                 self.send(e, NodeId::Client(client.clone()), NodeId::Hub, PacketStatus::Ok, now);
             }
-            EventKind::HookEnd { hook, verdict: Verdict::Deny, .. } => cues.push(Cue::Denied(hook.clone())),
-            EventKind::HookEnd { hook, verdict, .. } => {
-                let next = self.hooks.iter().position(|h| h == hook).and_then(|i| self.hooks.get(i + 1)).cloned();
-                if let Some(next) = next {
-                    let status = if *verdict == Verdict::Abstain { PacketStatus::Abstain } else { PacketStatus::Ok };
-                    self.send(e, NodeId::Hook(hook.clone()), NodeId::Hook(next), status, now);
+            EventKind::BackendRequest { backend, .. } => {
+                self.ensure_backend(backend);
+                if let Some(port) = self.trace_port(&e.trace_id) {
+                    self.port_backend_edges.insert((port.clone(), backend.clone()));
+                    self.send(e, NodeId::Port(port), NodeId::Backend(backend.clone()), PacketStatus::Ok, now);
                 }
             }
-            EventKind::EngineRequest { engine, hook } => {
-                self.engine_edges.insert((hook.clone(), engine.clone()));
-                self.send(e, NodeId::Hook(hook.clone()), NodeId::Engine(engine.clone()), PacketStatus::Ok, now);
-            }
-            EventKind::EngineResponse { engine, hook, ok, .. } => {
-                let status = if *ok { PacketStatus::Ok } else { PacketStatus::Failed };
-                self.send(e, NodeId::Engine(engine.clone()), NodeId::Hook(hook.clone()), status, now);
-                let new_state = if *ok { EngineState::Up } else { EngineState::Down };
-                let old = self.engines.insert(engine.clone(), new_state);
-                if new_state == EngineState::Down && old != Some(EngineState::Down) {
-                    cues.push(Cue::EngineDown(engine.clone()));
+            EventKind::BackendResponse { backend, ok, .. } => {
+                if let Some(port) = self.trace_port(&e.trace_id) {
+                    let status = if *ok { PacketStatus::Ok } else { PacketStatus::Failed };
+                    self.send(e, NodeId::Backend(backend.clone()), NodeId::Port(port), status, now);
+                }
+                self.ensure_backend(backend);
+                if *ok {
+                    self.failures.remove(backend);
+                    self.backends.insert(backend.clone(), BackendState::Up);
+                } else {
+                    let fails = self.failures.entry(backend.clone()).or_default();
+                    *fails += 1;
+                    if *fails >= DOWN_AFTER
+                        && self.backends.insert(backend.clone(), BackendState::Down) != Some(BackendState::Down)
+                    {
+                        cues.push(Cue::BackendDown(backend.clone()));
+                    }
                 }
             }
-            EventKind::DecisionMade { verdict, .. } => {
-                if let Some(client) = self.trace_clients.remove(&e.trace_id) {
-                    let status = match verdict {
-                        Verdict::Allow => PacketStatus::Ok,
-                        Verdict::Deny => PacketStatus::Denied,
-                        Verdict::Abstain => PacketStatus::Abstain,
-                    };
-                    self.send(e, NodeId::Hub, NodeId::Client(client), status, now);
+            EventKind::DecisionMade { flow, outcome, .. } => {
+                if outcome == "deny" {
+                    cues.push(Cue::Denied(flow.clone()));
+                }
+                self.finish(e, PacketStatus::Outcome(outcome.clone()), now);
+            }
+            EventKind::PassthroughDone { status, .. } => {
+                let status = if (200..300).contains(status) { PacketStatus::Ok } else { PacketStatus::Failed };
+                self.finish(e, status, now);
+            }
+            EventKind::Error { stage, .. } => {
+                cues.push(Cue::Error(stage.clone()));
+                self.finish(e, PacketStatus::Failed, now);
+            }
+            EventKind::FlowLoaded { flow, definition, .. } => {
+                self.add_port(flow);
+                let nodes = definition.get("nodes").and_then(Value::as_object);
+                for backend in nodes.into_iter().flat_map(|n| n.values()).filter_map(|n| n["backend"].as_str()) {
+                    self.ensure_backend(backend);
                 }
             }
-            EventKind::Error { stage, .. } => cues.push(Cue::Error(stage.clone())),
-            EventKind::HookStart { .. }
-            | EventKind::Routed { .. }
-            | EventKind::ConfidenceScore { .. }
+            EventKind::FlowRemoved { flow } => self.ports.retain(|p| p != flow || p == PASSTHROUGH),
+            EventKind::NodeStart { .. }
+            | EventKind::NodeEnd { .. }
+            | EventKind::FlowInvalid { .. }
             | EventKind::Lagged { .. } => {}
         }
         cues
@@ -73,6 +99,21 @@ impl Topology {
         gone.into_iter().map(Cue::ClientLeft).collect()
     }
 
+    fn ensure_backend(&mut self, name: &str) {
+        self.backends.entry(name.to_string()).or_insert(BackendState::Up);
+    }
+
+    fn trace_port(&self, trace_id: &str) -> Option<String> {
+        self.trace_routes.get(trace_id).map(|(_, port)| port.clone())
+    }
+
+    /// Cierra la traza: devuelve el resultado al cliente que preguntó, si se le conoce.
+    fn finish(&mut self, e: &Event, status: PacketStatus, now: Instant) {
+        if let Some((client, _)) = self.trace_routes.remove(&e.trace_id) {
+            self.send(e, NodeId::Hub, NodeId::Client(client), status, now);
+        }
+    }
+
     fn send(&mut self, e: &Event, from: NodeId, to: NodeId, status: PacketStatus, now: Instant) {
         self.packets.push(Packet { trace_id: e.trace_id.clone(), from, to, started: now, status });
     }
@@ -83,13 +124,8 @@ mod tests {
     use super::*;
     use crate::topology::{CLIENT_IDLE, ClientState, MAX_VISIBLE_CLIENTS, PACKET_TTL};
     use jevalon_events::SCHEMA_VERSION;
+    use serde_json::json;
     use std::time::Duration;
-
-    const HOOKS: [&str; 3] = ["is-malicious", "jev-skill-router", "jev-belay"];
-
-    fn topo() -> Topology {
-        Topology::new(&HOOKS, &["jev", "laya"])
-    }
 
     fn ev(trace: &str, kind: EventKind) -> Event {
         Event {
@@ -104,101 +140,180 @@ mod tests {
     }
 
     fn req(trace: &str, client: &str) -> Event {
-        ev(trace, EventKind::RequestReceived { endpoint: "/v1/decide".into(), client: client.into() })
+        let kind = EventKind::RequestReceived {
+            client: client.into(),
+            endpoint: Endpoint::Decide,
+            flow: Some("agent-guard".into()),
+            backend: None,
+        };
+        ev(trace, kind)
+    }
+
+    fn backend_req(trace: &str, backend: &str) -> Event {
+        ev(trace, EventKind::BackendRequest { backend: backend.into(), model: "m".into(), questions: 1 })
+    }
+
+    fn backend_resp(trace: &str, backend: &str, ok: bool) -> Event {
+        let kind = EventKind::BackendResponse {
+            backend: backend.into(),
+            ok,
+            status: if ok { 200 } else { 0 },
+            duration_ms: 50,
+            input_tokens: None,
+        };
+        ev(trace, kind)
+    }
+
+    fn decision(trace: &str, outcome: &str) -> Event {
+        let kind = EventKind::DecisionMade {
+            flow: "agent-guard".into(),
+            outcome: outcome.into(),
+            path_len: 1,
+            duration_ms: 10,
+        };
+        ev(trace, kind)
+    }
+
+    fn loaded(flow: &str, backends: &[&str]) -> Event {
+        let nodes: serde_json::Map<String, Value> =
+            backends.iter().enumerate().map(|(i, b)| (format!("n{i}"), json!({ "backend": b }))).collect();
+        let kind = EventKind::FlowLoaded {
+            flow: flow.into(),
+            nodes: backends.len() as u32,
+            definition: json!({ "nodes": nodes }),
+        };
+        ev(&format!("flow:{flow}:1"), kind)
     }
 
     fn last(t: &Topology) -> &Packet {
         t.packets().last().expect("hay paquete")
     }
 
+    fn route(p: &Packet) -> (NodeId, NodeId) {
+        (p.from.clone(), p.to.clone())
+    }
+
     #[test]
     fn request_spawns_client_and_inbound_packet() {
-        let mut t = topo();
+        let mut t = Topology::new();
         let now = Instant::now();
         let cues = t.reduce(&req("a", "crush"), now);
         assert_eq!(cues, vec![Cue::ClientJoined("crush".into())]);
         assert_eq!(t.visible_clients(), ["crush"]);
-        assert_eq!((last(&t).from.clone(), last(&t).to.clone()), (NodeId::Client("crush".into()), NodeId::Hub));
+        assert_eq!(route(last(&t)), (NodeId::Client("crush".into()), NodeId::Hub));
         assert!(t.reduce(&req("b", "crush"), now).is_empty(), "un cliente conocido no vuelve a entrar");
     }
 
     #[test]
-    fn hook_end_moves_to_next_hook_or_flags_deny() {
-        let mut t = topo();
+    fn request_then_backend_then_decision_moves_packets() {
+        let mut t = Topology::new();
         let now = Instant::now();
-        t.reduce(
-            &ev("a", EventKind::HookEnd { hook: "is-malicious".into(), verdict: Verdict::Allow, duration_ms: 1 }),
-            now,
-        );
-        assert_eq!(last(&t).to, NodeId::Hook("jev-skill-router".into()));
-        t.reduce(
-            &ev("a", EventKind::HookEnd { hook: "jev-skill-router".into(), verdict: Verdict::Abstain, duration_ms: 1 }),
-            now,
-        );
-        assert_eq!(last(&t).status, PacketStatus::Abstain);
-        let before = t.packets().len();
-        t.reduce(
-            &ev("a", EventKind::HookEnd { hook: "jev-belay".into(), verdict: Verdict::Allow, duration_ms: 1 }),
-            now,
-        );
-        assert_eq!(t.packets().len(), before, "el último hook no tiene siguiente");
-        let cues = t.reduce(
-            &ev("b", EventKind::HookEnd { hook: "is-malicious".into(), verdict: Verdict::Deny, duration_ms: 1 }),
-            now,
-        );
-        assert_eq!(cues, vec![Cue::Denied("is-malicious".into())]);
-        assert_eq!(t.packets().len(), before, "deny no lanza paquete");
-    }
-
-    #[test]
-    fn engine_round_trip_creates_edge_and_tracks_state() {
-        let mut t = topo();
-        let now = Instant::now();
-        t.reduce(&ev("a", EventKind::EngineRequest { engine: "laya".into(), hook: "jev-belay".into() }), now);
-        assert_eq!(t.engine_edges().collect::<Vec<_>>(), vec![("jev-belay", "laya")]);
-        assert_eq!(last(&t).to, NodeId::Engine("laya".into()));
-        let fail =
-            EventKind::EngineResponse { engine: "laya".into(), hook: "jev-belay".into(), ok: false, duration_ms: 800 };
-        assert_eq!(t.reduce(&ev("a", fail.clone()), now), vec![Cue::EngineDown("laya".into())]);
-        assert_eq!(last(&t).status, PacketStatus::Failed);
-        assert_eq!(last(&t).to, NodeId::Hook("jev-belay".into()));
-        assert!(t.reduce(&ev("b", fail), now).is_empty(), "ya estaba caído");
-        let ok =
-            EventKind::EngineResponse { engine: "laya".into(), hook: "jev-belay".into(), ok: true, duration_ms: 90 };
-        t.reduce(&ev("c", ok), now);
-        assert!(t.engines().any(|(n, s)| n == "laya" && s == EngineState::Up));
-    }
-
-    #[test]
-    fn decision_returns_to_the_asking_client() {
-        let mut t = topo();
-        let now = Instant::now();
+        t.reduce(&loaded("agent-guard", &["typesafe"]), now);
         t.reduce(&req("a", "vscode"), now);
-        let d = EventKind::DecisionMade {
-            verdict: Verdict::Deny,
-            confidence: 0.9,
-            stops_at: "is-malicious".into(),
-            route: None,
-        };
-        t.reduce(&ev("a", d.clone()), now);
-        assert_eq!((last(&t).from.clone(), last(&t).to.clone()), (NodeId::Hub, NodeId::Client("vscode".into())));
-        assert_eq!(last(&t).status, PacketStatus::Denied);
+        t.reduce(&backend_req("a", "typesafe"), now);
+        assert_eq!(route(last(&t)), (NodeId::Port("agent-guard".into()), NodeId::Backend("typesafe".into())));
+        assert_eq!(t.port_backend_edges().collect::<Vec<_>>(), vec![("agent-guard", "typesafe")]);
+        t.reduce(&backend_resp("a", "typesafe", true), now);
+        assert_eq!(route(last(&t)), (NodeId::Backend("typesafe".into()), NodeId::Port("agent-guard".into())));
+        assert_eq!(last(&t).status, PacketStatus::Ok);
+        t.reduce(&decision("a", "allow"), now);
+        assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("vscode".into())));
+        assert_eq!(last(&t).status, PacketStatus::Outcome("allow".into()));
         let before = t.packets().len();
-        t.reduce(&ev("unknown", d), now);
-        assert_eq!(t.packets().len(), before, "sin cliente conocido no hay paquete de vuelta");
+        t.reduce(&decision("a", "allow"), now);
+        assert_eq!(t.packets().len(), before, "la traza ya está olvidada");
     }
 
     #[test]
-    fn error_is_cued() {
-        let mut t = topo();
-        let cues =
-            t.reduce(&ev("a", EventKind::Error { stage: "jev-belay".into(), message: "m".into() }), Instant::now());
-        assert_eq!(cues, vec![Cue::Error("jev-belay".into())]);
+    fn passthrough_uses_its_port() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        let r = EventKind::RequestReceived {
+            client: "crush".into(),
+            endpoint: Endpoint::Systemone,
+            flow: None,
+            backend: Some("ollama".into()),
+        };
+        t.reduce(&ev("p", r), now);
+        assert!(t.backends().any(|(n, _)| n == "ollama"));
+        t.reduce(&backend_req("p", "ollama"), now);
+        assert_eq!(route(last(&t)), (NodeId::Port(PASSTHROUGH.into()), NodeId::Backend("ollama".into())));
+        t.reduce(&backend_resp("p", "ollama", true), now);
+        let done =
+            EventKind::PassthroughDone { backend: "ollama".into(), model: "m".into(), status: 200, duration_ms: 9 };
+        t.reduce(&ev("p", done), now);
+        assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("crush".into())));
+        assert_eq!(last(&t).status, PacketStatus::Ok);
+    }
+
+    #[test]
+    fn three_failures_bring_a_backend_down_and_ok_brings_it_up() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&req("a", "c"), now);
+        t.reduce(&backend_req("a", "ollama"), now);
+        assert!(t.reduce(&backend_resp("a", "ollama", false), now).is_empty());
+        assert_eq!(last(&t).status, PacketStatus::Failed);
+        assert!(t.reduce(&backend_resp("a", "ollama", false), now).is_empty());
+        assert_eq!(t.reduce(&backend_resp("a", "ollama", false), now), vec![Cue::BackendDown("ollama".into())]);
+        assert!(t.reduce(&backend_resp("a", "ollama", false), now).is_empty(), "ya estaba caído");
+        assert!(t.backends().any(|(n, s)| n == "ollama" && s == BackendState::Down));
+        t.reduce(&backend_resp("a", "ollama", true), now);
+        assert!(t.backends().any(|(n, s)| n == "ollama" && s == BackendState::Up));
+        assert!(t.reduce(&backend_resp("a", "ollama", false), now).is_empty(), "el contador se reinició");
+    }
+
+    #[test]
+    fn flow_loaded_adds_port_and_backends() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("model-route", &["ollama"]), now);
+        t.reduce(&loaded("agent-guard", &["typesafe", "ollama"]), now);
+        assert_eq!(t.ports(), ["agent-guard", "model-route", PASSTHROUGH]);
+        let names: Vec<&str> = t.backends().map(|(n, _)| n).collect();
+        assert_eq!(names, ["ollama", "typesafe"]);
+        t.reduce(&loaded("agent-guard", &["typesafe"]), now);
+        assert_eq!(t.ports().len(), 3, "recargar no duplica el puerto");
+    }
+
+    #[test]
+    fn flow_removed_drops_the_port() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("agent-guard", &[]), now);
+        t.reduce(&ev("r", EventKind::FlowRemoved { flow: "agent-guard".into() }), now);
+        assert_eq!(t.ports(), [PASSTHROUGH]);
+        t.reduce(&ev("r", EventKind::FlowRemoved { flow: PASSTHROUGH.into() }), now);
+        assert_eq!(t.ports(), [PASSTHROUGH], "passthrough es fijo");
+    }
+
+    #[test]
+    fn deny_outcome_cues_denied() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&req("a", "c"), now);
+        assert_eq!(t.reduce(&decision("a", "deny"), now), vec![Cue::Denied("agent-guard".into())]);
+        assert_eq!(last(&t).status, PacketStatus::Outcome("deny".into()));
+        assert!(t.reduce(&decision("b", "allow"), now).is_empty());
+    }
+
+    #[test]
+    fn error_is_cued_and_closes_the_trace() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&req("a", "c"), now);
+        let cues = t.reduce(&ev("a", EventKind::Error { stage: "backend".into(), message: "m".into() }), now);
+        assert_eq!(cues, vec![Cue::Error("backend".into())]);
+        assert_eq!(route(last(&t)), (NodeId::Hub, NodeId::Client("c".into())));
+        assert_eq!(last(&t).status, PacketStatus::Failed);
+        let before = t.packets().len();
+        t.reduce(&ev("zz", EventKind::Error { stage: "x".into(), message: "m".into() }), now);
+        assert_eq!(t.packets().len(), before, "sin traza conocida no hay paquete");
     }
 
     #[test]
     fn packets_expire_after_ttl() {
-        let mut t = topo();
+        let mut t = Topology::new();
         let now = Instant::now();
         t.reduce(&req("a", "crush"), now);
         assert!((progress(last(&t), now + PACKET_TTL / 2) - 0.5).abs() < 1e-9);
@@ -210,7 +325,7 @@ mod tests {
 
     #[test]
     fn idle_clients_grey_out_then_leave() {
-        let mut t = topo();
+        let mut t = Topology::new();
         let now = Instant::now();
         t.reduce(&req("a", "cron"), now);
         assert_eq!(t.client_state("cron", now), Some(ClientState::Active));
@@ -223,7 +338,7 @@ mod tests {
 
     #[test]
     fn only_five_most_recent_clients_are_visible() {
-        let mut t = topo();
+        let mut t = Topology::new();
         let t0 = Instant::now();
         for i in 0..7u64 {
             t.reduce(&req(&format!("t{i}"), &format!("c{i}")), t0 + Duration::from_millis(i));
@@ -240,30 +355,14 @@ mod tests {
     fn same_inputs_same_model() {
         let t0 = Instant::now();
         let events = vec![
+            loaded("agent-guard", &["typesafe"]),
             req("a", "crush"),
-            ev("a", EventKind::EngineRequest { engine: "jev".into(), hook: "is-malicious".into() }),
-            ev(
-                "a",
-                EventKind::EngineResponse {
-                    engine: "jev".into(),
-                    hook: "is-malicious".into(),
-                    ok: false,
-                    duration_ms: 800,
-                },
-            ),
-            ev("a", EventKind::HookEnd { hook: "is-malicious".into(), verdict: Verdict::Deny, duration_ms: 1 }),
-            ev(
-                "a",
-                EventKind::DecisionMade {
-                    verdict: Verdict::Deny,
-                    confidence: 0.9,
-                    stops_at: "is-malicious".into(),
-                    route: None,
-                },
-            ),
+            backend_req("a", "typesafe"),
+            backend_resp("a", "typesafe", false),
+            decision("a", "deny"),
         ];
         let run = || {
-            let mut t = topo();
+            let mut t = Topology::new();
             let mut cues = Vec::new();
             for (i, e) in events.iter().enumerate() {
                 let now = t0 + Duration::from_millis(100 * i as u64);

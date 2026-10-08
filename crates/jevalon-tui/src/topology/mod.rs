@@ -6,6 +6,6 @@ mod reducer;
 
 pub use layout::{CHIP_H, LED_PANEL_W, Placed, SWITCH_H, layout};
 pub use model::{
-    CLIENT_GONE, CLIENT_IDLE, ClientState, Cue, EngineState, MAX_VISIBLE_CLIENTS, NodeId, PACKET_TTL, Packet,
-    PacketStatus, Topology, progress,
+    BackendState, CLIENT_GONE, CLIENT_IDLE, ClientState, Cue, DOWN_AFTER, MAX_VISIBLE_CLIENTS, NodeId, PACKET_TTL,
+    PASSTHROUGH, Packet, PacketStatus, Topology, progress,
 };

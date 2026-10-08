@@ -1196,6 +1196,7 @@ dependencies = [
  "jevalon-flow",
  "rataflow",
  "ratatui",
+ "serde_json",
  "tachyonfx",
 ]
 

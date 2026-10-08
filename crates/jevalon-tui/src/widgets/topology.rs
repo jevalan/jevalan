@@ -4,7 +4,7 @@ use crate::fx::FxMode;
 use crate::screen::Msg;
 use crate::theme;
 use crate::topology::{
-    CHIP_H, ClientState, EngineState, NodeId, Packet, PacketStatus, Placed, SWITCH_H, Topology, layout, progress,
+    BackendState, CHIP_H, ClientState, NodeId, Packet, PacketStatus, Placed, SWITCH_H, Topology, layout, progress,
 };
 use crate::widgets::geometry::point_along;
 use rataflow::{
@@ -25,14 +25,14 @@ const PAN_STEP: f64 = 2.0;
 /// Separación entre los puntos de la estela, en fracción de arista.
 const TRAIL_STEP: f64 = 0.05;
 
-/// Clave estable de un nodo en rataflow: "client:crush", "overflow", "hub", "hook:x", "engine:x".
+/// Clave estable de un nodo en rataflow: "client:crush", "overflow", "hub", "port:x", "backend:x".
 fn key(id: &NodeId) -> String {
     match id {
         NodeId::Client(n) => format!("client:{n}"),
         NodeId::Overflow => "overflow".into(),
         NodeId::Hub => "hub".into(),
-        NodeId::Hook(n) => format!("hook:{n}"),
-        NodeId::Engine(n) => format!("engine:{n}"),
+        NodeId::Port(n) => format!("port:{n}"),
+        NodeId::Backend(n) => format!("backend:{n}"),
     }
 }
 
@@ -40,11 +40,11 @@ fn edge_id(from: &NodeId, to: &NodeId) -> String {
     format!("{}->{}", key(from), key(to))
 }
 
-/// Aspecto de un nodo: caja lisa, marco con título, switch de rack, chip DIP o hook con LED de puerto.
+/// Aspecto de un nodo: caja lisa, marco con título, switch de rack, chip DIP o puerto con LED de puerto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NodeKind {
     Plain,
-    /// El hub plano lleva la etiqueta como título del marco, para no pisar a sus hooks.
+    /// El hub plano lleva la etiqueta como título del marco, para no pisar a sus puertos.
     Titled,
     Switch {
         act: bool,
@@ -58,7 +58,7 @@ struct NodeBox {
     label: String,
     style: Style,
     kind: NodeKind,
-    /// LED del puerto de un hook: `Some` si hay un paquete vivo que lo toca.
+    /// LED del puerto de un puerto: `Some` si hay un paquete vivo que lo toca.
     led: Option<Style>,
 }
 
@@ -103,7 +103,8 @@ impl NodeBox {
             .title(Span::styled(title, border))
             .render(frame, buf);
         let act_led = if act { theme::accent() } else { theme::led_off() };
-        for (row, (name, led)) in [("PWR", theme::packet(PacketStatus::Ok)), ("ACT", act_led)].into_iter().enumerate() {
+        for (row, (name, led)) in [("PWR", theme::packet(&PacketStatus::Ok)), ("ACT", act_led)].into_iter().enumerate()
+        {
             let y = area.y + 1 + row as u16;
             put(buf, area, area.x + 2, y, "▣", led);
             for (i, c) in name.chars().enumerate() {
@@ -191,10 +192,10 @@ impl EdgeContent for PacketEdge {
     }
 }
 
-/// Posición de un nodo en el mundo de rataflow: los hooks son relativos al hub.
+/// Posición de un nodo en el mundo de rataflow: los puertos son relativos al hub.
 fn world_position(id: &NodeId, p: Placed, hub: Option<Placed>) -> (f64, f64) {
     match (id, hub) {
-        (NodeId::Hook(_), Some(h)) => (f64::from(p.x) - f64::from(h.x), f64::from(p.y) - f64::from(h.y)),
+        (NodeId::Port(_), Some(h)) => (f64::from(p.x) - f64::from(h.x), f64::from(p.y) - f64::from(h.y)),
         _ => (f64::from(p.x), f64::from(p.y)),
     }
 }
@@ -217,7 +218,7 @@ fn new_node(id: &NodeId, p: Placed, hub: Option<Placed>) -> Node<NodeBox> {
         .with_deletable(false)
         .with_connectable(false)
         .with_resizable(false);
-    if matches!(id, NodeId::Hook(_)) {
+    if matches!(id, NodeId::Port(_)) {
         node = node.with_parent("hub");
     }
     if *id == NodeId::Hub {
@@ -304,12 +305,12 @@ impl TopologyView {
     }
 
     fn sync_content(&mut self, topo: &Topology, now: Instant) {
-        let engines: BTreeMap<&str, EngineState> = topo.engines().collect();
+        let backends: BTreeMap<&str, BackendState> = topo.backends().collect();
         let hardware = self.last_layout.iter().any(|(id, p)| *id == NodeId::Hub && p.h == SWITCH_H);
         let port_led = |name: &str| {
-            let hook = NodeId::Hook(name.into());
-            let touches = |p: &&Packet| topo.display(&p.from) == hook || topo.display(&p.to) == hook;
-            topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| theme::packet(p.status))
+            let port = NodeId::Port(name.into());
+            let touches = |p: &&Packet| topo.display(&p.from) == port || topo.display(&p.to) == port;
+            topo.packets().iter().filter(touches).rfind(|p| progress(p, now) < 1.0).map(|p| theme::packet(&p.status))
         };
         for (id, p) in &self.last_layout {
             let mut led = None;
@@ -323,15 +324,15 @@ impl TopologyView {
                     ("jevalon".into(), theme::text(), NodeKind::Switch { act: topo.has_live_packets() })
                 }
                 NodeId::Hub => ("jevalon".into(), theme::text(), NodeKind::Titled),
-                NodeId::Hook(name) if hardware => {
+                NodeId::Port(name) if hardware => {
                     led = port_led(name);
                     (name.clone(), theme::text(), NodeKind::Port)
                 }
-                NodeId::Hook(name) => (name.clone(), theme::text(), NodeKind::Plain),
-                NodeId::Engine(name) => {
+                NodeId::Port(name) => (name.clone(), theme::text(), NodeKind::Plain),
+                NodeId::Backend(name) => {
                     let kind = if p.h == CHIP_H { NodeKind::Chip } else { NodeKind::Plain };
-                    match engines.get(name.as_str()) {
-                        Some(EngineState::Down) => (format!("{name} ✖ down"), theme::error(), kind),
+                    match backends.get(name.as_str()) {
+                        Some(BackendState::Down) => (format!("{name} ✖ down"), theme::error(), kind),
                         _ => (format!("{name} ● up"), theme::text(), kind),
                     }
                 }
@@ -351,11 +352,8 @@ impl TopologyView {
                 wanted.push((id.clone(), NodeId::Hub, Right, Left));
             }
         }
-        for pair in topo.hooks().windows(2) {
-            wanted.push((NodeId::Hook(pair[0].clone()), NodeId::Hook(pair[1].clone()), Right, Left));
-        }
-        for (hook, engine) in topo.engine_edges() {
-            wanted.push((NodeId::Hook(hook.into()), NodeId::Engine(engine.into()), Bottom, Top));
+        for (port, backend) in topo.port_backend_edges() {
+            wanted.push((NodeId::Port(port.into()), NodeId::Backend(backend.into()), Bottom, Top));
         }
         wanted.retain(|(a, b, ..)| has(a) && has(b));
         let wanted_ids: Vec<String> = wanted.iter().map(|(a, b, ..)| edge_id(a, b)).collect();
@@ -385,7 +383,7 @@ impl TopologyView {
         for p in topo.packets() {
             let (from, to) = (topo.display(&p.from), topo.display(&p.to));
             let t = progress(p, now);
-            let style = theme::packet(p.status);
+            let style = theme::packet(&p.status);
             let (id, t, dir) = if self.flow.edge(&edge_id(&from, &to)).is_some() {
                 (edge_id(&from, &to), t, 1.0)
             } else if self.flow.edge(&edge_id(&to, &from)).is_some() {
@@ -490,9 +488,9 @@ impl TopologyView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake::{ENGINES, HOOKS};
+    use crate::fake::{BACKENDS, flows, loaded_events};
     use crate::topology::{NodeId, PACKET_TTL, Topology};
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION};
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::layout::Rect;
@@ -506,8 +504,22 @@ mod tests {
             trace_id: trace.into(),
             seq: 1,
             source: "test".into(),
-            kind: EventKind::RequestReceived { endpoint: "/".into(), client: client.into() },
+            kind: EventKind::RequestReceived {
+                client: client.into(),
+                endpoint: Endpoint::Decide,
+                flow: Some("agent-guard".into()),
+                backend: None,
+            },
         }
+    }
+
+    /// Topología con los flujos de ejemplo cargados: tres puertos y dos chips.
+    fn loaded_topo(now: Instant) -> Topology {
+        let mut topo = Topology::new();
+        for e in loaded_events(&flows()) {
+            topo.reduce(&e, now);
+        }
+        topo
     }
 
     fn text(buf: &Buffer, area: Rect) -> String {
@@ -524,21 +536,27 @@ mod tests {
     #[test]
     fn draws_nodes_and_a_packet_in_flight() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
         let area = Rect::new(0, 0, 100, 20);
         let mut buf = Buffer::empty(area);
         let mut view = TopologyView::new();
         view.render(&topo, now + PACKET_TTL / 2, FxMode::Events, area, &mut buf);
         let out = text(&buf, area);
-        for label in ["crush", "JEVALON", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
+        for label in
+            ["crush", "JEVALON", "agent-guard", "model-route", "passthrough", "typesafe ● up", "ollama ● up", "●"]
+        {
             assert!(out.contains(label), "falta {label:?} en\n{out}");
         }
-        let boxes: Vec<Rect> =
-            [NodeId::Client("crush".into()), NodeId::Hub, NodeId::Engine("jev".into()), NodeId::Engine("laya".into())]
-                .iter()
-                .map(|id| view.node_area(id).expect("caja del nodo"))
-                .collect();
+        let boxes: Vec<Rect> = [
+            NodeId::Client("crush".into()),
+            NodeId::Hub,
+            NodeId::Backend("typesafe".into()),
+            NodeId::Backend("ollama".into()),
+        ]
+        .iter()
+        .map(|id| view.node_area(id).expect("caja del nodo"))
+        .collect();
         let packet_cells = (area.top()..area.bottom())
             .flat_map(|y| (area.left()..area.right()).map(move |x| (x, y)))
             .filter(|&(x, y)| {
@@ -553,7 +571,7 @@ mod tests {
     #[test]
     fn long_names_never_draw_outside_the_area() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", &"x".repeat(48)), now);
         let full = Rect::new(0, 0, 120, 30);
         let area = Rect::new(10, 5, 90, 16);
@@ -571,7 +589,7 @@ mod tests {
     #[test]
     fn packet_to_a_departed_client_does_not_panic() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "cron"), now);
         topo.tick(now + crate::topology::CLIENT_GONE);
         let area = Rect::new(0, 0, 100, 20);
@@ -582,7 +600,7 @@ mod tests {
     #[test]
     fn n_cycles_selection_in_layout_order() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
         let area = Rect::new(0, 0, 100, 20);
         let mut view = TopologyView::new();
@@ -599,10 +617,11 @@ mod tests {
     #[test]
     fn snapshot_with_traffic() {
         let t0 = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(t0);
+        let flows = flows();
         let mut rng = crate::fake::Rng::new(3);
         for (i, client) in ["crush", "vscode", "cli"].iter().enumerate() {
-            for (offset, e) in crate::fake::trace(&mut rng, &format!("t{i}"), client, None) {
+            for (offset, e) in crate::fake::trace(&mut rng, &format!("t{i}"), client, &flows, None) {
                 topo.reduce(&e, t0 + offset);
             }
         }
@@ -615,22 +634,22 @@ mod tests {
     #[test]
     fn idle_topology_draws_no_connection_handles() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
         let area = Rect::new(0, 0, 100, 20);
         let mut buf = Buffer::empty(area);
         TopologyView::new().render(&topo, now + PACKET_TTL * 2, FxMode::Events, area, &mut buf);
         let dots = text(&buf, area).matches('●').count();
-        assert_eq!(dots, ENGINES.len(), "solo deben quedar los ● de las etiquetas de los motores");
+        assert_eq!(dots, BACKENDS.len(), "solo deben quedar los ● de las etiquetas de los backends");
     }
 
     #[test]
     fn switch_shows_title_power_and_port_leds() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
-        let hook_call = EventKind::EngineRequest { engine: "jev".into(), hook: "jev-belay".into() };
-        topo.reduce(&Event { kind: hook_call, ..req("b", "crush") }, now);
+        let call = EventKind::BackendRequest { backend: "typesafe".into(), model: "m".into(), questions: 1 };
+        topo.reduce(&Event { kind: call, seq: 2, ..req("a", "crush") }, now);
         let area = Rect::new(0, 0, 100, 20);
         let mut buf = Buffer::empty(area);
         let mut view = TopologyView::new();
@@ -639,22 +658,22 @@ mod tests {
         for label in ["[ JEVALON ]", "PWR", "ACT", "[○]"] {
             assert!(out.contains(label), "falta {label:?} en\n{out}");
         }
-        let lit = HOOKS.iter().any(|h| {
-            let b = view.node_area(&NodeId::Hook((*h).into())).expect("caja del hook");
+        let lit = ["agent-guard", "model-route", "passthrough"].iter().any(|p| {
+            let b = view.node_area(&NodeId::Port((*p).into())).expect("caja del puerto");
             (b.left()..b.right()).any(|x| buf[(x, b.y)].symbol() == "●" && buf[(x, b.y)].fg == crate::theme::ALLOW)
         });
-        assert!(lit, "ningún [●] verde en un hook en\n{out}");
+        assert!(lit, "ningún [●] verde en un puerto en\n{out}");
     }
 
     #[test]
-    fn engines_are_drawn_as_dip_chips() {
+    fn backends_are_drawn_as_dip_chips() {
         let now = Instant::now();
-        let topo = Topology::new(&HOOKS, &ENGINES);
+        let topo = loaded_topo(now);
         let area = Rect::new(0, 0, 100, 20);
         let mut buf = Buffer::empty(area);
         let mut view = TopologyView::new();
         view.render(&topo, now, FxMode::Events, area, &mut buf);
-        let b = view.node_area(&NodeId::Engine("jev".into())).expect("caja del motor");
+        let b = view.node_area(&NodeId::Backend("typesafe".into())).expect("caja del backend");
         let out = text(&buf, b);
         for sym in ["┴", "┬", "◖"] {
             assert!(out.contains(sym), "falta {sym:?} en\n{out}");
@@ -664,7 +683,7 @@ mod tests {
     #[test]
     fn short_area_draws_flat_boxes() {
         let now = Instant::now();
-        let topo = Topology::new(&HOOKS, &ENGINES);
+        let topo = loaded_topo(now);
         let area = Rect::new(0, 0, 100, 12);
         let mut buf = Buffer::empty(area);
         TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
@@ -675,7 +694,7 @@ mod tests {
     #[test]
     fn full_fx_leaves_a_trail_behind_packets() {
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
         let area = Rect::new(0, 0, 100, 20);
         let at = now + PACKET_TTL / 2;
@@ -692,12 +711,12 @@ mod tests {
     fn click_selects_the_node_under_the_pointer() {
         use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
         let now = Instant::now();
-        let mut topo = Topology::new(&HOOKS, &ENGINES);
+        let mut topo = loaded_topo(now);
         topo.reduce(&req("a", "crush"), now);
         let area = Rect::new(0, 0, 100, 20);
         let mut view = TopologyView::new();
         view.render(&topo, now, FxMode::Events, area, &mut Buffer::empty(area));
-        let b = view.node_area(&NodeId::Hook("jev-belay".into())).expect("caja");
+        let b = view.node_area(&NodeId::Port("agent-guard".into())).expect("caja");
         let click = Msg::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: b.x + 1,
@@ -705,6 +724,6 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert!(view.handle(&click, area));
-        assert_eq!(view.selected(), Some(&NodeId::Hook("jev-belay".into())));
+        assert_eq!(view.selected(), Some(&NodeId::Port("agent-guard".into())));
     }
 }

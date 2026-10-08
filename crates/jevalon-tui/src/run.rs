@@ -49,7 +49,7 @@ fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Event>, fx: FxMode) 
         app.update(Msg::Tick(Instant::now()));
         loop {
             match rx.try_recv() {
-                Ok(e) => app.update(Msg::Event(e)),
+                Ok(e) => app.update(Msg::Event(Box::new(e))),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     app.mark_source_closed();

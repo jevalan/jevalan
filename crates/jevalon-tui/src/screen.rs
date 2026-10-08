@@ -1,13 +1,15 @@
 //! Contrato de pantalla y contexto compartido.
 
-use crate::fake;
 use crate::fx::FxMode;
 use crate::store::Store;
 use crate::topology::{Cue, Topology};
 use jevalon_events::Event;
+use jevalon_flow::Flow;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::layout::Rect;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Debug, Clone)]
@@ -16,7 +18,7 @@ pub enum Msg {
     Mouse(MouseEvent),
     Resize(u16, u16),
     Tick(Instant),
-    Event(Event),
+    Event(Box<Event>),
 }
 
 pub enum Nav {
@@ -34,6 +36,8 @@ pub struct KeyHint {
 pub struct Ctx {
     pub store: Store,
     pub topo: Topology,
+    /// Flujos conocidos por `FLOW_LOADED`, por nombre.
+    pub flows: BTreeMap<String, Arc<Flow>>,
     pub fx: FxMode,
     pub now: Instant,
     pub paused: bool,
@@ -47,8 +51,8 @@ impl Ctx {
     pub fn new(fx: FxMode, now: Instant) -> Self {
         Self {
             store: Store::new(),
-            // ponytail: hooks y motores fijos del generador; el daemon real los dará por config
-            topo: Topology::new(&fake::HOOKS, &fake::ENGINES),
+            topo: Topology::new(),
+            flows: BTreeMap::new(),
             fx,
             now,
             paused: false,

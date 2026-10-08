@@ -68,10 +68,10 @@ pub fn effect_for(cue: &Cue, mode: FxMode) -> Option<(FxKind, NodeId)> {
         return None;
     }
     match cue {
-        Cue::Denied(h) => Some((FxKind::Flash, NodeId::Hook(h.clone()))),
+        Cue::Denied(h) => Some((FxKind::Flash, NodeId::Port(h.clone()))),
         Cue::ClientJoined(c) => Some((FxKind::FadeIn, NodeId::Client(c.clone()))),
         Cue::ClientLeft(c) => Some((FxKind::FadeOut, NodeId::Client(c.clone()))),
-        Cue::EngineDown(e) => Some((FxKind::Blink, NodeId::Engine(e.clone()))),
+        Cue::BackendDown(e) => Some((FxKind::Blink, NodeId::Backend(e.clone()))),
         Cue::Error(_) => None,
     }
 }
@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(effect_for(&Cue::Denied("h".into()), FxMode::Off), None);
         assert_eq!(
             effect_for(&Cue::Denied("h".into()), FxMode::Events),
-            Some((FxKind::Flash, NodeId::Hook("h".into())))
+            Some((FxKind::Flash, NodeId::Port("h".into())))
         );
         assert_eq!(
             effect_for(&Cue::ClientJoined("c".into()), FxMode::Full),
@@ -194,8 +194,8 @@ mod tests {
             Some((FxKind::FadeOut, NodeId::Client("c".into())))
         );
         assert_eq!(
-            effect_for(&Cue::EngineDown("jev".into()), FxMode::Events),
-            Some((FxKind::Blink, NodeId::Engine("jev".into())))
+            effect_for(&Cue::BackendDown("jev".into()), FxMode::Events),
+            Some((FxKind::Blink, NodeId::Backend("jev".into())))
         );
         assert_eq!(effect_for(&Cue::Error("x".into()), FxMode::Full), None);
     }

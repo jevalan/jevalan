@@ -3,13 +3,15 @@
 use crate::fx::FxMode;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
-use jevalon_events::Event;
+use jevalon_events::{Event, EventKind};
+use jevalon_flow::Flow;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::layout::{Alignment, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub const MIN_WIDTH: u16 = 80;
@@ -69,9 +71,9 @@ impl App {
                         self.queued.pop_front();
                         self.ctx.store.note_dropped();
                     }
-                    self.queued.push_back(e.clone());
+                    self.queued.push_back((**e).clone());
                 } else {
-                    self.apply(e.clone());
+                    self.apply((**e).clone());
                 }
                 self.dirty = true;
                 return;
@@ -136,6 +138,22 @@ impl App {
         if self.ctx.store.ingest(e.clone(), now) {
             let cues = self.ctx.topo.reduce(&e, now);
             self.ctx.cues.extend(cues);
+            self.track_flows(&e.kind);
+        }
+    }
+
+    /// Mantiene `ctx.flows` con la estructura que llega en `FLOW_LOADED`; una definición ilegible se ignora.
+    fn track_flows(&mut self, kind: &EventKind) {
+        match kind {
+            EventKind::FlowLoaded { flow, definition, .. } => {
+                if let Ok(def) = serde_json::from_value::<Flow>(definition.clone()) {
+                    self.ctx.flows.insert(flow.clone(), Arc::new(def));
+                }
+            }
+            EventKind::FlowRemoved { flow } => {
+                self.ctx.flows.remove(flow);
+            }
+            _ => {}
         }
     }
 
@@ -188,7 +206,7 @@ fn draw_help(f: &mut Frame, area: Rect, keys: &[KeyHint]) {
 mod tests {
     use super::*;
     use crate::topology::Cue;
-    use jevalon_events::{EventKind, SCHEMA_VERSION};
+    use jevalon_events::{Endpoint, SCHEMA_VERSION};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyModifiers;
@@ -232,15 +250,32 @@ mod tests {
     }
 
     fn req(trace: &str) -> Msg {
-        Msg::Event(Event {
+        Msg::Event(Box::new(Event {
             v: SCHEMA_VERSION,
             id: trace.into(),
             ts: String::new(),
             trace_id: trace.into(),
             seq: 1,
             source: "test".into(),
-            kind: EventKind::RequestReceived { endpoint: "/".into(), client: "crush".into() },
-        })
+            kind: EventKind::RequestReceived {
+                client: "crush".into(),
+                endpoint: Endpoint::Decide,
+                flow: Some("agent-guard".into()),
+                backend: None,
+            },
+        }))
+    }
+
+    fn flow_event(trace: &str, kind: EventKind) -> Msg {
+        Msg::Event(Box::new(Event {
+            v: SCHEMA_VERSION,
+            id: trace.into(),
+            ts: String::new(),
+            trace_id: trace.into(),
+            seq: 1,
+            source: "test".into(),
+            kind,
+        }))
     }
 
     #[test]
@@ -292,6 +327,24 @@ mod tests {
         assert_eq!(a.ctx.cues, vec![Cue::ClientJoined("crush".into())]);
         a.update(Msg::Tick(a.ctx.now));
         assert!(a.ctx.cues.is_empty(), "los cues caducan con el tick");
+    }
+
+    #[test]
+    fn flow_events_update_the_known_flows() {
+        let (mut a, _) = app();
+        for e in crate::fake::loaded_events(&crate::fake::flows()) {
+            a.update(Msg::Event(Box::new(e)));
+        }
+        assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["agent-guard", "model-route"]);
+        assert_eq!(a.ctx.topo.ports(), ["agent-guard", "model-route", "passthrough"]);
+        let loaded = crate::fake::loaded_events(&crate::fake::flows());
+        a.update(Msg::Event(Box::new(loaded[0].clone())));
+        assert_eq!(a.ctx.flows.len(), 2, "un FLOW_LOADED repetido no duplica");
+        let bad = EventKind::FlowLoaded { flow: "rota".into(), nodes: 0, definition: serde_json::json!({"x": 1}) };
+        a.update(flow_event("flow:rota:1", bad));
+        assert!(!a.ctx.flows.contains_key("rota"), "una definición ilegible se ignora");
+        a.update(flow_event("r", EventKind::FlowRemoved { flow: "agent-guard".into() }));
+        assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["model-route"]);
     }
 
     #[test]

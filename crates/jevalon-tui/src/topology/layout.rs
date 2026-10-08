@@ -10,7 +10,7 @@ pub struct Placed {
 }
 
 const CLIENT_W: u16 = 14;
-const ENGINE_W: u16 = 14;
+const ENGINE_W: u16 = 20;
 const HOOK_MAX_W: u16 = 20;
 const HUB_X: u16 = CLIENT_W + 4;
 const HUB_H: u16 = 5;
@@ -57,7 +57,7 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     };
     out.push((NodeId::Hub, Placed { x: HUB_X, y: hub_y, w: hub_w, h: hub_h }));
 
-    let hooks = t.hooks();
+    let hooks = t.ports();
     let k = hooks.len() as u16;
     if k > 0 {
         let inner = if hardware_mode { hub_w.saturating_sub(2 + LED_PANEL_W) } else { hub_w.saturating_sub(2) };
@@ -70,17 +70,17 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
         };
         for (i, hook) in hooks.iter().enumerate() {
             let x = start + i as u16 * (hook_w + 2);
-            out.push((NodeId::Hook(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
+            out.push((NodeId::Port(hook.clone()), Placed { x, y: hub_y + 1, w: hook_w, h: BOX_H }));
         }
     }
 
-    let engines: Vec<&str> = t.engines().map(|(name, _)| name).collect();
+    let engines: Vec<&str> = t.backends().map(|(name, _)| name).collect();
     let m = engines.len() as u16;
     let engine_y = hub_y + hub_h + ENGINE_GAP;
     for (i, name) in engines.into_iter().enumerate() {
         let center = HUB_X + hub_w * (i as u16 + 1) / (m + 1);
         let x = center.saturating_sub(ENGINE_W / 2);
-        out.push((NodeId::Engine(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: engine_h }));
+        out.push((NodeId::Backend(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: engine_h }));
     }
 
     out
@@ -89,12 +89,26 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION};
     use std::time::{Duration, Instant};
 
     fn topo_with_clients(n: usize) -> Topology {
-        let mut t = Topology::new(&["is-malicious", "jev-skill-router", "jev-belay"], &["jev", "laya"]);
+        let mut t = Topology::new();
         let t0 = Instant::now();
+        for (flow, backend) in [("agent-guard", "typesafe"), ("model-route", "ollama")] {
+            let definition = serde_json::json!({ "nodes": { "n": { "backend": backend } } });
+            let kind = EventKind::FlowLoaded { flow: flow.into(), nodes: 1, definition };
+            let e = Event {
+                v: SCHEMA_VERSION,
+                id: "x".into(),
+                ts: String::new(),
+                trace_id: format!("flow:{flow}:1"),
+                seq: 1,
+                source: "test".into(),
+                kind,
+            };
+            t.reduce(&e, t0);
+        }
         for i in 0..n {
             let e = Event {
                 v: SCHEMA_VERSION,
@@ -103,7 +117,12 @@ mod tests {
                 trace_id: format!("t{i}"),
                 seq: 1,
                 source: "test".into(),
-                kind: EventKind::RequestReceived { endpoint: "/".into(), client: format!("client-{i}") },
+                kind: EventKind::RequestReceived {
+                    client: format!("client-{i}"),
+                    endpoint: Endpoint::Decide,
+                    flow: None,
+                    backend: None,
+                },
             };
             t.reduce(&e, t0 + Duration::from_millis(i as u64));
         }
@@ -139,19 +158,19 @@ mod tests {
         assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Client(_))).count(), 5);
         assert!(ids.contains(&&NodeId::Overflow));
         assert!(ids.contains(&&NodeId::Hub));
-        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Hook(_))).count(), 3);
-        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Engine(_))).count(), 2);
+        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Port(_))).count(), 3);
+        assert_eq!(ids.iter().filter(|n| matches!(n, NodeId::Backend(_))).count(), 2);
     }
 
     #[test]
-    fn hooks_sit_inside_the_hub_and_nothing_else_overlaps() {
+    fn ports_sit_inside_the_hub_and_nothing_else_overlaps() {
         let t = topo_with_clients(8);
         for (w, h) in [(80, 13), (120, 30)] {
             let placed = layout(&t, w, h);
             let hub = get(&placed, &NodeId::Hub);
             for (id, p) in &placed {
                 match id {
-                    NodeId::Hook(_) => {
+                    NodeId::Port(_) => {
                         assert!(p.x > hub.x && p.x + p.w < hub.x + hub.w && p.y > hub.y && p.y + p.h < hub.y + hub.h)
                     }
                     NodeId::Hub => {}
@@ -190,11 +209,11 @@ mod tests {
         assert_eq!(hub.h, SWITCH_H, "hub debe usar SWITCH_H en hardware mode");
 
         for (id, p) in &placed {
-            if matches!(id, NodeId::Engine(_)) {
+            if matches!(id, NodeId::Backend(_)) {
                 assert_eq!(p.h, CHIP_H, "motor debe usar CHIP_H en hardware mode");
                 assert!(p.y >= hub.y + hub.h, "motor no debe solapar con hub");
             }
-            if matches!(id, NodeId::Hook(_)) {
+            if matches!(id, NodeId::Port(_)) {
                 assert!(p.x >= hub.x + 1 + LED_PANEL_W, "hook debe estar después del LED panel");
             }
         }
@@ -208,7 +227,7 @@ mod tests {
         assert_eq!(hub.h, 5, "hub debe usar HUB_H en modo plano");
 
         for (id, p) in &placed {
-            if matches!(id, NodeId::Engine(_)) {
+            if matches!(id, NodeId::Backend(_)) {
                 assert_eq!(p.h, 3, "motor debe usar BOX_H en modo plano");
             }
         }

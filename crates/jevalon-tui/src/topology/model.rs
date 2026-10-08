@@ -11,16 +11,20 @@ pub enum NodeId {
     Client(String),
     Overflow,
     Hub,
-    Hook(String),
-    Engine(String),
+    Port(String),
+    Backend(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Puerto fijo del tráfico que no pasa por ningún flujo.
+pub const PASSTHROUGH: &str = "passthrough";
+/// Fallos consecutivos de un backend para darlo por caído.
+pub const DOWN_AFTER: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PacketStatus {
     Ok,
     Failed,
-    Denied,
-    Abstain,
+    Outcome(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +43,7 @@ pub enum ClientState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineState {
+pub enum BackendState {
     Up,
     Down,
 }
@@ -50,7 +54,7 @@ pub enum Cue {
     ClientJoined(String),
     ClientLeft(String),
     Denied(String),
-    EngineDown(String),
+    BackendDown(String),
     Error(String),
 }
 
@@ -61,34 +65,44 @@ pub fn progress(p: &Packet, now: Instant) -> f64 {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Topology {
-    pub(super) hooks: Vec<String>,
+    pub(super) ports: Vec<String>,
     /// Cliente → última actividad.
     pub(super) clients: BTreeMap<String, Instant>,
     pub(super) visible: Vec<String>,
-    pub(super) engines: BTreeMap<String, EngineState>,
-    /// Pares (hook, motor) vistos en algún ENGINE_REQUEST.
-    pub(super) engine_edges: BTreeSet<(String, String)>,
-    /// trace_id → cliente, para devolver la decisión a quien preguntó.
-    // ponytail: solo se limpia con DECISION_MADE; una traza sin decisión deja su entrada (acotar si llega el daemon real)
-    pub(super) trace_clients: HashMap<String, String>,
+    pub(super) backends: BTreeMap<String, BackendState>,
+    /// Fallos consecutivos por backend.
+    pub(super) failures: HashMap<String, u32>,
+    /// Pares (puerto, backend) vistos en algún BACKEND_REQUEST.
+    pub(super) port_backend_edges: BTreeSet<(String, String)>,
+    /// trace_id → (cliente, puerto), para devolver la decisión a quien preguntó.
+    // ponytail: solo se limpia al cerrar la traza; una traza sin cierre deja su entrada (acotar si llega el daemon real)
+    pub(super) trace_routes: HashMap<String, (String, String)>,
     pub(super) packets: Vec<Packet>,
 }
 
+impl Default for Topology {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Topology {
-    pub fn new(hooks: &[&str], engines: &[&str]) -> Self {
+    pub fn new() -> Self {
         Self {
-            hooks: hooks.iter().map(|h| h.to_string()).collect(),
+            ports: vec![PASSTHROUGH.to_string()],
             clients: BTreeMap::new(),
             visible: Vec::new(),
-            engines: engines.iter().map(|e| (e.to_string(), EngineState::Up)).collect(),
-            engine_edges: BTreeSet::new(),
-            trace_clients: HashMap::new(),
+            backends: BTreeMap::new(),
+            failures: HashMap::new(),
+            port_backend_edges: BTreeSet::new(),
+            trace_routes: HashMap::new(),
             packets: Vec::new(),
         }
     }
 
-    pub fn hooks(&self) -> &[String] {
-        &self.hooks
+    /// Puertos: los flujos por orden alfabético y `passthrough` al final.
+    pub fn ports(&self) -> &[String] {
+        &self.ports
     }
 
     /// Clientes visibles, de la actividad más reciente a la más antigua.
@@ -107,12 +121,12 @@ impl Topology {
         })
     }
 
-    pub fn engines(&self) -> impl Iterator<Item = (&str, EngineState)> {
-        self.engines.iter().map(|(n, s)| (n.as_str(), *s))
+    pub fn backends(&self) -> impl Iterator<Item = (&str, BackendState)> {
+        self.backends.iter().map(|(n, s)| (n.as_str(), *s))
     }
 
-    pub fn engine_edges(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.engine_edges.iter().map(|(h, e)| (h.as_str(), e.as_str()))
+    pub fn port_backend_edges(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.port_backend_edges.iter().map(|(p, b)| (p.as_str(), b.as_str()))
     }
 
     pub fn packets(&self) -> &[Packet] {
@@ -128,6 +142,14 @@ impl Topology {
         match id {
             NodeId::Client(name) if !self.visible.contains(name) => NodeId::Overflow,
             other => other.clone(),
+        }
+    }
+
+    /// Añade el puerto de un flujo si no estaba, conservando `passthrough` al final.
+    pub(super) fn add_port(&mut self, name: &str) {
+        if name != PASSTHROUGH && !self.ports.iter().any(|p| p == name) {
+            self.ports.push(name.to_string());
+            self.ports.sort_by(|a, b| (a == PASSTHROUGH).cmp(&(b == PASSTHROUGH)).then(a.cmp(b)));
         }
     }
 

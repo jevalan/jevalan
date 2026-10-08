@@ -1,12 +1,19 @@
 //! Generador de trazas ficticias: una parte pura y determinista, y otra con hilo.
 
-use jevalon_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
+use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION, new_event, rfc3339};
+use jevalon_flow::{Criteria, Flow, Next, NodeType, Reply, Run, parse};
+use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
-pub const HOOKS: [&str; 3] = ["is-malicious", "jev-skill-router", "jev-belay"];
-pub const ENGINES: [&str; 2] = ["jev", "laya"];
+/// Flujos de ejemplo del repositorio, embebidos.
+pub const FLOWS: [(&str, &str); 2] = [
+    ("agent-guard", include_str!("../../../flows/agent-guard.yaml")),
+    ("model-route", include_str!("../../../flows/model-route.yaml")),
+];
+pub const BACKENDS: [&str; 2] = ["typesafe", "ollama"];
+const DEFAULT_BACKEND: &str = "ollama";
 
 /// (cliente, peso, segundos activo, segundos callado); callado 0 = siempre activo.
 const RHYTHM: [(&str, u64, u64, u64); 8] = [
@@ -19,8 +26,6 @@ const RHYTHM: [(&str, u64, u64, u64); 8] = [
     ("notebook", 1, 35, 60),
     ("cron", 1, 15, 45),
 ];
-
-const ROUTES: [&str; 4] = ["code-edit", "search", "shell", "explain"];
 
 /// SplitMix64: determinista y sin dependencias.
 #[derive(Debug, Clone)]
@@ -54,8 +59,9 @@ impl Rng {
     }
 }
 
-pub fn engine_for(hook: &str) -> &'static str {
-    if hook == "is-malicious" { "jev" } else { "laya" }
+/// Los flujos embebidos, ya validados. Son del repositorio: si no validan, es un defecto de compilación.
+pub fn flows() -> Vec<Flow> {
+    FLOWS.iter().map(|(name, yaml)| parse(name, yaml, &BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")).collect()
 }
 
 /// Clientes activos en el segundo `elapsed` según su ritmo.
@@ -85,113 +91,205 @@ pub fn pick_client(rng: &mut Rng, elapsed: Duration) -> &'static str {
     active[0]
 }
 
-/// Motor caído en `elapsed`: jev de 90 a 100 s de cada 180 s; laya de 40 a 48 s de cada 150 s.
-pub fn down_engine(elapsed: Duration) -> Option<&'static str> {
+/// Backend caído en `elapsed`: typesafe de 90 a 100 s de cada 180 s; ollama de 40 a 48 s de cada 150 s.
+pub fn down_backend(elapsed: Duration) -> Option<&'static str> {
     let s = elapsed.as_secs();
     if (90..100).contains(&(s % 180)) {
-        Some("jev")
+        Some("typesafe")
     } else if (40..48).contains(&(s % 150)) {
-        Some("laya")
+        Some("ollama")
     } else {
         None
     }
 }
 
-/// Genera una traza completa; cada evento va con su desfase desde el inicio de la traza.
-pub fn trace(rng: &mut Rng, trace_id: &str, client: &str, down: Option<&str>) -> Vec<(Duration, Event)> {
-    let mut out = Vec::new();
-    let mut seq = 0u64;
-    let mut push = |t: u64, kind: EventKind| {
-        seq += 1;
-        out.push((
-            Duration::from_millis(t),
-            Event {
-                v: SCHEMA_VERSION,
-                id: format!("{trace_id}-{seq}"),
-                ts: String::new(),
-                trace_id: trace_id.to_string(),
-                seq,
-                source: "fake".into(),
-                kind,
-            },
-        ));
-    };
-
-    let mut t = 0u64;
-    push(t, EventKind::RequestReceived { endpoint: "/v1/decide".into(), client: client.into() });
-    let deny = rng.chance(0.10);
-    let mut final_verdict = Verdict::Allow;
-    let mut confidence = 0.0;
-    let mut route = None;
-    let mut stops_at = String::new();
-
-    for (i, hook) in HOOKS.iter().enumerate() {
-        t += rng.range(1, 5);
-        let started = t;
-        push(t, EventKind::HookStart { hook: (*hook).into(), input_digest: format!("{:016x}", rng.next_u64()) });
-
-        let mut verdict = Verdict::Allow;
-        if rng.chance(0.5) {
-            let engine = engine_for(hook);
-            t += 1;
-            push(t, EventKind::EngineRequest { engine: engine.into(), hook: (*hook).into() });
-            let ok = down != Some(engine) && !rng.chance(0.05);
-            let dur = if ok { rng.range(50, 700) } else { 800 };
-            t += dur;
-            push(
-                t,
-                EventKind::EngineResponse { engine: engine.into(), hook: (*hook).into(), ok, duration_ms: dur as i64 },
-            );
-            if !ok {
-                push(t, EventKind::Error { stage: (*hook).into(), message: format!("{engine}: timeout") });
-                verdict = Verdict::Abstain;
-            }
-        }
-
-        let score = if i == 0 && deny { 0.9 + rng.unit() * 0.09 } else { 0.6 + rng.unit() * 0.39 };
-        push(t, EventKind::ConfidenceScore { hook: (*hook).into(), score });
-        if i == 0 && deny {
-            verdict = Verdict::Deny;
-        }
-        if *hook == "jev-skill-router" {
-            let target = ROUTES[rng.range(0, ROUTES.len() as u64 - 1) as usize];
-            route = Some(target.to_string());
-            push(t, EventKind::Routed { target: target.into(), reason: "keyword".into() });
-        }
-        t += rng.range(1, 5);
-        push(t, EventKind::HookEnd { hook: (*hook).into(), verdict, duration_ms: (t - started) as i64 });
-
-        confidence = score;
-        if verdict == Verdict::Deny {
-            final_verdict = Verdict::Deny;
-            stops_at = (*hook).into();
-            break;
-        }
-        if i == HOOKS.len() - 1 && verdict == Verdict::Abstain {
-            final_verdict = Verdict::Abstain;
+/// La definición que viaja en `FLOW_LOADED`: jamás lleva las `instructions`.
+fn definition(flow: &Flow) -> Value {
+    let mut def = serde_json::to_value(flow).unwrap_or(Value::Null);
+    if let Some(nodes) = def.get_mut("nodes").and_then(Value::as_object_mut) {
+        for node in nodes.values_mut().filter_map(Value::as_object_mut) {
+            node.remove("instructions");
         }
     }
-
-    t += 1;
-    push(t, EventKind::DecisionMade { verdict: final_verdict, confidence, stops_at, route });
-    out
+    def
 }
 
-/// Fecha UTC en RFC3339 con precisión de segundos.
-pub fn rfc3339(t: SystemTime) -> String {
-    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // civil_from_days, de Howard Hinnant.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+/// Un `FLOW_LOADED` por flujo, como el que el daemon envía al abrirse una conexión.
+pub fn loaded_events(flows: &[Flow]) -> Vec<Event> {
+    flows
+        .iter()
+        .map(|f| {
+            let kind =
+                EventKind::FlowLoaded { flow: f.name.clone(), nodes: f.nodes.len() as u32, definition: definition(f) };
+            new_event(&format!("flow:{}:1", f.name), 1, "fake", kind)
+        })
+        .collect()
+}
+
+/// Latencia de un backend ficticio, en ms.
+fn latency(rng: &mut Rng, backend: &str) -> u64 {
+    if backend == "typesafe" { rng.range(80, 250) } else { rng.range(20, 120) }
+}
+
+/// Respuesta aleatoria pero determinista a la pregunta de un nodo.
+fn random_reply(rng: &mut Rng, flow: &Flow, node: &str) -> Reply {
+    let n = &flow.nodes[node];
+    let answer = match (n.ty, &n.criteria) {
+        (NodeType::Choice, Some(Criteria::Options(options))) => {
+            let i = rng.range(0, options.len() as u64 - 1) as usize;
+            json!(options.keys().nth(i))
+        }
+        (NodeType::Score, Some(Criteria::Levels(levels))) => json!(rng.unit() * (levels.len() - 1) as f64),
+        _ => json!(rng.unit()),
+    };
+    // Tres decimales bastan y viajan por JSON sin perder ni una cifra.
+    let round = |x: f64| (x * 1000.0).round() / 1000.0;
+    let answer = answer.as_f64().map_or(answer.clone(), |x| json!(round(x)));
+    Reply { answer, confidence: round(0.4 + 0.6 * rng.unit()) }
+}
+
+/// Acumula los eventos de una traza con su desfase y su `seq`.
+struct Out<'a> {
+    trace_id: &'a str,
+    events: Vec<(Duration, Event)>,
+}
+
+impl Out<'_> {
+    fn push(&mut self, t: u64, kind: EventKind) {
+        let seq = self.events.len() as u64 + 1;
+        let event = Event {
+            v: SCHEMA_VERSION,
+            id: format!("{}-{seq}", self.trace_id),
+            ts: String::new(),
+            trace_id: self.trace_id.to_string(),
+            seq,
+            source: "fake".into(),
+            kind,
+        };
+        self.events.push((Duration::from_millis(t), event));
+    }
+}
+
+/// Genera una traza completa; cada evento va con su desfase desde el inicio de la traza.
+/// El 85 % recorre un flujo con la misma secuencia de eventos que el daemon; el resto es passthrough.
+pub fn trace(
+    rng: &mut Rng,
+    trace_id: &str,
+    client: &str,
+    flows: &[Flow],
+    down: Option<&str>,
+) -> Vec<(Duration, Event)> {
+    let mut out = Out { trace_id, events: Vec::new() };
+    if rng.chance(0.85) && !flows.is_empty() {
+        let flow = &flows[rng.range(0, flows.len() as u64 - 1) as usize];
+        decide(&mut out, rng, client, flow, down);
+    } else {
+        passthrough(&mut out, rng, client, down);
+    }
+    out.events
+}
+
+fn decide(out: &mut Out, rng: &mut Rng, client: &str, flow: &Flow, down: Option<&str>) {
+    let name = flow.name.as_str();
+    let mut t = 0u64;
+    out.push(
+        t,
+        EventKind::RequestReceived {
+            client: client.into(),
+            endpoint: Endpoint::Decide,
+            flow: Some(name.into()),
+            backend: None,
+        },
+    );
+    let mut run = Run::new(flow);
+    loop {
+        match run.next() {
+            Next::Ask { node, backend, model, .. } => {
+                t += rng.range(1, 5);
+                out.push(
+                    t,
+                    EventKind::NodeStart {
+                        flow: name.into(),
+                        node: node.into(),
+                        node_type: flow.nodes[node].ty.as_str().into(),
+                        backend: backend.into(),
+                        model: model.into(),
+                    },
+                );
+                out.push(t, EventKind::BackendRequest { backend: backend.into(), model: model.into(), questions: 1 });
+                let ok = down != Some(backend) && !rng.chance(0.03);
+                let dur = if ok { latency(rng, backend) } else { 800 };
+                t += dur;
+                let status = if ok { 200 } else { 0 };
+                out.push(
+                    t,
+                    EventKind::BackendResponse {
+                        backend: backend.into(),
+                        ok,
+                        status,
+                        duration_ms: dur,
+                        input_tokens: None,
+                    },
+                );
+                let reply = if ok { Ok(random_reply(rng, flow, node)) } else { Err("timeout".to_string()) };
+                if let Some(step) = run.answer(reply, dur) {
+                    let end = EventKind::NodeEnd {
+                        flow: name.into(),
+                        node: node.into(),
+                        answer: step.answer.clone(),
+                        confidence: step.confidence.unwrap_or(0.0),
+                        port: step.port.clone(),
+                    };
+                    out.push(t, end);
+                }
+            }
+            Next::Outcome { outcome, .. } => {
+                t += 1;
+                let made = EventKind::DecisionMade {
+                    flow: name.into(),
+                    outcome: outcome.into(),
+                    path_len: run.path().len() as u32,
+                    duration_ms: t,
+                };
+                out.push(t, made);
+                return;
+            }
+            Next::Failed { node, error } => {
+                out.push(t, EventKind::Error { stage: "backend".into(), message: format!("{node}: {error}") });
+                return;
+            }
+        }
+    }
+}
+
+fn passthrough(out: &mut Out, rng: &mut Rng, client: &str, down: Option<&str>) {
+    let backend = BACKENDS[rng.range(0, BACKENDS.len() as u64 - 1) as usize];
+    let model = if backend == "typesafe" { "jev-latest" } else { "nimble" };
+    let mut t = 0u64;
+    let received = EventKind::RequestReceived {
+        client: client.into(),
+        endpoint: Endpoint::Systemone,
+        flow: None,
+        backend: Some(backend.into()),
+    };
+    out.push(t, received);
+    t += 1;
+    out.push(t, EventKind::BackendRequest { backend: backend.into(), model: model.into(), questions: 1 });
+    let ok = down != Some(backend) && !rng.chance(0.03);
+    let dur = if ok { latency(rng, backend) } else { 800 };
+    t += dur;
+    let status = if ok { 200 } else { 0 };
+    out.push(
+        t,
+        EventKind::BackendResponse { backend: backend.into(), ok, status, duration_ms: dur, input_tokens: None },
+    );
+    let done = EventKind::PassthroughDone {
+        backend: backend.into(),
+        model: model.into(),
+        status: if ok { 200 } else { 502 },
+        duration_ms: dur,
+    };
+    out.push(t, done);
 }
 
 /// Lanza un hilo que emite trazas ficticias a `rate` peticiones por segundo, cada
@@ -203,6 +301,12 @@ pub fn spawn(rate: f64, seed: u64) -> Receiver<Event> {
 }
 
 fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
+    let flows = flows();
+    for e in loaded_events(&flows) {
+        if tx.send(e).is_err() {
+            return;
+        }
+    }
     let mut rng = Rng::new(seed);
     let start = Instant::now();
     let mut next = start;
@@ -214,7 +318,7 @@ fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
             let elapsed = now - start;
             let client = pick_client(&mut rng, elapsed);
             n += 1;
-            for (offset, e) in trace(&mut rng, &format!("t{n:06}"), client, down_engine(elapsed)) {
+            for (offset, e) in trace(&mut rng, &format!("t{n:06}"), client, &flows, down_backend(elapsed)) {
                 pending.push((now + offset, e));
             }
             next += Duration::from_secs_f64((0.5 + rng.unit()) / rate);
@@ -242,74 +346,90 @@ mod tests {
     }
 
     #[test]
-    fn same_seed_same_trace() {
-        let a = trace(&mut Rng::new(42), "t1", "crush", None);
-        let b = trace(&mut Rng::new(42), "t1", "crush", None);
+    fn same_seed_same_events() {
+        let flows = flows();
+        let a = trace(&mut Rng::new(42), "t1", "crush", &flows, None);
+        let b = trace(&mut Rng::new(42), "t1", "crush", &flows, None);
         assert_eq!(a, b);
+        assert_eq!(loaded_events(&flows).len(), 2);
     }
 
     #[test]
-    fn traces_are_well_formed() {
-        for seed in 0..500 {
-            let tr = trace(&mut Rng::new(seed), "t", "crush", None);
+    fn decide_traces_end_in_decision_or_error() {
+        let flows = flows();
+        let (mut decides, mut passthroughs) = (0, 0);
+        for seed in 0..100 {
+            let tr = trace(&mut Rng::new(seed), "t", "crush", &flows, None);
             let k = kinds(&tr);
-            assert!(matches!(k[0], EventKind::RequestReceived { .. }), "seed {seed}");
-            assert!(matches!(k[k.len() - 1], EventKind::DecisionMade { .. }), "seed {seed}");
             for (i, (_, e)) in tr.iter().enumerate() {
                 assert_eq!(e.seq, i as u64 + 1, "seed {seed}");
                 assert_eq!(e.trace_id, "t");
             }
             assert!(tr.windows(2).all(|w| w[0].0 <= w[1].0), "seed {seed}: offsets");
-        }
-    }
-
-    #[test]
-    fn deny_stops_the_pipeline() {
-        let mut denies = 0;
-        for seed in 0..1000 {
-            let tr = trace(&mut Rng::new(seed), "t", "crush", None);
-            let k = kinds(&tr);
-            if let EventKind::DecisionMade { verdict: Verdict::Deny, stops_at, .. } = k[k.len() - 1] {
-                denies += 1;
-                assert_eq!(stops_at, "is-malicious");
-                let starts = k.iter().filter(|e| matches!(e, EventKind::HookStart { .. })).count();
-                assert_eq!(starts, 1, "seed {seed}");
-            }
-        }
-        assert!((50..=150).contains(&denies), "denies = {denies}");
-    }
-
-    #[test]
-    fn failed_engine_call_yields_error_and_abstain() {
-        let mut failures = 0;
-        for seed in 0..1000 {
-            let tr = trace(&mut Rng::new(seed), "t", "crush", None);
-            let k = kinds(&tr);
-            for (i, e) in k.iter().enumerate() {
-                if let EventKind::EngineResponse { ok: false, hook, .. } = e {
-                    failures += 1;
-                    assert!(matches!(k[i + 1], EventKind::Error { stage, .. } if stage == hook));
-                    let end = k[i..].iter().find_map(|e| match e {
-                        EventKind::HookEnd { hook: h, verdict, .. } if h == hook => Some(*verdict),
-                        _ => None,
-                    });
-                    assert!(matches!(end, Some(Verdict::Abstain | Verdict::Deny)), "seed {seed}");
+            match k[0] {
+                EventKind::RequestReceived { endpoint: Endpoint::Decide, .. } => {
+                    decides += 1;
+                    assert!(
+                        matches!(k[k.len() - 1], EventKind::DecisionMade { .. } | EventKind::Error { .. }),
+                        "seed {seed}"
+                    );
+                    // Cada NODE_START va seguido de su NODE_END antes del siguiente NODE_START.
+                    let mut open = false;
+                    for e in &k {
+                        match e {
+                            EventKind::NodeStart { .. } => {
+                                assert!(!open, "seed {seed}: NODE_START sin cerrar");
+                                open = true;
+                            }
+                            EventKind::NodeEnd { .. } => {
+                                assert!(open, "seed {seed}: NODE_END sin NODE_START");
+                                open = false;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert!(!open, "seed {seed}: NODE_START sin NODE_END");
                 }
+                EventKind::RequestReceived { endpoint: Endpoint::Systemone, backend: Some(_), .. } => {
+                    passthroughs += 1;
+                    assert!(matches!(k[k.len() - 1], EventKind::PassthroughDone { .. }), "seed {seed}");
+                }
+                other => panic!("seed {seed}: primer evento inesperado {other:?}"),
             }
         }
-        assert!(failures > 0);
+        assert!(decides > 60 && passthroughs > 3, "decides = {decides}, passthroughs = {passthroughs}");
     }
 
     #[test]
-    fn down_engine_always_fails() {
+    fn down_backend_always_fails() {
+        let flows = flows();
+        let mut seen = 0;
         for seed in 0..200 {
-            let tr = trace(&mut Rng::new(seed), "t", "crush", Some("laya"));
-            for (_, e) in &tr {
-                if let EventKind::EngineResponse { engine, ok, .. } = &e.kind
-                    && engine == "laya"
+            for (_, e) in trace(&mut Rng::new(seed), "t", "crush", &flows, Some("ollama")) {
+                if let EventKind::BackendResponse { backend, ok, .. } = &e.kind
+                    && backend == "ollama"
                 {
+                    seen += 1;
                     assert!(!ok, "seed {seed}");
                 }
+            }
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn fake_events_round_trip_as_json() {
+        let flows = flows();
+        let mut events = loaded_events(&flows);
+        for seed in 0..50 {
+            events.extend(trace(&mut Rng::new(seed), "t", "crush", &flows, None).into_iter().map(|(_, e)| e));
+        }
+        for e in events {
+            let text = serde_json::to_string(&e).unwrap();
+            assert!(!text.contains("instructions"), "los eventos no llevan instrucciones");
+            assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), e);
+            if let EventKind::FlowLoaded { definition, .. } = e.kind {
+                serde_json::from_value::<Flow>(definition).expect("la definición se lee como flujo");
             }
         }
     }
@@ -340,17 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn engines_go_down_on_schedule() {
-        assert_eq!(down_engine(Duration::from_secs(95)), Some("jev"));
-        assert_eq!(down_engine(Duration::from_secs(44)), Some("laya"));
-        assert_eq!(down_engine(Duration::from_secs(10)), None);
-    }
-
-    #[test]
-    fn rfc3339_formats_utc() {
-        assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00Z");
-        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(1_778_414_400)), "2026-05-10T12:00:00Z");
-        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(951_868_799)), "2000-02-29T23:59:59Z");
+    fn backends_go_down_on_schedule() {
+        assert_eq!(down_backend(Duration::from_secs(95)), Some("typesafe"));
+        assert_eq!(down_backend(Duration::from_secs(44)), Some("ollama"));
+        assert_eq!(down_backend(Duration::from_secs(10)), None);
     }
 
     #[test]
@@ -359,9 +472,10 @@ mod tests {
         let mut last_seq = std::collections::HashMap::new();
         for _ in 0..40 {
             let e = rx.recv_timeout(Duration::from_secs(5)).expect("el generador emite");
-            assert!(e.ts.ends_with('Z'));
+            assert!(e.ts.ends_with('Z') || e.id.starts_with("flow:"));
             let prev = last_seq.insert(e.trace_id.clone(), e.seq).unwrap_or(0);
             assert_eq!(e.seq, prev + 1, "{} llega en orden", e.trace_id);
         }
+        assert!(last_seq.keys().any(|k| k.starts_with("flow:agent-guard")));
     }
 }
