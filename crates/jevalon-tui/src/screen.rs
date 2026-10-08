@@ -19,6 +19,23 @@ pub enum Msg {
     Resize(u16, u16),
     Tick(Instant),
     Event(Box<Event>),
+    Status(SourceStatus),
+}
+
+/// Lo que una fuente de eventos entrega a la TUI.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // viaja por el canal tal cual, sin acumularse
+pub enum Feed {
+    Event(Event),
+    Status(SourceStatus),
+}
+
+/// Estado de la conexión con una fuente en vivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceStatus {
+    Connecting,
+    Connected,
+    Disconnected(String),
 }
 
 pub enum Nav {
@@ -43,6 +60,8 @@ pub struct Ctx {
     pub paused: bool,
     pub source: &'static str,
     pub source_closed: bool,
+    /// Estado de la conexión; `None` con la fuente ficticia.
+    pub source_status: Option<SourceStatus>,
     /// Cues del último tick; caducan al terminar el tick.
     pub cues: Vec<Cue>,
 }
@@ -58,6 +77,7 @@ impl Ctx {
             paused: false,
             source: "fake",
             source_closed: false,
+            source_status: None,
             cues: Vec::new(),
         }
     }

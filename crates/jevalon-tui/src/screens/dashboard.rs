@@ -1,7 +1,7 @@
 //! Pantalla principal: topología, métricas y feed de decisiones.
 
 use crate::fx::FxState;
-use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
+use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen, SourceStatus};
 use crate::screens::trace::TraceScreen;
 use crate::theme;
 use crate::widgets::topology::TopologyView;
@@ -57,10 +57,16 @@ impl Default for Dashboard {
 
 /// Cabecera: fuente, ritmo, modo de efectos y avisos.
 pub fn header(ctx: &Ctx) -> Line<'static> {
+    let link = match &ctx.source_status {
+        None => String::new(),
+        Some(SourceStatus::Connecting) => " · conectando…".into(),
+        Some(SourceStatus::Connected) => " · conectado".into(),
+        Some(SourceStatus::Disconnected(why)) => format!(" · sin conexión: {why} (reintentando)"),
+    };
     let mut spans = vec![
         Span::styled("jevalon", theme::title()),
         Span::styled(
-            format!(" · {} · {:.1} req/s · fx:{}", ctx.source, ctx.store.rate(ctx.now), ctx.fx),
+            format!(" · {}{link} · {:.1} req/s · fx:{}", ctx.source, ctx.store.rate(ctx.now), ctx.fx),
             theme::text(),
         ),
     ];

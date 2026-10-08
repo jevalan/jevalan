@@ -5,10 +5,10 @@ fn jevalon(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn tui_without_a_source_exits_with_2() {
-    let out = jevalon(&["tui"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--fake"));
+fn tui_help_lists_the_live_source_options() {
+    let out = jevalon(&["tui", "--help"]);
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(help.contains("--url") && help.contains("--token"), "{help}");
 }
 
 #[test]

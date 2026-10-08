@@ -16,9 +16,15 @@ struct Cli {
 enum Cmd {
     /// Dashboard de terminal.
     Tui {
-        /// Alimenta la TUI con trazas ficticias (por ahora, la única fuente).
+        /// Alimenta la TUI con trazas ficticias en vez de conectarse al daemon.
         #[arg(long)]
         fake: bool,
+        /// WebSocket de eventos del daemon.
+        #[arg(long, default_value = "ws://127.0.0.1:8080/events")]
+        url: String,
+        /// Token del daemon, si exige autenticación.
+        #[arg(long, env = "JEVALON_TOKEN")]
+        token: Option<String>,
         /// Efectos visuales: off, events o full.
         #[arg(long, env = "JEVALON_FX", default_value = "events")]
         fx: FxMode,
@@ -39,19 +45,20 @@ enum Cmd {
 
 fn main() -> ExitCode {
     match Cli::parse().cmd {
-        Cmd::Tui { fake, fx, fake_rate, fake_seed } => tui(fake, fx, fake_rate, fake_seed),
+        Cmd::Tui { fake, url, token, fx, fake_rate, fake_seed } => tui(fake, url, token, fx, fake_rate, fake_seed),
         Cmd::Serve { config } => serve(config),
     }
 }
 
-fn tui(fake: bool, fx: FxMode, fake_rate: f64, fake_seed: Option<u64>) -> ExitCode {
-    if !fake {
-        eprintln!("por ahora la única fuente es --fake");
-        return ExitCode::from(2);
-    }
-    let seed =
-        fake_seed.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
-    match jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx) {
+fn tui(fake: bool, url: String, token: Option<String>, fx: FxMode, fake_rate: f64, fake_seed: Option<u64>) -> ExitCode {
+    let result = if fake {
+        let seed = fake_seed
+            .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
+        jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx, "fake")
+    } else {
+        jevalon_tui::run::run(jevalon_tui::live::spawn(url, token), fx, "live")
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

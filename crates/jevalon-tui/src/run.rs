@@ -2,9 +2,8 @@
 
 use crate::app::App;
 use crate::fx::FxMode;
-use crate::screen::Msg;
+use crate::screen::{Feed, Msg};
 use crate::screens::dashboard::Dashboard;
-use jevalon_events::Event;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
 use ratatui::crossterm::execute;
@@ -12,7 +11,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-pub fn run(rx: Receiver<Event>, fx: FxMode) -> io::Result<()> {
+pub fn run(rx: Receiver<Feed>, fx: FxMode, source: &'static str) -> io::Result<()> {
     // ratatui::init encadena este hook: primero restaura el terminal y después suelta el ratón.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -21,14 +20,15 @@ pub fn run(rx: Receiver<Event>, fx: FxMode) -> io::Result<()> {
     }));
     let mut terminal = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture)?;
-    let result = event_loop(&mut terminal, &rx, fx);
+    let result = event_loop(&mut terminal, &rx, fx, source);
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
 
-fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Event>, fx: FxMode) -> io::Result<()> {
+fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Feed>, fx: FxMode, source: &'static str) -> io::Result<()> {
     let mut app = App::new(Box::new(Dashboard::new()), fx, Instant::now());
+    app.ctx.source = source;
     loop {
         if app.needs_redraw() {
             terminal.draw(|f| app.draw(f))?;
@@ -49,7 +49,8 @@ fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Event>, fx: FxMode) 
         app.update(Msg::Tick(Instant::now()));
         loop {
             match rx.try_recv() {
-                Ok(e) => app.update(Msg::Event(Box::new(e))),
+                Ok(Feed::Event(e)) => app.update(Msg::Event(Box::new(e))),
+                Ok(Feed::Status(s)) => app.update(Msg::Status(s)),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     app.mark_source_closed();

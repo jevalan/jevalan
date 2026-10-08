@@ -78,6 +78,11 @@ impl App {
                 self.dirty = true;
                 return;
             }
+            Msg::Status(status) => {
+                self.ctx.source_status = Some(status.clone());
+                self.dirty = true;
+                return;
+            }
             Msg::Tick(now) => {
                 self.ctx.now = *now;
                 let cues = self.ctx.topo.tick(*now);
@@ -205,6 +210,7 @@ fn draw_help(f: &mut Frame, area: Rect, keys: &[KeyHint]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen::SourceStatus;
     use crate::topology::Cue;
     use jevalon_events::{Endpoint, SCHEMA_VERSION};
     use ratatui::Terminal;
@@ -345,6 +351,31 @@ mod tests {
         assert!(!a.ctx.flows.contains_key("rota"), "una definición ilegible se ignora");
         a.update(flow_event("r", EventKind::FlowRemoved { flow: "agent-guard".into() }));
         assert_eq!(a.ctx.flows.keys().collect::<Vec<_>>(), ["model-route"]);
+    }
+
+    #[test]
+    fn replayed_flow_loaded_is_ignored() {
+        let (mut a, _) = app();
+        let loaded = crate::fake::loaded_events(&crate::fake::flows());
+        let first =
+            loaded.iter().find(|e| matches!(&e.kind, EventKind::FlowLoaded { flow, .. } if flow == "agent-guard"));
+        let first = first.unwrap().clone();
+        a.update(Msg::Event(Box::new(first.clone())));
+        a.update(Msg::Event(Box::new(first)));
+        assert_eq!(a.ctx.flows.len(), 1);
+        assert_eq!(a.ctx.topo.ports(), ["agent-guard", "passthrough"]);
+    }
+
+    #[test]
+    fn status_updates_the_header() {
+        let (mut a, _) = app();
+        assert_eq!(a.ctx.source_status, None);
+        a.update(Msg::Status(SourceStatus::Connected));
+        assert_eq!(a.ctx.source_status, Some(SourceStatus::Connected));
+        a.update(Msg::Status(SourceStatus::Disconnected("cerrado".into())));
+        let text: String =
+            crate::screens::dashboard::header(&a.ctx).spans.iter().map(|s| s.content.to_string()).collect();
+        assert!(text.contains("sin conexión: cerrado (reintentando)"), "{text}");
     }
 
     #[test]

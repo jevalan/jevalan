@@ -1,5 +1,6 @@
 //! Generador de trazas ficticias: una parte pura y determinista, y otra con hilo.
 
+use crate::screen::Feed;
 use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION, new_event, rfc3339};
 use jevalon_flow::{Criteria, Flow, Next, NodeType, Reply, Run, parse};
 use serde_json::{Value, json};
@@ -294,16 +295,16 @@ fn passthrough(out: &mut Out, rng: &mut Rng, client: &str, down: Option<&str>) {
 
 /// Lanza un hilo que emite trazas ficticias a `rate` peticiones por segundo, cada
 /// evento en su momento. El hilo termina cuando se suelta el `Receiver`.
-pub fn spawn(rate: f64, seed: u64) -> Receiver<Event> {
+pub fn spawn(rate: f64, seed: u64) -> Receiver<Feed> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || emit(tx, rate.max(0.1), seed));
     rx
 }
 
-fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
+fn emit(tx: Sender<Feed>, rate: f64, seed: u64) {
     let flows = flows();
     for e in loaded_events(&flows) {
-        if tx.send(e).is_err() {
+        if tx.send(Feed::Event(e)).is_err() {
             return;
         }
     }
@@ -328,7 +329,7 @@ fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
         due.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.seq.cmp(&b.1.seq)));
         for (_, mut e) in due {
             e.ts = rfc3339(SystemTime::now());
-            if tx.send(e).is_err() {
+            if tx.send(Feed::Event(e)).is_err() {
                 return;
             }
         }
@@ -471,7 +472,9 @@ mod tests {
         let rx = spawn(50.0, 1);
         let mut last_seq = std::collections::HashMap::new();
         for _ in 0..40 {
-            let e = rx.recv_timeout(Duration::from_secs(5)).expect("el generador emite");
+            let Feed::Event(e) = rx.recv_timeout(Duration::from_secs(5)).expect("el generador emite") else {
+                panic!("el generador solo emite eventos");
+            };
             assert!(e.ts.ends_with('Z') || e.id.starts_with("flow:"));
             let prev = last_seq.insert(e.trace_id.clone(), e.seq).unwrap_or(0);
             assert_eq!(e.seq, prev + 1, "{} llega en orden", e.trace_id);

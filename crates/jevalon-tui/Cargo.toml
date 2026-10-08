@@ -11,6 +11,7 @@ tachyonfx = "0.25"
 jevalon-events.workspace = true
 jevalon-flow = { path = "../jevalon-flow" }
 serde_json.workspace = true
+tungstenite = "0.27"
 
 [dev-dependencies]
 insta = "1"
