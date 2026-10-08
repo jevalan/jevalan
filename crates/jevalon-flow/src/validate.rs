@@ -18,6 +18,7 @@ pub struct Flow {
 pub struct Node {
     #[serde(rename = "type")]
     pub ty: NodeType,
+    #[serde(default)]
     pub instructions: String,
     pub criteria: Option<Criteria>,
     pub threshold: f64,
@@ -403,5 +404,17 @@ outputs:
         let f = ok(BASE);
         let back: Flow = serde_json::from_value(serde_json::to_value(&f).unwrap()).unwrap();
         assert_eq!(back, f);
+    }
+
+    #[test]
+    fn definition_without_instructions_deserializes() {
+        let f = ok(BASE);
+        let mut json = serde_json::to_value(&f).unwrap();
+        for node in json["nodes"].as_object_mut().unwrap().values_mut() {
+            node.as_object_mut().unwrap().remove("instructions");
+        }
+        let back: Flow = serde_json::from_value(json).unwrap();
+        assert!(back.nodes.values().all(|n| n.instructions.is_empty()));
+        assert_eq!(back.start, f.start);
     }
 }
