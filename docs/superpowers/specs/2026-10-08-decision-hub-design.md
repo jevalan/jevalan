@@ -26,7 +26,7 @@ Es la fase A de la hoja de ruta; después vienen el laboratorio (C: fixtures, re
 - Separar decisión y efecto: el hub no ejecuta herramientas ni despierta agentes.
 - Límites explícitos: el plazo pedido nunca se amplía.
 - `abstain` y `error` nunca se convierten en permiso: no llevan `decision`.
-- Estándares en vez de gramáticas propias: **JSON Schema 2020-12** (esquemas), **JSON Pointer RFC 6901** (referencias, vía `serde_json::Value::pointer`), **CEL** (condiciones, crate `cel-interpreter`; verificado que compila con Rust 1.89).
+- Estándares en vez de gramáticas propias: **JSON Schema 2020-12** (esquemas), **JSON Pointer RFC 6901** (referencias, vía `serde_json::Value::pointer`), **CEL** (condiciones, crate `cel` 0.15; verificado con Rust 1.89. Se descartó `cel-interpreter` 0.10 porque entra en pánico al compilar expresiones mal formadas).
 
 ## 3. Registro de capacidades
 
