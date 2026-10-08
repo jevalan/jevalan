@@ -3,6 +3,7 @@ package screen
 import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
+	"time"
 
 	"github.com/jevalon/jevalon/internal/daemon"
 	"github.com/jevalon/jevalon/internal/store"
@@ -32,3 +33,12 @@ type Screen interface {
 	View(width, height int) string
 	Keys() []key.Binding
 }
+
+type StoreChangedMsg struct{}
+type TickMsg struct{}
+type DaemonStatusMsg struct {
+	Addr string
+	Up   bool
+}
+
+const Frame = 33 * time.Millisecond

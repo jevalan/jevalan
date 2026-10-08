@@ -52,6 +52,20 @@ func TestRouterCyclesScreens(t *testing.T) {
 	}
 }
 
+func TestNavigationRefreshesNewScreen(t *testing.T) {
+	first, second := &fakeScreen{id: "first"}, &fakeScreen{id: "second"}
+	a := newApp(first, second)
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyTab})
+	if cmd == nil {
+		t.Fatal("navigation should schedule a screen refresh")
+	}
+	msg := cmd()
+	a.Update(msg)
+	if _, ok := second.last.(StoreChangedMsg); !ok {
+		t.Fatalf("new screen received %T, want StoreChangedMsg", second.last)
+	}
+}
+
 func TestDirectNavigationByNumber(t *testing.T) {
 	a := newApp(&fakeScreen{id: "a"}, &fakeScreen{id: "b"})
 	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
@@ -64,7 +78,7 @@ func TestHelpIncludesGlobalAndScreenKeys(t *testing.T) {
 	scr := &fakeScreen{id: "a", keys: []key.Binding{key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "limpiar"))}}
 	a := newApp(scr)
 	view := a.View()
-	if !contains(view, "limpiar") || !contains(view, "salir") {
+	if !contains(view, "limpiar") || !contains(view, "pantalla siguiente") || !contains(view, "salir") {
 		t.Fatalf("help missing keys:\n%s", view)
 	}
 }
@@ -83,9 +97,9 @@ type fakeHandle struct {
 	stops int
 }
 
-func (f *fakeHandle) Addr() string                         { return f.addr }
-func (f *fakeHandle) Stop()                                { f.stops++ }
-func (f *fakeHandle) Reload(_ config.Config) error         { return nil }
+func (f *fakeHandle) Addr() string                 { return f.addr }
+func (f *fakeHandle) Stop()                        { f.stops++ }
+func (f *fakeHandle) Reload(_ config.Config) error { return nil }
 
 func TestContextStartsAndStopsDaemon(t *testing.T) {
 	st := store.New(10)
