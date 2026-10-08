@@ -115,6 +115,17 @@ pub enum EventKind {
         provider: String,
         /// `flow`, `exec` o `http`.
         provider_type: String,
+        /// Flujo que sirve la capacidad, si el proveedor es un flujo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flow: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        description: String,
+        /// Claves de primer nivel de `properties` del esquema de entrada, ordenadas.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        input_fields: Vec<String>,
+        /// Ídem para el esquema de decisión.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        decision_fields: Vec<String>,
     },
     CapabilityInvalid {
         capability: String,

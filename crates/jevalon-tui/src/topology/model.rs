@@ -37,8 +37,11 @@ pub struct CapabilityInfo {
     pub provider: String,
     /// `flow`, `exec` o `http`.
     pub kind: String,
-    /// Flujo que la sirve, aprendido del tráfico (el evento de carga no lo dice).
+    /// Flujo que la sirve: lo anuncia el evento de carga; si faltara, se aprende del tráfico.
     pub flow: Option<String>,
+    pub description: String,
+    pub input_fields: Vec<String>,
+    pub decision_fields: Vec<String>,
 }
 
 /// Camino de una traza abierta: quién preguntó, por qué puerto entró y si es del hub.

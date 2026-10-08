@@ -151,6 +151,20 @@ fn loaded_event(name: &str, version: u64, cap: &Capability) -> Event {
         version: cap.version.clone(),
         provider: cap.provider_id.clone(),
         provider_type: cap.provider.kind().into(),
+        flow: match &cap.provider {
+            Provider::Flow { flow } => Some(flow.clone()),
+            _ => None,
+        },
+        description: cap.description.clone(),
+        input_fields: fields(&cap.input_schema),
+        decision_fields: fields(&cap.decision_schema),
     };
     new_event(&format!("capability:{name}:{version}"), 1, SOURCE, kind)
+}
+
+/// Claves de primer nivel de `properties`, ordenadas; vacío si el esquema no las declara.
+fn fields(schema: &serde_json::Value) -> Vec<String> {
+    let mut keys: Vec<String> = schema["properties"].as_object().map_or_else(Vec::new, |p| p.keys().cloned().collect());
+    keys.sort();
+    keys
 }

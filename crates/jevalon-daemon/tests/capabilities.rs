@@ -104,7 +104,19 @@ async fn capability_files_load_and_replay_on_connect() {
         (risk["payload"]["capability"].as_str(), risk["payload"]["provider_type"].as_str()),
         (Some("tool.risk"), Some("exec"))
     );
+    let list =
+        |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|f| f.as_str().unwrap().into()).collect() };
+    assert_eq!(wake["payload"]["flow"], "agent-wakeup");
+    assert!(risk["payload"].get("flow").is_none());
+    assert!(wake["payload"]["description"].as_str().unwrap().contains("despertar"));
+    assert_eq!(
+        list(&wake["payload"]["input_fields"]),
+        ["event", "from_user", "max_skips", "observation", "skipped", "waiting_for"]
+    );
+    assert_eq!(list(&wake["payload"]["decision_fields"]), ["probability", "reason", "wake"]);
+    assert_eq!(list(&risk["payload"]["decision_fields"]), ["probabilities", "reason", "source", "verdict"]);
     let text = serde_json::to_string(&events).unwrap();
+    assert!(!text.contains("command") && !text.contains("http://"), "{text}");
     assert!(!text.contains("toolgate\",\"decide") && !text.contains("TYPESAFE_API_KEY"), "{text}");
     assert_eq!(daemon.listing().await["capabilities"].as_object().unwrap().len(), 2);
 }

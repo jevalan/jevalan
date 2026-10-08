@@ -20,6 +20,22 @@ const WAKEUP_FLOW: (&str, &str) = ("agent-wakeup", include_str!("../../../flows/
 /// (capacidad, versión, id del proveedor, tipo del proveedor) de las capacidades de ejemplo.
 pub const CAPABILITIES: [(&str, &str, &str, &str); 2] =
     [("agent.wakeup", "1", "jevalon-flow", "flow"), ("tool.risk", "1", "toolgate", "exec")];
+/// (flujo, descripción, campos de entrada, campos de decisión) de cada capacidad de `CAPABILITIES`, en el mismo orden.
+type Detail = (Option<&'static str>, &'static str, &'static [&'static str], &'static [&'static str]);
+const DETAILS: [Detail; 2] = [
+    (
+        Some("agent-wakeup"),
+        "¿Merece la pena despertar a un agente dormido?",
+        &["event", "from_user", "max_skips", "observation", "skipped", "waiting_for"],
+        &["probability", "reason", "wake"],
+    ),
+    (
+        None,
+        "Riesgo de una llamada a herramienta",
+        &["cwd", "session_id", "tool_input", "tool_name", "tool_use_id"],
+        &["probabilities", "reason", "source", "verdict"],
+    ),
+];
 /// Fracción de las trazas que pasan por el hub.
 const HUB_SHARE: f64 = 0.3;
 
@@ -81,12 +97,18 @@ pub fn wakeup_flow() -> Flow {
 pub fn capability_events() -> Vec<Event> {
     CAPABILITIES
         .iter()
-        .map(|(name, version, provider, provider_type)| {
+        .zip(DETAILS)
+        .map(|((name, version, provider, provider_type), (flow, description, input, decision))| {
+            let owned = |fields: &[&str]| fields.iter().map(|f| (*f).to_string()).collect();
             let kind = EventKind::CapabilityLoaded {
                 capability: (*name).into(),
                 version: (*version).into(),
                 provider: (*provider).into(),
                 provider_type: (*provider_type).into(),
+                flow: flow.map(Into::into),
+                description: description.into(),
+                input_fields: owned(input),
+                decision_fields: owned(decision),
             };
             new_event(&format!("capability:{name}:1"), 1, "fake", kind)
         })

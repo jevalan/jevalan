@@ -430,6 +430,10 @@ mod tests {
             version: "1".into(),
             provider: provider.into(),
             provider_type: kind.into(),
+            flow: None,
+            description: String::new(),
+            input_fields: vec![],
+            decision_fields: vec![],
         };
         flow_event(&format!("capability:{name}:1"), kind)
     }
@@ -451,6 +455,10 @@ mod tests {
             version: "2".into(),
             provider: "toolgate".into(),
             provider_type: "exec".into(),
+            flow: None,
+            description: String::new(),
+            input_fields: vec![],
+            decision_fields: vec![],
         };
         a.update(flow_event("capability:tool.risk:1", kind));
         assert_eq!(a.ctx.topo.capability("tool.risk").map(|c| c.version.as_str()), Some("2"));

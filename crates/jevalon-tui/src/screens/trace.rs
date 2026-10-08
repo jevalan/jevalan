@@ -69,7 +69,7 @@ pub fn detail(kind: &EventKind) -> String {
             let code = code.as_deref().map_or_else(String::new, |c| format!(" {c}"));
             format!("{status}{code} · {elapsed_ms} ms")
         }
-        EventKind::CapabilityLoaded { capability, version, provider, provider_type } => {
+        EventKind::CapabilityLoaded { capability, version, provider, provider_type, .. } => {
             format!("{capability} v{version} ({provider_type}: {provider})")
         }
         EventKind::CapabilityInvalid { capability, reason } => format!("{capability}: {reason}"),

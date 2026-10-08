@@ -84,9 +84,28 @@ impl Topology {
                 }
                 self.finish(e, status, now);
             }
-            EventKind::CapabilityLoaded { capability, version, provider, provider_type } => {
+            EventKind::CapabilityLoaded {
+                capability,
+                version,
+                provider,
+                provider_type,
+                flow,
+                description,
+                input_fields,
+                decision_fields,
+            } => {
                 if provider_type != "flow" {
                     self.ensure_backend(provider);
+                }
+                // El flujo anunciado manda; solo sin él se conserva lo aprendido del tráfico.
+                match flow {
+                    Some(f) => {
+                        self.served.insert(capability.clone(), f.clone());
+                    }
+                    None if provider_type != "flow" => {
+                        self.served.remove(capability);
+                    }
+                    None => {}
                 }
                 let flow = self.served.get(capability).cloned();
                 let info = CapabilityInfo {
@@ -94,6 +113,9 @@ impl Topology {
                     provider: provider.clone(),
                     kind: provider_type.clone(),
                     flow,
+                    description: description.clone(),
+                    input_fields: input_fields.clone(),
+                    decision_fields: decision_fields.clone(),
                 };
                 if let Some(old) = self.capabilities.insert(capability.clone(), info) {
                     self.drop_orphan_provider(&old);
@@ -565,8 +587,20 @@ mod tests {
             version: "1".into(),
             provider: provider.into(),
             provider_type: kind.into(),
+            flow: None,
+            description: String::new(),
+            input_fields: vec![],
+            decision_fields: vec![],
         };
         ev(&format!("capability:{name}:1"), kind)
+    }
+
+    fn cap_served_by(name: &str, flow: &str) -> Event {
+        let mut e = cap_loaded(name, "jevalon-flow", "flow");
+        if let EventKind::CapabilityLoaded { flow: f, .. } = &mut e.kind {
+            *f = Some(flow.into());
+        }
+        e
     }
 
     fn hub_req(trace: &str, capability: &str, provider: &str, client: &str) -> Event {
@@ -659,6 +693,21 @@ mod tests {
         assert_eq!(t.ports(), ["agent-guard", "agent-wakeup", PASSTHROUGH], "sin capacidad, el flujo vuelve");
         t.clear_capabilities();
         assert_eq!(t.capabilities().count(), 0);
+    }
+
+    #[test]
+    fn flow_backed_capability_hides_its_flow_port_from_the_start() {
+        let mut t = Topology::new();
+        let now = Instant::now();
+        t.reduce(&loaded("agent-wakeup", &["typesafe"]), now);
+        t.reduce(&cap_served_by("agent.wakeup", "agent-wakeup"), now);
+        assert_eq!(t.ports(), ["agent.wakeup", PASSTHROUGH], "sin tráfico previo");
+        assert_eq!(t.capability("agent.wakeup").and_then(|c| c.flow.as_deref()), Some("agent-wakeup"));
+        // El orden de llegada no importa: el flujo puede cargarse después.
+        let mut u = Topology::new();
+        u.reduce(&cap_served_by("agent.wakeup", "agent-wakeup"), now);
+        u.reduce(&loaded("agent-wakeup", &["typesafe"]), now);
+        assert_eq!(u.ports(), ["agent.wakeup", PASSTHROUGH]);
     }
 
     #[test]

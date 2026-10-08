@@ -32,7 +32,7 @@ impl Screen for CapabilityScreen {
 
     fn draw(&mut self, ctx: &Ctx, f: &mut Frame, area: Rect) {
         let [head, info, body, foot] =
-            Layout::vertical([Constraint::Length(1), Constraint::Length(2), Constraint::Min(1), Constraint::Length(1)])
+            Layout::vertical([Constraint::Length(1), Constraint::Length(5), Constraint::Min(1), Constraint::Length(1)])
                 .areas(area);
         let Some(cap) = ctx.topo.capability(&self.capability) else {
             f.render_widget(Paragraph::new(Line::styled(self.capability.as_str(), theme::title())), head);
@@ -65,7 +65,18 @@ impl Screen for CapabilityScreen {
             Span::styled(" · ", theme::dim()),
             Span::styled(format!("error {}", count("error")), theme::hub_status("error")),
         ]);
-        f.render_widget(Paragraph::new(vec![provider, tally]), info);
+        let list = |label: &'static str, fields: &[String]| {
+            let names = if fields.is_empty() { "-".to_string() } else { fields.join(", ") };
+            Line::from(vec![Span::styled(label, theme::dim()), Span::styled(names, theme::text())])
+        };
+        let lines = vec![
+            Line::styled(cap.description.as_str(), theme::text()),
+            provider,
+            tally,
+            list("entrada ", &cap.input_fields),
+            list("decisión ", &cap.decision_fields),
+        ];
+        f.render_widget(Paragraph::new(lines), info);
 
         let rows: Vec<Row> = ctx
             .store
@@ -110,6 +121,10 @@ mod tests {
             version: "1".into(),
             provider: "toolgate".into(),
             provider_type: "exec".into(),
+            flow: None,
+            description: "Riesgo de una llamada a herramienta".into(),
+            input_fields: vec!["tool_input".into(), "tool_name".into()],
+            decision_fields: vec!["reason".into(), "verdict".into()],
         };
         new_event("capability:tool.risk:1", 1, "test", kind)
     }
@@ -145,6 +160,14 @@ mod tests {
     fn capability_card_snapshot() {
         let ctx = ctx_with_responses(5);
         insta::assert_snapshot!(render(&mut CapabilityScreen::new("tool.risk".into()), &ctx));
+    }
+
+    #[test]
+    fn capability_card_shows_description_and_fields() {
+        let out = render(&mut CapabilityScreen::new("tool.risk".into()), &ctx_with_responses(1));
+        for needle in ["Riesgo de una llamada", "entrada tool_input, tool_name", "decisión reason, verdict"] {
+            assert!(out.contains(needle), "{needle}: {out}");
+        }
     }
 
     #[test]

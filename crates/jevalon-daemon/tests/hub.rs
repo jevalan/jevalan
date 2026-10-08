@@ -431,7 +431,7 @@ async fn hub_events_never_contain_input_or_decision() {
     let events: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
     let kinds: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap_or_default()).collect();
     assert!(kinds.contains(&"HUB_REQUEST") && kinds.contains(&"HUB_RESPONSE"), "{kinds:?}");
-    for line in lines.iter().filter(|l| !l.contains("FLOW_LOADED")) {
+    for line in lines.iter().filter(|l| !l.contains("FLOW_LOADED") && !l.contains("CAPABILITY_LOADED")) {
         for forbidden in
             [marker, "\"verdict\"", "\"wake\"", "--marca-secreta", SPECIALIST.replace('\\', "\\\\").as_str()]
         {
