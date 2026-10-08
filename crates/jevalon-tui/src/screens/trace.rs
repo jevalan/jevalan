@@ -54,6 +54,7 @@ pub fn detail(kind: &EventKind) -> String {
         EventKind::PassthroughDone { backend, model, status, duration_ms } => {
             format!("{backend}/{model} · {status} · {duration_ms} ms")
         }
+        EventKind::Backends { backends } => format!("backends: {}", backends.join(", ")),
         EventKind::FlowLoaded { nodes, .. } => format!("{nodes} nodos"),
         EventKind::FlowInvalid { reason, .. } => reason.clone(),
         EventKind::FlowRemoved { .. } => "retirado".into(),
@@ -74,7 +75,7 @@ fn subject(kind: &EventKind) -> &str {
         | EventKind::FlowInvalid { flow, .. }
         | EventKind::FlowRemoved { flow } => flow,
         EventKind::Error { stage, .. } => stage,
-        EventKind::RequestReceived { .. } | EventKind::Lagged { .. } => "-",
+        EventKind::RequestReceived { .. } | EventKind::Backends { .. } | EventKind::Lagged { .. } => "-",
     }
 }
 

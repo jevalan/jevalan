@@ -31,6 +31,8 @@ pub struct AppState {
     pub bus: Bus,
     pub http: reqwest::Client,
     pub flows: Arc<Registry>,
+    /// Identifica este arranque del proceso en el `trace_id` de `BACKENDS`.
+    pub boot: Arc<str>,
 }
 
 impl AppState {
@@ -40,6 +42,7 @@ impl AppState {
             bus: Bus::new(BUS_CAPACITY),
             http: reqwest::Client::new(),
             flows: Arc::new(Registry::new()),
+            boot: bus::new_trace_id().into(),
         }
     }
 

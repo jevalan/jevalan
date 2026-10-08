@@ -71,6 +71,7 @@ impl Topology {
                 }
                 self.finish(e, PacketStatus::Failed, now);
             }
+            EventKind::Backends { backends } => backends.iter().for_each(|b| self.ensure_backend(b)),
             EventKind::FlowLoaded { flow, definition, .. } => {
                 self.add_port(flow);
                 let nodes = definition.get("nodes").and_then(Value::as_object);
@@ -224,6 +225,18 @@ mod tests {
 
     fn route(p: &Packet) -> (NodeId, NodeId) {
         (p.from.clone(), p.to.clone())
+    }
+
+    #[test]
+    fn backends_event_adds_chips() {
+        let mut t = Topology::new();
+        let kind = EventKind::Backends { backends: vec!["ollama".into(), "typesafe".into()] };
+        assert!(t.reduce(&ev("backends:1", kind.clone()), Instant::now()).is_empty());
+        let names: Vec<_> = t.backends().collect();
+        assert_eq!(names, [("ollama", BackendState::Up), ("typesafe", BackendState::Up)]);
+        t.reduce(&backend_resp("t", "ollama", false), Instant::now());
+        t.reduce(&ev("backends:1", kind), Instant::now());
+        assert_eq!(t.backends().count(), 2, "repetirlo no duplica");
     }
 
     #[test]

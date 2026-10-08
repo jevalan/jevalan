@@ -154,11 +154,12 @@ async fn passthrough_emits_its_events_in_order() {
         .unwrap();
 
     let mut events = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let Message::Text(text) = ws.next().await.unwrap().unwrap() else { panic!("se esperaba texto") };
         assert!(!text.contains("secreto-del-usuario") && !text.contains("clave-del-backend"), "{text}");
         events.push(serde_json::from_str::<Value>(&text).unwrap());
     }
+    assert_eq!(events.remove(0)["type"], "BACKENDS");
 
     let types: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
     assert_eq!(types, ["REQUEST_RECEIVED", "BACKEND_REQUEST", "BACKEND_RESPONSE", "PASSTHROUGH_DONE"]);

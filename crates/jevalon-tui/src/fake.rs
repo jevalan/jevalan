@@ -115,6 +115,12 @@ fn definition(flow: &Flow) -> Value {
     def
 }
 
+/// El `BACKENDS` que el daemon envía primero al abrirse una conexión.
+pub fn backends_event() -> Event {
+    let backends = BACKENDS.iter().map(|b| b.to_string()).collect();
+    new_event("backends:1", 1, "fake", EventKind::Backends { backends })
+}
+
 /// Un `FLOW_LOADED` por flujo, como el que el daemon envía al abrirse una conexión.
 pub fn loaded_events(flows: &[Flow]) -> Vec<Event> {
     flows
@@ -303,7 +309,7 @@ pub fn spawn(rate: f64, seed: u64) -> Receiver<Feed> {
 
 fn emit(tx: Sender<Feed>, rate: f64, seed: u64) {
     let flows = flows();
-    for e in loaded_events(&flows) {
+    for e in std::iter::once(backends_event()).chain(loaded_events(&flows)) {
         if tx.send(Feed::Event(e)).is_err() {
             return;
         }
@@ -353,6 +359,16 @@ mod tests {
         let b = trace(&mut Rng::new(42), "t1", "crush", &flows, None);
         assert_eq!(a, b);
         assert_eq!(loaded_events(&flows).len(), 2);
+    }
+
+    #[test]
+    fn starts_with_backends_then_flows() {
+        let rx = spawn(1.0, 1);
+        let first: Vec<_> = (0..3).map(|_| rx.recv().unwrap()).collect();
+        let kinds: Vec<_> = first.iter().map(|f| matches!(f, Feed::Event(e) if e.kind.name() == "BACKENDS")).collect();
+        assert_eq!(kinds, [true, false, false]);
+        assert!(matches!(&first[1], Feed::Event(e) if e.kind.name() == "FLOW_LOADED"));
+        assert!(matches!(&first[2], Feed::Event(e) if e.kind.name() == "FLOW_LOADED"));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::bus::lagged_event;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use jevalon_events::v2::Event;
+use jevalon_events::v2::{Event, EventKind, new_event};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 pub async fn events(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
@@ -36,8 +36,14 @@ async fn pump(mut socket: WebSocket, state: AppState, mut rx: Receiver<Event>) {
     }
 }
 
-/// Reproduce los `FLOW_LOADED` vigentes; devuelve `false` si el cliente ya no está.
+/// Anuncia los backends configurados (solo nombres) y reproduce los `FLOW_LOADED` vigentes;
+/// devuelve `false` si el cliente ya no está.
 async fn send_initial(socket: &mut WebSocket, state: &AppState) -> bool {
+    let names = state.cfg.backends.keys().cloned().collect();
+    let backends = new_event(&format!("backends:{}", state.boot), 1, "daemon", EventKind::Backends { backends: names });
+    if !send(socket, &backends).await {
+        return false;
+    }
     for event in state.flows.loaded_events() {
         if !send(socket, &event).await {
             return false;

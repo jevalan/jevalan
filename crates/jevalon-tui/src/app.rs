@@ -147,9 +147,10 @@ impl App {
 
     fn apply(&mut self, e: Event) {
         let now = self.ctx.now;
-        // Cargar y quitar flujos es idempotente: se aplica aunque la traza ya constara.
+        // Anunciar backends y cargar o quitar flujos es idempotente: se aplica aunque la traza ya constara.
         let fresh = self.ctx.store.ingest(e.clone(), now);
-        let is_flow = matches!(e.kind, EventKind::FlowLoaded { .. } | EventKind::FlowRemoved { .. });
+        let is_flow =
+            matches!(e.kind, EventKind::Backends { .. } | EventKind::FlowLoaded { .. } | EventKind::FlowRemoved { .. });
         if fresh || is_flow {
             let cues = self.ctx.topo.reduce(&e, now);
             self.ctx.cues.extend(cues);
@@ -370,6 +371,19 @@ mod tests {
         def["description"] = description.into();
         let kind = EventKind::FlowLoaded { flow: "agent-guard".into(), nodes: 1, definition: def };
         flow_event("flow:agent-guard:1", kind)
+    }
+
+    #[test]
+    fn backends_is_applied_even_if_seen() {
+        let (mut a, _) = app();
+        let kind = EventKind::Backends { backends: vec!["ollama".into()] };
+        a.update(flow_event("backends:1", kind.clone()));
+        assert_eq!(a.ctx.topo.backends().count(), 1);
+        a.update(flow_event("backends:1", kind));
+        assert_eq!(a.ctx.topo.backends().count(), 1);
+        // Un daemon reiniciado repite el mismo (trace, seq) con otros nombres.
+        a.update(flow_event("backends:1", EventKind::Backends { backends: vec!["ollama".into(), "nuevo".into()] }));
+        assert_eq!(a.ctx.topo.backends().count(), 2);
     }
 
     #[test]

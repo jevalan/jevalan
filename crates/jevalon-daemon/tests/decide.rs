@@ -118,6 +118,8 @@ async fn decide_emits_node_events() {
         seen.push(event);
     }
 
+    assert_eq!(types.remove(0), "BACKENDS");
+    seen.remove(0);
     assert_eq!(types[0], "FLOW_LOADED");
     let trace = &types[1..];
     let node = ["NODE_START", "BACKEND_REQUEST", "BACKEND_RESPONSE", "NODE_END"];

@@ -47,6 +47,12 @@ async fn ws_replays_loaded_flows_on_connect() {
     let daemon = start_with_flows(&backend, &dir).await;
 
     let mut ws = connect(&daemon).await;
+    let first = next_json(&mut ws).await;
+    assert_eq!(first["type"], "BACKENDS");
+    assert_eq!(first["payload"]["backends"], json!(["ollama", "typesafe"]));
+    assert_eq!(first["seq"], 1);
+    assert!(first["trace_id"].as_str().unwrap().starts_with("backends:"));
+    assert!(!first.to_string().contains("http"), "ni urls ni claves");
     let (a, b) = (next_json(&mut ws).await, next_json(&mut ws).await);
 
     assert_eq!((a["type"].as_str(), b["type"].as_str()), (Some("FLOW_LOADED"), Some("FLOW_LOADED")));
@@ -89,6 +95,7 @@ async fn invalid_reload_keeps_the_previous_version() {
     let daemon = start_with_flows(&backend, &dir).await;
     say(&script, "destructive", 200, answer("destructive", "noul", json!(0.95), 0.9));
     let mut ws = connect(&daemon).await;
+    assert_eq!(next_json(&mut ws).await["type"], "BACKENDS");
     assert_eq!(next_json(&mut ws).await["type"], "FLOW_LOADED");
 
     std::fs::write(dir.0.join("agent-guard.yaml"), "start: [esto no es un flujo").unwrap();

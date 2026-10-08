@@ -149,6 +149,7 @@ impl Store {
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
             | EventKind::PassthroughDone { .. }
+            | EventKind::Backends { .. }
             | EventKind::FlowLoaded { .. }
             | EventKind::FlowInvalid { .. }
             | EventKind::FlowRemoved { .. } => {}

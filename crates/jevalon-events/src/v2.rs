@@ -78,6 +78,10 @@ pub enum EventKind {
         status: u16,
         duration_ms: u64,
     },
+    /// Nombres de los backends configurados, nunca sus urls ni claves.
+    Backends {
+        backends: Vec<String>,
+    },
     FlowLoaded {
         flow: String,
         nodes: u32,
@@ -109,6 +113,7 @@ impl EventKind {
             Self::NodeEnd { .. } => "NODE_END",
             Self::DecisionMade { .. } => "DECISION_MADE",
             Self::PassthroughDone { .. } => "PASSTHROUGH_DONE",
+            Self::Backends { .. } => "BACKENDS",
             Self::FlowLoaded { .. } => "FLOW_LOADED",
             Self::FlowInvalid { .. } => "FLOW_INVALID",
             Self::FlowRemoved { .. } => "FLOW_REMOVED",
@@ -154,7 +159,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    const FIXTURES: [&str; 12] = [
+    const FIXTURES: [&str; 13] = [
         "request_received",
         "node_start",
         "backend_request",
@@ -162,6 +167,7 @@ mod tests {
         "node_end",
         "decision_made",
         "passthrough_done",
+        "backends",
         "flow_loaded",
         "flow_invalid",
         "flow_removed",
