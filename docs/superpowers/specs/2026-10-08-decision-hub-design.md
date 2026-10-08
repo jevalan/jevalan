@@ -191,7 +191,7 @@ outputs:
 |---|---|
 | `HUB_REQUEST` | `capability`, `capability_version`, `provider`, `client` |
 | `HUB_RESPONSE` | `capability`, `provider`, `status`, `code?`, `elapsed_ms` |
-| `CAPABILITY_LOADED` | `capability`, `version`, `provider`, `provider_type` |
+| `CAPABILITY_LOADED` | `capability`, `version`, `provider`, `provider_type`, `flow?` (si el proveedor es un flujo), `description`, `input_fields`, `decision_fields` (nombres de las propiedades de primer nivel de cada esquema) |
 | `CAPABILITY_INVALID` | `capability`, `reason` |
 | `CAPABILITY_REMOVED` | `capability` |
 
