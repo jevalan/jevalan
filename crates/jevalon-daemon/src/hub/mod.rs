@@ -1,9 +1,11 @@
 //! Ventanilla del hub de decisiones: registro de capacidades, proveedores y `POST /v1/hub`.
 
 mod exec;
+pub mod execute;
 mod provider;
 mod registry;
 pub mod route;
+pub mod transport;
 
 use jevalon_hub::capability::Capability;
 use serde_json::{Value, json};

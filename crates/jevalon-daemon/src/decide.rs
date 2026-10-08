@@ -3,6 +3,7 @@
 use crate::AppState;
 use crate::bus::{Tracer, new_trace_id};
 use crate::flowrun::{Finish, run_flow};
+use crate::hub::transport::{Io, Transport};
 use crate::proxy::error_response;
 use axum::Json;
 use axum::body::Bytes;
@@ -62,7 +63,7 @@ async fn drive(
     tracer: &Tracer,
     echo: Option<String>,
 ) -> Response {
-    let ran = run_flow(state, name, flow, input, tracer).await;
+    let ran = run_flow(state, name, flow, input, tracer, &Io::new(&Transport::Live)).await;
     let (status, mut reply) = match ran.finish {
         Finish::Done { outcome, data } => {
             let mut reply =

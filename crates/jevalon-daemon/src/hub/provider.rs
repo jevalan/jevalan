@@ -4,11 +4,14 @@ use crate::AppState;
 use crate::bus::Tracer;
 use crate::flowrun::{Finish, run_flow};
 use crate::hub::exec;
+use crate::hub::transport::Io;
 use jevalon_events::v2::EventKind;
-use jevalon_flow::PathStep;
+use jevalon_flow::{Flow, PathStep};
 use jevalon_hub::capability::{Capability, Provider};
 use jevalon_hub::classify::{ErrorCode, Status, classify, from_flow};
 use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const MAX_HTTP_BODY: usize = 1024 * 1024;
@@ -27,38 +30,62 @@ fn deadline_exceeded() -> Status {
     Status::error(ErrorCode::DeadlineExceeded, "el proveedor no respondió a tiempo")
 }
 
-pub async fn invoke(state: &AppState, cap: &Capability, input: &Value, tracer: &Tracer, deadline: Duration) -> Invoked {
+pub async fn invoke(
+    state: &AppState,
+    cap: &Capability,
+    input: &Value,
+    tracer: &Tracer,
+    deadline: Duration,
+    flow_override: Option<Arc<Flow>>,
+    io: &Io<'_>,
+) -> Invoked {
     match &cap.provider {
-        Provider::Flow { flow } => run_native(state, flow, input, tracer, deadline).await,
+        Provider::Flow { flow } => run_native(state, flow, input, tracer, deadline, flow_override, io).await,
         Provider::Exec { command, env } => {
-            if !state.cfg.hub.allow_exec {
+            if !state.cfg.hub.allow_exec && !io.is_replay() {
                 let msg = "los proveedores exec están desactivados (hub.allow_exec)";
                 return plain(Status::error(ErrorCode::ProviderDisabled, msg));
             }
             let started = Instant::now();
             emit_request(tracer, &cap.provider_id);
-            let result = exec::run(command, env, &state.cfg.hub.dotenv, input, deadline).await;
+            let run = exec::run(command, env, &state.cfg.hub.dotenv, input, deadline);
+            let result = io.specialist(&cap.provider_id, run).await;
             emit_response(tracer, &cap.provider_id, result.is_ok(), 0, started);
             plain(finish(result, cap))
         }
         Provider::Http { url } => {
             let started = Instant::now();
             emit_request(tracer, &cap.provider_id);
-            let (status, result) = match tokio::time::timeout(deadline, post(state, url, input)).await {
-                Ok(done) => done,
-                Err(_) => (0, Err(deadline_exceeded())),
+            let http_status = std::sync::atomic::AtomicU16::new(0);
+            let live = async {
+                let (status, result) = post(state, url, input).await;
+                http_status.store(status, Ordering::Relaxed);
+                result
             };
+            let result = match tokio::time::timeout(deadline, io.specialist(&cap.provider_id, live)).await {
+                Ok(done) => done,
+                Err(_) => Err(deadline_exceeded()),
+            };
+            let status = http_status.load(Ordering::Relaxed);
             emit_response(tracer, &cap.provider_id, result.is_ok(), status, started);
             plain(finish(result, cap))
         }
     }
 }
 
-async fn run_native(state: &AppState, name: &str, input: &Value, tracer: &Tracer, deadline: Duration) -> Invoked {
-    let Some(flow) = state.flows.get(name) else {
+async fn run_native(
+    state: &AppState,
+    name: &str,
+    input: &Value,
+    tracer: &Tracer,
+    deadline: Duration,
+    flow_override: Option<Arc<Flow>>,
+    io: &Io<'_>,
+) -> Invoked {
+    let Some(flow) = flow_override.or_else(|| state.flows.get(name)) else {
         return plain(Status::error(ErrorCode::ProviderFailed, "el flujo del proveedor no está cargado"));
     };
-    match tokio::time::timeout(deadline, run_flow(state, name, &flow, input, tracer)).await {
+    match tokio::time::timeout(deadline, run_flow(state, name, &flow, input, tracer, io)).await {
         Err(_) => plain(deadline_exceeded()),
         Ok(ran) => {
             let status = match ran.finish {

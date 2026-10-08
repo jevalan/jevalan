@@ -2,7 +2,7 @@
 
 use crate::AppState;
 use crate::bus::Tracer;
-use crate::proxy::call_backend;
+use crate::hub::transport::Io;
 use axum::body::Bytes;
 use jevalon_events::v2::EventKind;
 use jevalon_flow::{Flow, Next, PathStep, Reply, Run, reply_from_response, request_body};
@@ -20,7 +20,7 @@ pub struct Ran {
 }
 
 /// Conduce `flow` nodo a nodo contra sus backends, emitiendo los eventos de la traza.
-pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, tracer: &Tracer) -> Ran {
+pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, tracer: &Tracer, io: &Io<'_>) -> Ran {
     let started = Instant::now();
     let mut run = Run::new(flow, input.clone());
     loop {
@@ -52,10 +52,11 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                 let body = request_body(model, input, node, &question).to_string();
                 tracer.emit(EventKind::BackendRequest { backend: backend.into(), model: model.into(), questions: 1 });
                 let asked = Instant::now();
-                let result = call_backend(state, backend, Bytes::from(body)).await;
+                let result = io.backend(state, backend, node, Bytes::from(body)).await;
                 let duration_ms = asked.elapsed().as_millis() as u64;
                 let reply = judge(tracer, backend, flow, node, result, duration_ms);
                 if let Some(step) = run.answer(reply, duration_ms) {
+                    io.note_confidence(step.confidence.unwrap_or(0.0));
                     tracer.emit(EventKind::NodeEnd {
                         flow: name.into(),
                         node: node.into(),

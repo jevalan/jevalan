@@ -1,0 +1,156 @@
+mod common;
+
+use common::{TempDir, answer, cfg_with, say, scripted_backend};
+use jevalon_daemon::AppState;
+use jevalon_daemon::hub::execute::{Executed, execute};
+use jevalon_daemon::hub::transport::{Recordings, Transport, system_one_reply};
+use jevalon_flow::Flow;
+use jevalon_hub::capability::{Capability, parse_capability};
+use jevalon_hub::envelope::parse_request;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+const WAKE_FLOW: &str = include_str!("../../../flows/agent-wakeup.yaml");
+const SPECIALIST: &str = env!("CARGO_BIN_EXE_fake-specialist");
+const DEAD: &str = "http://127.0.0.1:1";
+
+fn caps_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../capabilities")
+}
+
+struct Lab {
+    state: AppState,
+    cap: Capability,
+    _dir: TempDir,
+    _watcher: notify::RecommendedWatcher,
+}
+
+fn lab(typesafe: &str, ollama: &str, allow_exec: bool, name: &str, yaml: String) -> Lab {
+    let dir = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
+    let mut cfg = cfg_with(&[("ollama", ollama, None), ("typesafe", typesafe, None)], None);
+    cfg.flows_dir = dir.0.clone();
+    cfg.hub.allow_exec = allow_exec;
+    let state = AppState::new(cfg);
+    let watcher = state.load_flows().unwrap();
+    let cap = parse_capability(name, &yaml, &caps_dir(), &|f| state.flows.get(f).is_some()).unwrap();
+    Lab { state, cap, _dir: dir, _watcher: watcher }
+}
+
+fn wakeup(typesafe: &str, ollama: &str) -> Lab {
+    let yaml = std::fs::read_to_string(caps_dir().join("agent.wakeup.yaml")).unwrap();
+    lab(typesafe, ollama, false, "agent.wakeup", yaml)
+}
+
+fn risk(allow_exec: bool) -> Lab {
+    let def = json!({
+        "version": "1",
+        "input_schema": { "type": "object" },
+        "decision_schema": { "$file": "schemas/tool.risk.decision.json" },
+        "provider": { "id": "toolgate", "exec": { "command": [SPECIALIST], "env": [] } },
+        "defaults": { "deadline_ms": 5000 },
+    });
+    lab(DEAD, DEAD, allow_exec, "tool.risk", serde_yaml::to_string(&def).unwrap())
+}
+
+async fn run(lab: &Lab, input: Value, flow: Option<Arc<Flow>>, transport: &Transport) -> Executed {
+    let body = json!({
+        "protocol_version": "jev-hub/0.1", "request_id": "r1",
+        "capability": lab.cap.name, "capability_version": "1", "input": input,
+    });
+    let req = parse_request(body.to_string().as_bytes()).unwrap();
+    execute(&lab.state, &req, Some(&lab.cap), flow, transport).await
+}
+
+fn event() -> Value {
+    json!({ "waiting_for": "un correo", "skipped": 0, "event": "llegó" })
+}
+
+/// La respuesta sin la traza, que lleva ids y tiempos.
+fn bare(mut response: Value) -> Value {
+    response.as_object_mut().unwrap().remove("trace");
+    response
+}
+
+fn replay(entries: &[(&str, Value)]) -> Transport {
+    let rec: Recordings = entries.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    Transport::Replay(Arc::new(rec))
+}
+
+#[tokio::test]
+async fn replay_matches_live() {
+    let (url, script) = scripted_backend().await;
+    say(&script, "worth", 200, answer("worth", "noul", json!(0.7), 0.9));
+    let live = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+
+    let recorded = system_one_reply("worth", "noul", &json!(0.7), 0.9);
+    let replayed = run(&wakeup(DEAD, DEAD), event(), None, &replay(&[("worth", recorded)])).await;
+
+    assert_eq!(live.response["status"], "ok", "{}", live.response);
+    assert_eq!(bare(live.response), bare(replayed.response));
+    assert_eq!(replayed.missing, None);
+}
+
+#[tokio::test]
+async fn missing_recording_is_reported() {
+    let out = run(&wakeup(DEAD, DEAD), event(), None, &replay(&[])).await;
+    assert_eq!(out.missing.as_deref(), Some("worth"));
+    assert_eq!(out.response["status"], "error", "{}", out.response);
+    assert!(out.response["error"]["message"].as_str().unwrap().contains("missing_recording:worth"));
+}
+
+#[tokio::test]
+async fn record_then_replay_reproduces() {
+    let (url, script) = scripted_backend().await;
+    say(&script, "worth", 200, answer("worth", "noul", json!(0.3), 0.8));
+    let store = Arc::new(Mutex::new(Recordings::new()));
+    let live = run(&wakeup(&url, &url), event(), None, &Transport::Record(store.clone())).await;
+    let rec = store.lock().unwrap().clone();
+    assert_eq!(rec.keys().collect::<Vec<_>>(), ["worth"]);
+    assert_eq!(rec["worth"].as_object().unwrap().keys().collect::<Vec<_>>(), ["body", "status"]);
+    let again = run(&wakeup(DEAD, DEAD), event(), None, &Transport::Replay(Arc::new(rec))).await;
+    assert_eq!(bare(live.response), bare(again.response));
+
+    // Especialista: se graba con exec activado y se reproduce con exec desactivado, sin lanzar nada.
+    let store = Arc::new(Mutex::new(Recordings::new()));
+    let live = run(&risk(true), json!({ "mode": "allow" }), None, &Transport::Record(store.clone())).await;
+    assert_eq!(live.response["status"], "ok", "{}", live.response);
+    let rec = store.lock().unwrap().clone();
+    assert_eq!(rec.keys().collect::<Vec<_>>(), ["toolgate"]);
+    let again = run(&risk(false), json!({ "mode": "allow" }), None, &Transport::Replay(Arc::new(rec))).await;
+    assert_eq!(bare(live.response), bare(again.response));
+}
+
+#[tokio::test]
+async fn flow_override_switches_backend() {
+    let (typesafe, a) = scripted_backend().await;
+    let (ollama, b) = scripted_backend().await;
+    say(&a, "worth", 200, answer("worth", "noul", json!(0.1), 0.9));
+    say(&b, "worth", 200, answer("worth", "noul", json!(0.7), 0.9));
+    let lab = wakeup(&typesafe, &ollama);
+
+    let default = run(&lab, event(), None, &Transport::Live).await;
+    assert_eq!(default.response["decision"]["wake"], false, "{}", default.response);
+
+    let text = WAKE_FLOW.replace("backend: typesafe", "backend: ollama");
+    let flow = Arc::new(jevalon_flow::parse("agent-wakeup", &text, &["ollama", "typesafe"], "typesafe").unwrap());
+    let switched = run(&lab, event(), Some(flow), &Transport::Live).await;
+    assert_eq!(switched.response["decision"]["wake"], true, "{}", switched.response);
+}
+
+#[tokio::test]
+async fn measure_reports_tokens_and_confidence() {
+    let (url, script) = scripted_backend().await;
+    let body = json!({
+        "answers": { "worth": { "type": "noul", "noul": 0.7, "confidence": 0.85 } },
+        "usage": { "input_tokens": 10, "output_tokens": 3 },
+    });
+    say(&script, "worth", 200, body.to_string());
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    let m = out.measure;
+    assert_eq!((m.input_tokens, m.output_tokens, m.confidence), (Some(10), Some(3), Some(0.85)));
+
+    // Solo reglas: nada que medir.
+    let rules = run(&wakeup(DEAD, DEAD), json!({ "waiting_for": "x", "skipped": 0 }), None, &Transport::Live).await;
+    assert_eq!((rules.measure.input_tokens, rules.measure.confidence), (None, None));
+}
