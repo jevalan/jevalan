@@ -32,6 +32,9 @@ struct Tally {
     output_tokens: Option<u64>,
     confidence: Option<f64>,
     missing: Option<String>,
+    /// Llamadas a backends y, de ellas, las que no devolvieron los dos contadores de `usage`.
+    calls: u32,
+    unmetered: u32,
 }
 
 /// Transporte más lo que se mide durante una ejecución.
@@ -67,6 +70,12 @@ impl<'a> Io<'a> {
         (t.input_tokens, t.output_tokens, t.confidence)
     }
 
+    /// (llamadas a backends, llamadas sin `usage` completo).
+    pub fn calls(&self) -> (u32, u32) {
+        let t = self.tally();
+        (t.calls, t.unmetered)
+    }
+
     fn miss(&self, key: &str) -> String {
         self.tally().missing.get_or_insert_with(|| key.to_string());
         format!("missing_recording:{key}")
@@ -88,9 +97,12 @@ impl<'a> Io<'a> {
             }
             _ => call_backend(state, backend, body).await,
         };
+        // Una llamada fallida o sin `usage` no se puede tasar: el coste de la ejecución deja de ser conocido.
+        let mut metered = false;
         if let Ok((status, bytes)) = &result {
             let parsed = serde_json::from_slice::<Value>(bytes).ok();
             if let Some(usage) = parsed.as_ref().map(|v| &v["usage"]) {
+                metered = usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64();
                 let mut guard = self.tally();
                 let t = &mut *guard;
                 for (slot, key) in [(&mut t.input_tokens, "input_tokens"), (&mut t.output_tokens, "output_tokens")] {
@@ -105,6 +117,10 @@ impl<'a> Io<'a> {
                     .insert(node.into(), json!({ "status": status, "body": body }));
             }
         }
+        let mut t = self.tally();
+        t.calls += 1;
+        t.unmetered += u32::from(!metered);
+        drop(t);
         result
     }
 

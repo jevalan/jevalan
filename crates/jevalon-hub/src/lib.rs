@@ -4,5 +4,6 @@ pub mod capability;
 pub mod classify;
 pub mod envelope;
 pub mod lab;
+pub mod program;
 
 pub const PROTOCOL: &str = "jev-hub/0.1";

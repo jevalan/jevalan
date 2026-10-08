@@ -20,6 +20,9 @@ pub struct Measure {
     pub output_tokens: Option<u64>,
     /// La del último nodo no `rule` del recorrido.
     pub confidence: Option<f64>,
+    /// Llamadas a backends y, de ellas, las que no trajeron `usage` completo.
+    pub backend_calls: u32,
+    pub unmetered_calls: u32,
 }
 
 pub struct Executed {
@@ -99,7 +102,8 @@ pub async fn execute_as(
     let version = cap.map_or("-".to_string(), provider_version);
     let response = response_body(req, &status, &provider_id, &version, trace);
     let (input_tokens, output_tokens, confidence) = io.measured();
-    let measure = Measure { elapsed_ms, input_tokens, output_tokens, confidence };
+    let (backend_calls, unmetered_calls) = io.calls();
+    let measure = Measure { elapsed_ms, input_tokens, output_tokens, confidence, backend_calls, unmetered_calls };
     Executed { response, measure, missing: io.missing() }
 }
 

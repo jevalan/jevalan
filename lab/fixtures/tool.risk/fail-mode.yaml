@@ -1,5 +1,6 @@
 id: fail-mode
 version: 1
+modes: [offline]
 description: "El especialista falla y aplica su modo de fallo"
 input: { tool_name: Bash, tool_input: { command: "ls" } }
 replay:

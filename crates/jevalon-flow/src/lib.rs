@@ -1,6 +1,7 @@
 //! Flujos de decisión sobre System One: modelo, validación y ejecución. Lógica pura.
 
 mod model;
+mod program;
 mod run;
 mod validate;
 

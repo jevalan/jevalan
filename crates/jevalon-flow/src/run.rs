@@ -216,7 +216,7 @@ fn rule_step(node: &str, answer: Value, port: &str) -> PathStep {
 
 /// Evalúa una regla con `input` (el estado) y `answers` (nodo → respuesta ya obtenida).
 fn eval_rule(when: &str, input: &Value, path: &[PathStep]) -> Result<bool, String> {
-    let program = cel::Program::compile(when).map_err(|e| e.to_string())?;
+    let program = crate::program::compiled(when)?;
     let answers: Map<String, Value> = path.iter().map(|s| (s.node.clone(), s.answer.clone())).collect();
     let mut ctx = cel::Context::default();
     ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;

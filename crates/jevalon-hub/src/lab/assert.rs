@@ -29,7 +29,7 @@ pub fn assert(f: &Fixture, response: &Value) -> Vec<Failure> {
         .iter()
         .filter_map(|x| {
             let fail = |reason| Some(Failure { why: x.why.clone(), reason });
-            match cel::Program::compile(&x.cel).map(|p| p.execute(&ctx)) {
+            match crate::program::compiled(&x.cel).map(|p| p.execute(&ctx)) {
                 Ok(Ok(cel::Value::Bool(true))) => None,
                 Ok(Ok(cel::Value::Bool(false))) => fail(None),
                 Ok(Ok(other)) => fail(Some(format!("no devuelve un booleano: {other:?}"))),

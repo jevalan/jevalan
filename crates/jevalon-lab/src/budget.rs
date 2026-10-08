@@ -2,21 +2,24 @@
 
 use jevalon_flow::{Flow, NodeType};
 use jevalon_hub::lab::config::Budget;
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 /// Nodos Jev del camino más largo del flujo: cota superior de las llamadas de una ejecución.
 pub fn longest_path(flow: &Flow) -> u64 {
-    fn walk(flow: &Flow, at: &str, seen: &mut Vec<String>) -> u64 {
-        let Some(node) = flow.nodes.get(at) else { return 0 };
-        if seen.iter().any(|s| s == at) {
-            return 0;
+    // Memoizado por nodo: los flujos validados son acíclicos, pero un ciclo valdría 0 en vez de colgarse.
+    fn walk(flow: &Flow, at: &str, memo: &mut HashMap<String, u64>) -> u64 {
+        if let Some(&n) = memo.get(at) {
+            return n;
         }
-        seen.push(at.to_string());
-        let below = node.out.values().map(|to| walk(flow, to, seen)).max().unwrap_or(0);
-        seen.pop();
-        below + u64::from(node.ty != NodeType::Rule)
+        let Some(node) = flow.nodes.get(at) else { return 0 };
+        memo.insert(at.to_string(), 0);
+        let below = node.out.values().map(|to| walk(flow, to, memo)).max().unwrap_or(0);
+        let n = below + u64::from(node.ty != NodeType::Rule);
+        memo.insert(at.to_string(), n);
+        n
     }
-    walk(flow, &flow.start, &mut Vec::new())
+    walk(flow, &flow.start, &mut HashMap::new())
 }
 
 /// Muestra el mensaje y lee una línea; solo `s`, `si`, `sí`, `y` o `yes` confirman.
@@ -27,20 +30,61 @@ pub fn ask(message: &str, input: &mut impl BufRead) -> bool {
     input.read_line(&mut line).is_ok() && matches!(line.trim().to_lowercase().as_str(), "s" | "si" | "sí" | "y" | "yes")
 }
 
-/// Llamadas y coste conocido consumidos hasta ahora.
+/// Llamadas y coste conocido consumidos hasta ahora, más el mayor coste por llamada observado.
 pub struct Tally {
     budget: Budget,
     pub calls: u64,
     pub cost: f64,
+    per_call: f64,
 }
 
 impl Tally {
     pub fn new(budget: Budget) -> Self {
-        Self { budget, calls: 0, cost: 0.0 }
+        Self { budget, calls: 0, cost: 0.0, per_call: 0.0 }
     }
 
-    /// ¿Ejecutar `next` llamadas más rompería el presupuesto?
-    pub fn exhausted(&self, next: u64) -> bool {
-        self.calls + next > self.budget.max_calls || self.cost > self.budget.max_cost_usd
+    /// Anota una ejecución: `planned` llamadas previstas, `made` hechas de verdad y su coste conocido.
+    pub fn record(&mut self, planned: u64, made: u32, usd: Option<f64>) {
+        self.calls += planned;
+        if let Some(usd) = usd {
+            self.cost += usd;
+            if made > 0 {
+                self.per_call = self.per_call.max(usd / f64::from(made));
+            }
+        }
+    }
+
+    /// ¿Ejecutar `next` llamadas más rompería el presupuesto? Si `priced`, también se proyecta el gasto con el
+    /// mayor coste por llamada visto; sin ninguna observación previa la primera pasa y no se puede proyectar.
+    pub fn exhausted(&self, next: u64, priced: bool) -> bool {
+        let projected = if priced { next as f64 * self.per_call } else { 0.0 };
+        self.calls + next > self.budget.max_calls || self.cost + projected > self.budget.max_cost_usd
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget(max_cost_usd: f64) -> Budget {
+        Budget { max_calls: 100, max_cost_usd }
+    }
+
+    #[test]
+    fn projects_the_largest_cost_per_call() {
+        let mut t = Tally::new(budget(1.0));
+        assert!(!t.exhausted(2, true), "sin observaciones, la primera pasa");
+        t.record(2, 2, Some(0.4));
+        assert!(!t.exhausted(2, true), "0,4 + 2 x 0,2 cabe justo");
+        t.record(1, 1, Some(0.3));
+        assert!(t.exhausted(2, true), "0,7 + 2 x 0,3 se pasa");
+        assert!(!t.exhausted(2, false), "lo que no tiene precio no proyecta gasto");
+    }
+
+    #[test]
+    fn longest_path_counts_jev_nodes() {
+        let yaml = include_str!("../../../flows/agent-wakeup.yaml");
+        let flow = jevalon_flow::parse("agent-wakeup", yaml, &["typesafe"], "typesafe").unwrap();
+        assert_eq!(longest_path(&flow), 1);
     }
 }

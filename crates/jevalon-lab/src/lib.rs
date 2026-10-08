@@ -130,6 +130,14 @@ impl Lab {
     /// Validaciones de spec §3 sin red; vacío si todo está en orden.
     pub fn check(&self) -> Vec<String> {
         let mut problems = Vec::new();
+        for (name, target) in &self.config.targets {
+            if !self.state.cfg.backends.contains_key(&target.backend) {
+                problems.push(format!(
+                    "lab.yaml: el target {name:?} usa el backend {:?}, que no está en la configuración del daemon",
+                    target.backend
+                ));
+            }
+        }
         for Case { cap, fixture } in &self.cases {
             let nodes = self.jev_nodes(cap);
             let is_flow = matches!(cap.provider, Provider::Flow { .. });
@@ -142,6 +150,8 @@ impl Lab {
                 let v = &fixture.replay[node];
                 if v.get("answer").is_none() || !v["confidence"].is_number() {
                     problems.push(format!("{at}: el replay de {node:?} necesita answer y confidence"));
+                } else if !v["confidence"].as_f64().is_some_and(|c| (0.0..=1.0).contains(&c)) {
+                    problems.push(format!("{at}: la confidence del replay de {node:?} debe estar en [0, 1]"));
                 }
             }
         }

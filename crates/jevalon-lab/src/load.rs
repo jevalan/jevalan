@@ -1,10 +1,11 @@
 //! Lectura de `lab/`: configuración, fixtures y cassettes.
 
+use crate::write::fnv1a64;
 use crate::{Case, Lab};
 use jevalon_daemon::AppState;
 use jevalon_daemon::config::Config;
 use jevalon_hub::lab::config::parse_lab_config;
-use jevalon_hub::lab::fixture::parse_fixture;
+use jevalon_hub::lab::fixture::{Fixture, parse_fixture};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -47,7 +48,7 @@ impl Lab {
         Ok(Lab { state, root: root.to_path_buf(), runs_dir, yaml, config, order, cases })
     }
 
-    /// Respuestas grabadas de un fixture para un target; `None` si no hay cassette.
+    /// Cassette entera de un fixture para un target; `None` si no hay.
     pub(crate) fn cassette(&self, cap: &str, fixture: &str, target: &str) -> Result<Option<Value>, String> {
         let path = self.root.join("cassettes").join(cap).join(fixture).join(format!("{target}.json"));
         if !path.is_file() {
@@ -55,8 +56,25 @@ impl Lab {
         }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let parsed: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(parsed.get("replies").cloned())
+        Ok(Some(parsed))
     }
+}
+
+/// Por qué una cassette ya no vale para el fixture (otra versión u otra entrada), si es el caso.
+/// Las cassettes sin estos campos son anteriores y se tratan como desactualizadas.
+pub(crate) fn stale(cassette: &Value, fx: &Fixture) -> Option<String> {
+    let version = cassette["fixture_version"].as_u64();
+    if version != Some(u64::from(fx.version)) {
+        let was = version.map_or("sin versión".to_string(), |v| format!("versión {v}"));
+        return Some(format!("cassette desactualizada ({was}, actual {})", fx.version));
+    }
+    (cassette["input_hash"].as_str() != Some(&input_hash(fx)))
+        .then(|| format!("cassette desactualizada (la entrada cambió sin subir la versión {})", fx.version))
+}
+
+/// Huella FNV-1a de la entrada del fixture.
+pub(crate) fn input_hash(fx: &Fixture) -> String {
+    fnv1a64(&fx.input.to_string())
 }
 
 /// Entradas de un directorio en orden alfabético; solo directorios o solo ficheros.

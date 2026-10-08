@@ -42,13 +42,24 @@ pub struct Summary {
     pub brier: Option<f64>,
 }
 
-/// Coste en USD; sin tokens o sin precio es `Unknown`, nunca una estimación.
-pub fn cost_of(input: Option<u64>, output: Option<u64>, price: Option<&Price>, local: bool) -> Cost {
+/// Coste en USD de una ejecución con `calls` llamadas a backends, `unmetered` de ellas sin `usage`.
+/// Sin llamadas no hay gasto (0 exacto); con alguna sin tokens o sin precio es `Unknown`, nunca una estimación.
+pub fn cost_of(
+    calls: u32,
+    unmetered: u32,
+    input: Option<u64>,
+    output: Option<u64>,
+    price: Option<&Price>,
+    local: bool,
+) -> Cost {
     if local {
         return Cost::Local;
     }
-    match (input, output, price) {
-        (Some(i), Some(o), Some(p)) => {
+    if calls == 0 {
+        return Cost::Known(0.0);
+    }
+    match (unmetered, input, output, price) {
+        (0, Some(i), Some(o), Some(p)) => {
             Cost::Known(i as f64 / 1e6 * p.input_per_mtok + o as f64 / 1e6 * p.output_per_mtok)
         }
         _ => Cost::Unknown,
@@ -68,9 +79,14 @@ fn live(samples: &[Sample]) -> impl Iterator<Item = &Sample> {
     samples.iter().filter(|s| !s.skipped)
 }
 
+/// Una confianza NaN no es una confianza.
+fn confidence(s: &Sample) -> Option<f64> {
+    s.confidence.filter(|c| !c.is_nan())
+}
+
 pub fn brier(samples: &[Sample]) -> Option<f64> {
     let scored: Vec<f64> =
-        live(samples).filter_map(|s| s.confidence.map(|c| (c - if s.passed { 1.0 } else { 0.0 }).powi(2))).collect();
+        live(samples).filter_map(|s| confidence(s).map(|c| (c - if s.passed { 1.0 } else { 0.0 }).powi(2))).collect();
     (!scored.is_empty()).then(|| scored.iter().sum::<f64>() / scored.len() as f64)
 }
 
@@ -78,7 +94,7 @@ pub fn brier(samples: &[Sample]) -> Option<f64> {
 pub fn reliability(samples: &[Sample]) -> [Bin; 5] {
     let mut bins = [Bin::default(); 5];
     for s in live(samples) {
-        if let Some(c) = s.confidence {
+        if let Some(c) = confidence(s) {
             let i = ((c.clamp(0.0, 1.0) * 5.0) as usize).min(4);
             bins[i].n += 1;
             bins[i].hits += u32::from(s.passed);
@@ -189,15 +205,36 @@ mod tests {
     #[test]
     fn cost_from_tokens_and_price() {
         let p = Price { input_per_mtok: 1.0, output_per_mtok: 2.0 };
-        assert_eq!(cost_of(Some(1_000_000), Some(500_000), Some(&p), false), Cost::Known(2.0));
-        assert_eq!(cost_of(Some(1), Some(1), None, true), Cost::Local);
+        assert_eq!(cost_of(1, 0, Some(1_000_000), Some(500_000), Some(&p), false), Cost::Known(2.0));
+        assert_eq!(cost_of(1, 0, Some(1), Some(1), None, true), Cost::Local);
     }
 
     #[test]
     fn cost_without_price_is_unknown() {
-        assert_eq!(cost_of(Some(10), Some(10), None, false), Cost::Unknown);
+        assert_eq!(cost_of(1, 0, Some(10), Some(10), None, false), Cost::Unknown);
         let p = Price { input_per_mtok: 1.0, output_per_mtok: 1.0 };
-        assert_eq!(cost_of(None, None, Some(&p), false), Cost::Unknown);
+        assert_eq!(cost_of(1, 1, None, None, Some(&p), false), Cost::Unknown);
+    }
+
+    #[test]
+    fn no_backend_calls_cost_exactly_zero() {
+        assert_eq!(cost_of(0, 0, None, None, None, false), Cost::Known(0.0));
+    }
+
+    #[test]
+    fn a_response_without_usage_makes_the_cost_unknown() {
+        let p = Price { input_per_mtok: 1.0, output_per_mtok: 1.0 };
+        // Sumar solo las llamadas medidas daría un coste parcial: se declara desconocido.
+        assert_eq!(cost_of(2, 1, Some(10), Some(10), Some(&p), false), Cost::Unknown);
+    }
+
+    #[test]
+    fn nan_confidence_counts_as_none() {
+        let v = [s("a", true, "ok", 1, Some(f64::NAN), Cost::Local), s("b", true, "ok", 1, Some(1.0), Cost::Local)];
+        assert_eq!(brier(&v), Some(0.0));
+        let bins = reliability(&v);
+        assert_eq!(bins.iter().map(|b| b.n).sum::<u32>(), 1);
+        assert_eq!(brier(&v[..1]), None);
     }
 
     #[test]

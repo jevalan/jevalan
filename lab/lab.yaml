@@ -4,6 +4,7 @@ targets:
   nimble: { backend: ollama,   model: nimble, local: true }
 budget: { max_calls: 200, max_cost_usd: 1.0 }
 repeat: 3
-prices:
-  # Rellenar con la tarifa real en USD por millón de tokens; a cero el coste saldría falsamente nulo.
-  jev-latest: { input_per_mtok: 0.0, output_per_mtok: 0.0 }
+# Sin precio, el coste de un target sale `unknown` y el presupuesto de coste no lo controla. Para medirlo, descomenta
+# y pon la tarifa real en USD por millón de tokens (a cero el coste saldría falsamente nulo):
+# prices:
+#   jev-latest: { input_per_mtok: <tarifa real>, output_per_mtok: <tarifa real> }

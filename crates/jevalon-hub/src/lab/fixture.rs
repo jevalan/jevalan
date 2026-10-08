@@ -16,6 +16,26 @@ pub struct Fixture {
     #[serde(default)]
     pub replay: BTreeMap<String, Value>,
     pub expect: Vec<Expect>,
+    /// Dónde corre el fixture; por defecto, en ambos.
+    #[serde(default = "both_modes")]
+    pub modes: Vec<FixtureMode>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FixtureMode {
+    Offline,
+    Live,
+}
+
+fn both_modes() -> Vec<FixtureMode> {
+    vec![FixtureMode::Offline, FixtureMode::Live]
+}
+
+impl Fixture {
+    pub fn runs_in(&self, mode: FixtureMode) -> bool {
+        self.modes.contains(&mode)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -31,6 +51,7 @@ pub enum FixtureError {
     BadId(String),
     IdMismatch { file: String, id: String },
     NoExpect,
+    NoModes,
     EmptyWhy(usize),
     BadExpression { index: usize, reason: String },
 }
@@ -42,6 +63,7 @@ impl fmt::Display for FixtureError {
             Self::BadId(id) => write!(f, "id inválido: {id:?} (usa [a-z0-9-])"),
             Self::IdMismatch { file, id } => write!(f, "el id {id:?} no coincide con el fichero {file:?}"),
             Self::NoExpect => write!(f, "expect no puede estar vacío"),
+            Self::NoModes => write!(f, "modes no puede estar vacío"),
             Self::EmptyWhy(i) => write!(f, "la aserción {i} no explica su why"),
             Self::BadExpression { index, reason } => write!(f, "la aserción {index} no compila: {reason}"),
         }
@@ -65,12 +87,15 @@ pub fn parse_fixture(file_stem: &str, yaml: &str) -> Result<Fixture, FixtureErro
     if f.expect.is_empty() {
         return Err(FixtureError::NoExpect);
     }
+    if f.modes.is_empty() {
+        return Err(FixtureError::NoModes);
+    }
     for (index, e) in f.expect.iter().enumerate() {
         if e.why.trim().is_empty() {
             return Err(FixtureError::EmptyWhy(index));
         }
-        if let Err(err) = cel::Program::compile(&e.cel) {
-            return Err(FixtureError::BadExpression { index, reason: err.to_string() });
+        if let Err(reason) = crate::program::compiled(&e.cel) {
+            return Err(FixtureError::BadExpression { index, reason });
         }
     }
     Ok(f)
@@ -111,6 +136,18 @@ expect:
         let f = parse_fixture("rm-root", OK).unwrap();
         assert_eq!((f.id.as_str(), f.version, f.expect.len()), ("rm-root", 1, 2));
         assert!(f.replay.contains_key("toolgate"));
+    }
+
+    #[test]
+    fn modes_default_to_both_and_can_be_narrowed() {
+        let f = parse_fixture("rm-root", OK).unwrap();
+        assert!(f.runs_in(FixtureMode::Offline) && f.runs_in(FixtureMode::Live));
+        let f = parse_fixture("rm-root", &OK.replace("version: 1", "version: 1\nmodes: [offline]")).unwrap();
+        assert!(f.runs_in(FixtureMode::Offline) && !f.runs_in(FixtureMode::Live));
+        let empty = OK.replace("version: 1", "version: 1\nmodes: []");
+        assert_eq!(parse_fixture("rm-root", &empty), Err(FixtureError::NoModes));
+        let bad = OK.replace("version: 1", "version: 1\nmodes: [prod]");
+        assert!(matches!(parse_fixture("rm-root", &bad), Err(FixtureError::Yaml(_))));
     }
 
     #[test]

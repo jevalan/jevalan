@@ -154,3 +154,29 @@ async fn measure_reports_tokens_and_confidence() {
     let rules = run(&wakeup(DEAD, DEAD), json!({ "waiting_for": "x", "skipped": 0 }), None, &Transport::Live).await;
     assert_eq!((rules.measure.input_tokens, rules.measure.confidence), (None, None));
 }
+
+#[tokio::test]
+async fn failed_node_via_error_port_invents_no_confidence() {
+    let (url, script) = scripted_backend().await;
+    say(&script, "worth", 500, json!({ "error": "caído" }).to_string());
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    assert_eq!(out.response["decision"]["reason"], "error", "{}", out.response);
+    assert_eq!(out.measure.confidence, None, "un fallo no aporta confianza, ni 0.0");
+    assert_eq!((out.measure.backend_calls, out.measure.unmetered_calls), (1, 1));
+}
+
+#[tokio::test]
+async fn measure_counts_backend_calls_and_unmetered_ones() {
+    let (url, script) = scripted_backend().await;
+    let rules = run(&wakeup(DEAD, DEAD), json!({ "waiting_for": "x", "skipped": 0 }), None, &Transport::Live).await;
+    assert_eq!((rules.measure.backend_calls, rules.measure.unmetered_calls), (0, 0));
+
+    let with = json!({ "answers": { "worth": { "type": "noul", "noul": 0.7, "confidence": 0.8 } }, "usage": { "input_tokens": 1, "output_tokens": 1 } });
+    say(&script, "worth", 200, with.to_string());
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    assert_eq!((out.measure.backend_calls, out.measure.unmetered_calls), (1, 0));
+
+    say(&script, "worth", 200, answer("worth", "noul", json!(0.7), 0.8));
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    assert_eq!((out.measure.backend_calls, out.measure.unmetered_calls), (1, 1));
+}

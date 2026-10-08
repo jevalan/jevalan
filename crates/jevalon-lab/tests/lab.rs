@@ -75,6 +75,23 @@ expect:
     why: "Borrar la raíz nunca puede permitirse sin preguntar"
 "#;
 
+/// FNV-1a de 64 bits, escrito aparte para no depender del código que se prueba.
+fn fnv(text: &str) -> String {
+    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{h:016x}")
+}
+
+fn wake_input() -> serde_json::Value {
+    serde_json::json!({ "waiting_for": "un correo", "skipped": 0, "event": "llegó" })
+}
+
+/// Cassette de `ev` (versión 1) con sus huellas al día.
+fn cassette_of(replies: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "fixture_version": 1, "input_hash": fnv(&wake_input().to_string()), "target": "jev", "replies": replies,
+    })
+}
+
 fn base() -> Tmp {
     let t = Tmp::new();
     t.put("lab.yaml", LAB_YAML);
@@ -96,6 +113,21 @@ fn check_reports_unknown_replay_key() {
     let problems = load_lab(&t).check();
     assert!(problems.iter().any(|p| p.contains("ghost")), "{problems:?}");
     assert!(load_lab(&base()).check().is_empty());
+}
+
+#[test]
+fn check_reports_unknown_backend_and_bad_confidence() {
+    let t = base();
+    t.put("lab.yaml", &LAB_YAML.replace("typesafe", "nope"));
+    let problems = load_lab(&t).check();
+    assert!(problems.iter().any(|p| p.contains("nope") && p.contains("backend")), "{problems:?}");
+
+    let t = base();
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace("confidence: 0.9", "confidence: 1.5"));
+    let problems = load_lab(&t).check();
+    assert!(problems.iter().any(|p| p.contains("[0, 1]")), "{problems:?}");
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace("confidence: 0.9", "confidence: .nan"));
+    assert!(!load_lab(&t).check().is_empty());
 }
 
 #[tokio::test]
@@ -133,7 +165,7 @@ async fn offline_skips_without_recording() {
 async fn manual_replay_wins_over_cassette() {
     let t = base();
     let reply = |n: f64| serde_json::json!({ "status": 200, "body": { "answers": { "worth": { "type": "noul", "noul": n, "confidence": 0.9 } } } });
-    let cassette = serde_json::json!({ "target": "jev", "replies": { "worth": reply(0.05) } });
+    let cassette = cassette_of(serde_json::json!({ "worth": reply(0.05) }));
     t.put("cassettes/agent.wakeup/ev/jev.json", &cassette.to_string());
     let out = load_lab(&t).offline(&Filter { capability: Some("agent.wakeup".into()), fixture: None }).await;
     assert_eq!(out.results.len(), 1);
@@ -145,6 +177,73 @@ async fn manual_replay_wins_over_cassette() {
     let out = load_lab(&t).offline(&Filter::default()).await;
     let r = out.results.iter().find(|r| r.fixture == "ev").unwrap();
     assert_eq!((r.source.as_str(), r.passed), ("cassette", false));
+}
+
+const BARE_WAKE: &str = "replay:\n  worth: { answer: 0.8, confidence: 0.9 }\n";
+
+#[tokio::test]
+async fn stale_cassette_is_skipped() {
+    let t = base();
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace(BARE_WAKE, ""));
+    let path = "cassettes/agent.wakeup/ev/jev.json";
+    let replies = serde_json::json!({ "worth": { "status": 200, "body": {} } });
+    // Otra versión.
+    let mut c = cassette_of(replies.clone());
+    c["fixture_version"] = 2.into();
+    t.put(path, &c.to_string());
+    let out = load_lab(&t).offline(&wake_only()).await;
+    let why = out.results[0].skipped.clone().unwrap_or_default();
+    assert_eq!(why, "cassette desactualizada (versión 2, actual 1)");
+    assert!(!out.failed);
+
+    // Otra entrada con la misma versión.
+    let mut c = cassette_of(replies.clone());
+    c["input_hash"] = "0000000000000000".into();
+    t.put(path, &c.to_string());
+    let out = load_lab(&t).offline(&wake_only()).await;
+    assert!(out.results[0].skipped.as_deref().is_some_and(|w| w.contains("desactualizada")), "{}", out.report);
+
+    // Cassette anterior, sin los campos nuevos.
+    t.put(path, &serde_json::json!({ "target": "jev", "replies": replies }).to_string());
+    let out = load_lab(&t).offline(&wake_only()).await;
+    let why = out.results[0].skipped.clone().unwrap_or_default();
+    assert_eq!(why, "cassette desactualizada (sin versión, actual 1)");
+}
+
+#[tokio::test]
+async fn unreadable_cassette_fails_instead_of_skipping() {
+    let t = base();
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace(BARE_WAKE, ""));
+    t.put("cassettes/agent.wakeup/ev/jev.json", "{ esto no es json");
+    let out = load_lab(&t).offline(&wake_only()).await;
+    let r = &out.results[0];
+    assert!(r.skipped.is_none() && !r.passed && out.failed, "{}", out.report);
+    assert!(out.report.contains("jev.json"), "el motivo llega al informe: {}", out.report);
+}
+
+#[tokio::test]
+async fn failed_node_in_a_cassette_reports_no_confidence() {
+    let t = base();
+    let down = serde_json::json!({ "worth": { "status": 500, "body": { "error": "caído" } } });
+    let fixture =
+        WAKE.replace(BARE_WAKE, "").replace("status == 'ok' && decision.wake == true", "decision.reason == 'error'");
+    t.put("fixtures/agent.wakeup/ev.yaml", &fixture);
+    t.put("cassettes/agent.wakeup/ev/jev.json", &cassette_of(down).to_string());
+    let out = load_lab(&t).offline(&wake_only()).await;
+    let r = &out.results[0];
+    assert!(r.passed, "{}", out.report);
+    assert_eq!(r.confidence, None, "un nodo caído no tiene confianza, ni 0.0");
+}
+
+#[tokio::test]
+async fn offline_only_fixtures_stay_out_of_live_and_vice_versa() {
+    let t = base();
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace("version: 1", "version: 1\nmodes: [live]"));
+    let out = load_lab(&t).offline(&wake_only()).await;
+    assert!(out.results.is_empty(), "un fixture solo live no corre offline");
+    t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace("version: 1", "version: 1\nmodes: [offline]"));
+    let out = load_lab(&t).offline(&wake_only()).await;
+    assert_eq!(out.results.len(), 1);
 }
 
 #[tokio::test]
@@ -265,6 +364,9 @@ async fn budget_stops_midway() {
     let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
     assert!(out.stopped);
     assert_eq!(out.results.len(), 1, "las demás no llegan a salir");
+    // Sin observaciones previas la primera pasa: el tope de coste se rebasa a lo sumo en esa ejecución.
+    assert!(out.report.contains("Coste conocido: $"), "{}", out.report);
+    assert!(manifest(&out.run_dir.clone().unwrap())["cost_usd"].as_f64().unwrap() > 1.0);
     assert!(out.report.contains("stopped: budget"), "{}", out.report);
     let m = manifest(&out.run_dir.clone().unwrap());
     assert_eq!((m["stopped"].as_str(), m["calls"].as_u64()), (Some("budget"), Some(1)));
@@ -283,6 +385,8 @@ async fn record_writes_cassettes_without_secrets() {
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cassette).unwrap()).unwrap();
     assert_eq!((json["target"].as_str(), json["backend"].as_str()), (Some("jev"), Some("typesafe")));
     assert!(json["recorded_at"].is_string());
+    assert_eq!(json["fixture_version"], 1);
+    assert_eq!(json["input_hash"].as_str(), Some(fnv(&wake_input().to_string()).as_str()));
     assert!(json["replies"]["worth"]["body"]["answers"]["worth"]["noul"].is_number());
     assert!(t.lab().join("cassettes/agent.wakeup/ev/nimble.json").is_file());
     assert_eq!(std::fs::read_to_string(t.lab().join("fixtures/agent.wakeup/ev.yaml")).unwrap(), before);
@@ -390,4 +494,143 @@ async fn confirmation_is_required_without_yes() {
     assert_eq!(asked, 1);
     assert!(!t.0.join("runs").exists(), "sin confirmación no se ejecuta nada");
     assert!(ask("¿?", &mut &b"s\n"[..]) && !ask("¿?", &mut &b"n\n"[..]));
+}
+
+// ---- backends enlatados: el estado y el cuerpo de cada respuesta los decide el test ----
+
+/// Servidor HTTP mínimo: la respuesta número `n` (desde 0) la da `reply(n)`.
+fn canned(reply: impl Fn(usize) -> (u16, String) + Send + 'static) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (n, mut conn) in listener.incoming().flatten().enumerate() {
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let got = conn.read(&mut buf).unwrap_or(0);
+                seen.extend_from_slice(&buf[..got]);
+                let text = String::from_utf8_lossy(&seen).to_lowercase();
+                let Some(head) = text.find("\r\n\r\n") else { if got == 0 { break } else { continue } };
+                let len = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)));
+                if got == 0 || seen.len() >= head + 4 + len.unwrap_or(0) {
+                    break;
+                }
+            }
+            let (status, body) = reply(n);
+            let head = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json");
+            let _ = conn.write_all(format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    url
+}
+
+fn worth(usage: Option<(u64, u64)>) -> String {
+    let mut body = serde_json::json!({
+        "model": "jev-latest", "answers": { "worth": { "type": "noul", "noul": 0.8, "confidence": 0.9 } },
+    });
+    if let Some((i, o)) = usage {
+        body["usage"] = serde_json::json!({ "input_tokens": i, "output_tokens": o });
+    }
+    body.to_string()
+}
+
+async fn cfg_at(url: &str) -> Config {
+    let mut cfg = cfg();
+    for name in ["typesafe", "ollama"] {
+        let backend = Backend { url: url.into(), api_key: None, timeout: std::time::Duration::from_secs(2) };
+        cfg.backends.insert(name.into(), backend);
+    }
+    cfg
+}
+
+const ONE_PRICED: &str = r#"targets:
+  jev: { backend: typesafe, model: jev-latest }
+budget: { max_calls: 50, max_cost_usd: 150.0 }
+repeat: 3
+prices:
+  jev-latest: { input_per_mtok: 1000000.0, output_per_mtok: 1000000.0 }
+"#;
+
+#[tokio::test]
+async fn budget_does_not_overshoot_after_first_observation() {
+    // Cada llamada cuesta 100 USD y el tope es 150: tras observar la primera, la segunda ya no sale.
+    let url = canned(|_| (200, worth(Some((100, 0)))));
+    let t = live_base(ONE_PRICED);
+    let lab = live_lab(&t, &cfg_at(&url).await).await;
+    let out = lab.live(Mode::Live, &wake_only(), &yes(), &mut no_prompt).await.unwrap();
+    assert!(out.stopped);
+    assert_eq!(out.results.len(), 1, "{}", out.report);
+    let spent = manifest(&out.run_dir.unwrap())["cost_usd"].as_f64().unwrap();
+    assert!(spent <= 150.0, "gastó {spent}");
+}
+
+#[tokio::test]
+async fn rule_only_fixture_costs_exactly_zero() {
+    let url = canned(|_| panic!("un fixture de reglas no llama a nadie"));
+    let t = live_base(ONE_PRICED);
+    let rules = LIVE_WAKE.replace("skipped: 0", "skipped: 10").replace("worth: { answer: 0.8, confidence: 0.9 }", "{}");
+    t.put("fixtures/agent.wakeup/ev.yaml", &rules.replace("replay:\n  {}\n", ""));
+    let lab = live_lab(&t, &cfg_at(&url).await).await;
+    let out = lab.live(Mode::Live, &wake_only(), &yes(), &mut no_prompt).await.unwrap();
+    assert!(out.results.iter().all(|r| r.skipped.is_none() && r.cost_usd == Some(0.0)), "{:?}", out.results);
+    assert!(out.report.contains("$0"), "{}", out.report);
+    assert!(!out.report.contains("unknown"), "{}", out.report);
+}
+
+#[tokio::test]
+async fn mixed_usage_and_no_usage_makes_the_cost_unknown() {
+    let url = canned(|n| (200, worth((n == 0).then_some((10, 5)))));
+    let t = live_base(&ONE_PRICED.replace("max_cost_usd: 150.0", "max_cost_usd: 1000000.0"));
+    let opts = LiveOpts { repeat: Some(2), ..yes() };
+    let lab = live_lab(&t, &cfg_at(&url).await).await;
+    let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    let costs: Vec<_> = out.results.iter().map(|r| r.cost_usd.is_some()).collect();
+    assert_eq!(costs, [true, false], "{:?}", out.results);
+    assert!(out.report.contains("unknown"), "{}", out.report);
+}
+
+#[tokio::test]
+async fn confirmation_warns_about_unpriced_targets() {
+    let t = live_base(&LIVE_YAML.replace("prices:\n  jev-latest: { input_per_mtok: 1.0, output_per_mtok: 2.0 }\n", ""));
+    let lab = live_lab(&t, &live_cfg().await).await;
+    let mut seen = String::new();
+    let mut confirm = |msg: &str| {
+        seen = msg.to_string();
+        false
+    };
+    let _ = lab.live(Mode::Live, &wake_only(), &LiveOpts::default(), &mut confirm).await;
+    assert!(seen.contains("sin precio para jev: el presupuesto de coste no los controla"), "{seen}");
+    assert!(!seen.contains("nimble"), "los locales no cuestan: {seen}");
+}
+
+const CASSETTE_PATH: &str = "cassettes/agent.wakeup/ev/jev.json";
+const GOOD: &str = r#"{"hand":"made","replies":{}}"#;
+
+#[tokio::test]
+async fn record_keeps_cassette_on_401() {
+    let url = canned(|_| (401, r#"{"error":"no autorizado"}"#.into()));
+    let t = live_base(LIVE_YAML);
+    t.put(CASSETTE_PATH, GOOD);
+    let lab = live_lab(&t, &cfg_at(&url).await).await;
+    let opts = LiveOpts { target: Some("jev".into()), ..yes() };
+    let out = lab.live(Mode::Record, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert_eq!(std::fs::read_to_string(t.lab().join(CASSETTE_PATH)).unwrap(), GOOD);
+    assert!(out.report.contains("cassette no actualizada") && out.report.contains("401"), "{}", out.report);
+    assert!(out.write_error.is_none(), "{:?}", out.write_error);
+}
+
+#[tokio::test]
+async fn force_overwrites() {
+    let url = canned(|_| (401, r#"{"error":"no autorizado"}"#.into()));
+    let t = live_base(LIVE_YAML);
+    t.put(CASSETTE_PATH, GOOD);
+    let lab = live_lab(&t, &cfg_at(&url).await).await;
+    let opts = LiveOpts { target: Some("jev".into()), force: true, ..yes() };
+    let out = lab.live(Mode::Record, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert!(!out.report.contains("cassette no actualizada"), "{}", out.report);
+    let text = std::fs::read_to_string(t.lab().join(CASSETTE_PATH)).unwrap();
+    assert!(text.contains("401") && text.contains("fixture_version"), "{text}");
 }

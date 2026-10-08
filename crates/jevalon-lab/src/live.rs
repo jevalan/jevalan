@@ -1,12 +1,14 @@
 //! `record` y `live`: la matriz fixtures × targets × repeticiones contra backends reales, con presupuesto.
 
 use crate::budget::{Tally, longest_path};
+use crate::load::input_hash;
 use crate::run::{Filter, finish_line, request};
 use crate::{Case, Lab, ResultLine, RunOutcome, write};
 use jevalon_daemon::hub::execute::execute;
 use jevalon_daemon::hub::transport::{Recordings, Transport};
 use jevalon_hub::capability::Provider;
 use jevalon_hub::lab::config::Target;
+use jevalon_hub::lab::fixture::FixtureMode;
 use jevalon_hub::lab::metrics::{Cost, Sample, cost_of, reliability, summarize};
 use jevalon_hub::lab::report::render_capability;
 use serde_json::{Value, json};
@@ -36,6 +38,8 @@ pub struct LiveOpts {
     pub repeat: Option<u32>,
     /// Sin pedir confirmación.
     pub yes: bool,
+    /// `record`: sobrescribe la cassette aunque la grabación traiga fallos.
+    pub force: bool,
 }
 
 /// Una ejecución prevista de la matriz.
@@ -53,6 +57,8 @@ struct Done {
     line: ResultLine,
     cost: Cost,
     replies: Recordings,
+    /// Llamadas a backends que se hicieron de verdad.
+    made: u32,
 }
 
 impl Lab {
@@ -83,12 +89,21 @@ impl Lab {
                 budget.max_calls
             ));
         }
-        let message = format!(
+        let mut message = format!(
             "{} ejecuciones, {planned} llamadas previstas de {} permitidas (coste máximo ${:.2}).",
             jobs.len(),
             budget.max_calls,
             budget.max_cost_usd
         );
+        let unpriced: BTreeSet<&str> = jobs
+            .iter()
+            .filter(|j| !self.priced(j) && !j.spec.is_some_and(|t| t.local))
+            .map(|j| j.target.as_str())
+            .collect();
+        if !unpriced.is_empty() {
+            let names = unpriced.into_iter().collect::<Vec<_>>().join(", ");
+            let _ = write!(message, "\nsin precio para {names}: el presupuesto de coste no los controla");
+        }
         if !opts.yes && !confirm(&message) {
             return Err("cancelado: no se confirmó".into());
         }
@@ -97,30 +112,35 @@ impl Lab {
         let (mut tally, mut stopped) = (Tally::new(budget), false);
         let mut costs: Vec<Cost> = vec![Cost::Unknown; results.len()];
         let mut reported = BTreeMap::new();
-        let mut problems = Vec::new();
+        let (mut problems, mut banners) = (Vec::new(), Vec::new());
         for job in &jobs {
-            if tally.exhausted(job.calls) {
+            if tally.exhausted(job.calls, self.priced(job)) {
                 stopped = true;
                 break;
             }
-            let Done { line, cost, replies } = self.run_job(job).await;
-            tally.calls += job.calls;
-            if let Cost::Known(usd) = cost {
-                tally.cost += usd;
-            }
+            let Done { line, cost, replies, made } = self.run_job(job).await;
+            tally.record(job.calls, made, if let Cost::Known(usd) = cost { Some(usd) } else { None });
             if let Some(model) = replies.values().find_map(|r| r["body"]["model"].as_str()) {
                 reported.entry(job.target.clone()).or_insert_with(|| model.to_string());
             }
-            if mode == Mode::Record
-                && let Err(e) = self.write_cassette(job, &replies, &started.utc)
-            {
-                problems.push(e);
+            if mode == Mode::Record {
+                match self.write_cassette(job, &replies, &line, &started.utc, opts.force) {
+                    Ok(Some(why)) => banners.push(format!(
+                        "cassette no actualizada: {}/{}/{}: {why} (usa --force para sobrescribirla)",
+                        job.case.cap.name, job.case.fixture.id, job.target
+                    )),
+                    Ok(None) => {}
+                    Err(e) => problems.push(e),
+                }
             }
             results.push(line);
             costs.push(cost);
         }
 
-        let report = self.report(mode, repeat, &results, &costs, &tally, stopped);
+        if stopped {
+            banners.insert(0, "Detenido: presupuesto agotado (stopped: budget); los resultados son parciales.".into());
+        }
+        let report = self.report(mode, repeat, &results, &costs, &tally, &banners);
         let failed = results.iter().any(|r| r.skipped.is_none() && !r.passed);
         let used = write::Consumed { calls: tally.calls, cost_usd: tally.cost, stopped, repeat, reported };
         let run_dir = match write::write_run(self, mode.as_str(), &started, &results, &report, &used) {
@@ -138,7 +158,8 @@ impl Lab {
     fn plan<'a>(&'a self, filter: &Filter, opts: &LiveOpts, repeat: u32) -> (Vec<Job<'a>>, Vec<ResultLine>) {
         let (mut jobs, mut skipped) = (Vec::new(), Vec::new());
         let admitted = self.cases.iter().filter(|c| {
-            filter.capability.as_deref().is_none_or(|n| n == c.cap.name)
+            c.fixture.runs_in(FixtureMode::Live)
+                && filter.capability.as_deref().is_none_or(|n| n == c.cap.name)
                 && filter.fixture.as_deref().is_none_or(|f| f == c.fixture.id)
         });
         for case in admitted {
@@ -188,7 +209,7 @@ impl Lab {
             Ok(req) => req,
             Err(e) => {
                 line.skipped = Some(e);
-                return Done { line, cost: Cost::Unknown, replies: Recordings::new() };
+                return Done { line, cost: Cost::Unknown, replies: Recordings::new(), made: 0 };
             }
         };
         let flow = job.spec.and_then(|t| self.target_flow(&case.cap, t));
@@ -196,8 +217,12 @@ impl Lab {
         let tape = Arc::new(Mutex::new(Recordings::new()));
         let done = execute(&self.state, &req, Some(&case.cap), flow, &Transport::Record(tape.clone())).await;
         finish_line(&mut line, &case.fixture, &done);
+        let m = &done.measure;
         let cost = match job.spec {
-            Some(t) => cost_of(line.input_tokens, line.output_tokens, self.config.prices.get(&t.model), t.local),
+            Some(t) => {
+                let price = self.config.prices.get(&t.model);
+                cost_of(m.backend_calls, m.unmetered_calls, line.input_tokens, line.output_tokens, price, t.local)
+            }
             None => Cost::Unknown,
         };
         line.cost_usd = match cost {
@@ -206,26 +231,46 @@ impl Lab {
             Cost::Unknown => None,
         };
         let replies = tape.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        Done { line, cost, replies }
+        Done { line, cost, replies, made: m.backend_calls }
+    }
+
+    /// ¿Tiene precio el modelo del target? Solo entonces el presupuesto de coste lo controla.
+    fn priced(&self, job: &Job<'_>) -> bool {
+        job.spec.is_some_and(|t| !t.local && self.config.prices.contains_key(&t.model))
     }
 
     /// `cassettes/<cap>/<fixture>/<target>.json`: solo `status` y cuerpo; ni cabeceras, ni claves, ni petición.
-    fn write_cassette(&self, job: &Job<'_>, replies: &Recordings, at: &str) -> Result<(), String> {
+    /// Devuelve el motivo si respeta la cassette anterior en vez de sustituirla por una grabación con fallos.
+    fn write_cassette(
+        &self,
+        job: &Job<'_>,
+        replies: &Recordings,
+        line: &ResultLine,
+        at: &str,
+        force: bool,
+    ) -> Result<Option<String>, String> {
         if replies.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
+        if !force && let Some(why) = spoiled(replies, &line.status) {
+            return Ok(Some(why));
+        }
+        let fx = &job.case.fixture;
         let cassette: Value = json!({
             "recorded_at": at,
+            "fixture_version": fx.version,
+            "input_hash": input_hash(fx),
             "target": job.target,
             "backend": job.spec.map(|t| &t.backend),
             "model": job.spec.map(|t| &t.model),
             "replies": replies,
         });
-        let dir = self.root.join("cassettes").join(&job.case.cap.name).join(&job.case.fixture.id);
+        let dir = self.root.join("cassettes").join(&job.case.cap.name).join(&fx.id);
         let path = dir.join(format!("{}.json", job.target));
         let text = serde_json::to_string_pretty(&cassette).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(&path, text))
+            .map(|()| None)
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -236,11 +281,11 @@ impl Lab {
         results: &[ResultLine],
         costs: &[Cost],
         tally: &Tally,
-        stopped: bool,
+        banners: &[String],
     ) -> String {
         let mut out = format!("# Laboratorio · {}\n\n", mode.as_str());
-        if stopped {
-            out.push_str("> Detenido: presupuesto agotado (stopped: budget); los resultados son parciales.\n\n");
+        for banner in banners {
+            let _ = writeln!(out, "> {banner}\n");
         }
         let max = self.config.budget.map_or(0, |b| b.max_calls);
         let _ = writeln!(out, "Llamadas (cota): {} de {max}. Coste conocido: ${:.4}.\n", tally.calls, tally.cost);
@@ -262,6 +307,14 @@ impl Lab {
         }
         out
     }
+}
+
+/// Motivo para no fiarse de una grabación: la ejecución acabó en error o algún backend no contestó 2xx.
+fn spoiled(replies: &Recordings, status: &str) -> Option<String> {
+    if let Some(code) = replies.values().filter_map(|r| r["status"].as_u64()).find(|c| !(200..300).contains(c)) {
+        return Some(format!("el backend respondió {code}"));
+    }
+    (status == "error").then(|| "la ejecución terminó en error".to_string())
 }
 
 fn sample(r: &ResultLine, cost: Cost) -> Sample {

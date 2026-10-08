@@ -56,7 +56,10 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                 let duration_ms = asked.elapsed().as_millis() as u64;
                 let reply = judge(tracer, backend, flow, node, result, duration_ms);
                 if let Some(step) = run.answer(reply, duration_ms) {
-                    io.note_confidence(step.confidence.unwrap_or(0.0));
+                    // Un fallo de backend no aporta confianza: jamás se inventa una.
+                    if let Some(confidence) = step.confidence {
+                        io.note_confidence(confidence);
+                    }
                     tracer.emit(EventKind::NodeEnd {
                         flow: name.into(),
                         node: node.into(),

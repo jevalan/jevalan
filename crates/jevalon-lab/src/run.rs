@@ -1,12 +1,13 @@
 //! Ejecución de la matriz de fixtures.
 
+use crate::load::stale;
 use crate::{Case, FailedAssert, Lab, ResultLine, RunOutcome, write};
 use jevalon_daemon::hub::execute::{Executed, execute};
 use jevalon_daemon::hub::transport::{Recordings, Transport, system_one_reply};
 use jevalon_hub::capability::Provider;
 use jevalon_hub::envelope::{HubRequest, parse_request};
 use jevalon_hub::lab::assert::assert;
-use jevalon_hub::lab::fixture::Fixture;
+use jevalon_hub::lab::fixture::{Fixture, FixtureMode};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ impl Lab {
     pub async fn offline(&self, filter: &Filter) -> RunOutcome {
         let started = write::Stamp::now();
         let mut results = Vec::new();
-        for case in self.cases.iter().filter(|c| filter.admits(c)) {
+        for case in self.cases.iter().filter(|c| filter.admits(c) && c.fixture.runs_in(FixtureMode::Offline)) {
             results.push(self.offline_case(case).await);
         }
         let failed = results.iter().any(|r| r.skipped.is_none() && !r.passed);
@@ -60,8 +61,12 @@ impl Lab {
             rec.insert(key.clone(), reply);
         }
         match self.cassette(&cap.name, &fx.id, &target) {
-            Ok(Some(replies)) => {
-                for (key, value) in replies.as_object().into_iter().flatten() {
+            Ok(Some(cassette)) => {
+                if let Some(why) = stale(&cassette, fx) {
+                    line.skipped = Some(why);
+                    return line;
+                }
+                for (key, value) in cassette["replies"].as_object().into_iter().flatten() {
                     if !rec.contains_key(key) {
                         rec.insert(key.clone(), value.clone());
                         line.source = "cassette".into();
@@ -69,8 +74,11 @@ impl Lab {
                 }
             }
             Ok(None) => {}
+            // Una cassette rota no es un caso por grabar: es un fallo que hay que ver.
             Err(e) => {
-                line.skipped = Some(format!("cassette ilegible: {e}"));
+                line.status = "error".into();
+                line.failed_asserts =
+                    vec![FailedAssert { why: "la cassette debe poder leerse".into(), reason: Some(e) }];
                 return line;
             }
         }

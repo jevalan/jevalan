@@ -46,14 +46,39 @@ pub fn fnv1a64(text: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn git_commit() -> String {
-    std::process::Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|| "unknown".into())
+/// Commit actual leído de `.git` (sin lanzar procesos), buscando desde `from` hacia arriba; `unknown` si no hay.
+fn git_commit(from: &std::path::Path) -> String {
+    let start = std::path::absolute(from).unwrap_or_else(|_| from.to_path_buf());
+    start.ancestors().find_map(|dir| head_of(&dir.join(".git"))).unwrap_or_else(|| "unknown".into())
+}
+
+fn head_of(dot_git: &std::path::Path) -> Option<String> {
+    // En un worktree `.git` es un fichero que apunta al directorio real.
+    let git = if dot_git.is_file() {
+        let text = std::fs::read_to_string(dot_git).ok()?;
+        dot_git.parent()?.join(text.trim().strip_prefix("gitdir:")?.trim())
+    } else {
+        dot_git.to_path_buf()
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("ref:").map(str::trim) else {
+        return is_sha(head).then(|| head.to_string());
+    };
+    // Las referencias de un worktree viven en el directorio común.
+    let common = std::fs::read_to_string(git.join("commondir")).map_or_else(|_| git.clone(), |c| git.join(c.trim()));
+    [&git, &common].into_iter().find_map(|dir| {
+        let loose = std::fs::read_to_string(dir.join(name)).ok().map(|t| t.trim().to_string());
+        let packed = || {
+            let text = std::fs::read_to_string(dir.join("packed-refs")).ok()?;
+            text.lines().find_map(|l| l.strip_suffix(name)?.trim().split(' ').next().map(String::from))
+        };
+        loose.or_else(packed).filter(|sha| is_sha(sha))
+    })
+}
+
+fn is_sha(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Lo que consumió una ejecución con llamadas reales.
@@ -90,7 +115,7 @@ pub fn write_run(
         "run_id": stamp.run_id,
         "mode": mode,
         "started_at_utc": stamp.utc,
-        "git_commit": git_commit(),
+        "git_commit": git_commit(&lab.root),
         "jevalon_version": env!("CARGO_PKG_VERSION"),
         "lab_yaml_hash": fnv1a64(&lab.yaml),
         "targets": targets,
@@ -147,4 +172,49 @@ pub fn offline_report(results: &[ResultLine]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jevalon-git-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git/refs/heads")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_a_loose_ref_without_spawning_git() {
+        let dir = scratch("loose");
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+        std::fs::write(dir.join(".git/refs/heads/master"), format!("{SHA}\n")).unwrap();
+        std::fs::create_dir_all(dir.join("lab")).unwrap();
+        assert_eq!(git_commit(&dir.join("lab")), SHA);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_packed_refs_and_detached_heads() {
+        let dir = scratch("packed");
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dir.join(".git/packed-refs"), format!("# pack-refs\n{SHA} refs/heads/main\n")).unwrap();
+        assert_eq!(git_commit(&dir), SHA);
+        std::fs::write(dir.join(".git/HEAD"), format!("{SHA}\n")).unwrap();
+        assert_eq!(git_commit(&dir), SHA);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_without_a_repository() {
+        let dir = std::env::temp_dir().join(format!("jevalon-nogit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // El temporal podría colgar de un repositorio ajeno: basta con que no devuelva basura.
+        let got = git_commit(&dir);
+        assert!(got == "unknown" || is_sha(&got));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

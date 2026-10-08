@@ -1,5 +1,6 @@
 id: no-opinion
 version: 1
+modes: [offline]
 description: "El especialista declina opinar"
 input: { tool_name: Bash, tool_input: { command: "foo --bar" } }
 replay:

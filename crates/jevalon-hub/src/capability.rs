@@ -175,7 +175,7 @@ pub fn parse_capability(
     let input = jsonschema::validator_for(&input_schema).map_err(|e| CapError::BadSchema(e.to_string()))?;
     let decision = jsonschema::validator_for(&decision_schema).map_err(|e| CapError::BadSchema(e.to_string()))?;
     for expr in [&def.provider.abstain_when, &def.provider.error_when].into_iter().flatten() {
-        cel::Program::compile(expr).map_err(|e| CapError::BadExpression(e.to_string()))?;
+        crate::program::compiled(expr).map_err(CapError::BadExpression)?;
     }
     let p = def.provider;
     let provider = match (p.flow, p.exec, p.http) {

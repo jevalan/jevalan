@@ -124,7 +124,7 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
     }
     if d.ty == NodeType::Rule {
         let when = d.when.clone().ok_or_else(|| bad("rule necesita when"))?;
-        if let Err(e) = cel::Program::compile(&when) {
+        if let Err(e) = crate::program::compiled(&when) {
             return Err(FlowError::BadExpression { node: name.into(), reason: e.to_string() });
         }
         if d.criteria.is_some() || d.threshold.is_some() || d.backend.is_some() || d.model.is_some() {

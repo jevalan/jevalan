@@ -84,7 +84,7 @@ fn holds(expr: &str, response: &Value) -> bool {
 
 /// `None` si la expresión no compila, no se evalúa o no da un booleano.
 fn eval(expr: &str, response: &Value) -> Option<bool> {
-    let program = cel::Program::compile(expr).ok()?;
+    let program = crate::program::compiled(expr).ok()?;
     let mut ctx = cel::Context::default();
     ctx.add_variable("response", response.clone()).ok()?;
     match program.execute(&ctx) {

@@ -99,6 +99,9 @@ enum LabAction {
         /// No pedir confirmación.
         #[arg(long)]
         yes: bool,
+        /// Sobrescribe la cassette aunque la grabación traiga fallos (401, 500, error).
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
         args: LabArgs,
     },
@@ -200,8 +203,15 @@ fn serve(config: Option<PathBuf>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(jevalon_daemon::serve(cfg)) {
-        Ok(()) => ExitCode::SUCCESS,
+    // `block_on` ejecuta el futuro en el hilo principal (1 MB de pila en Windows): el arranque, que compila CEL
+    // al cargar flujos y capacidades, se lanza en un worker del runtime.
+    let result = runtime.block_on(async { tokio::spawn(jevalon_daemon::serve(cfg)).await });
+    match result {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(e)) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
