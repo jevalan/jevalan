@@ -17,6 +17,8 @@ const PAD: u16 = 2;
 const MIN_GAP: u16 = 6;
 const HUB_H: u16 = 5;
 const ENGINE_GAP: u16 = 2;
+/// Aire mínimo entre chips contiguos.
+const CHIP_GAP: u16 = 4;
 const BOX_H: u16 = 3;
 
 /// Alto del hub dibujado como switch: marco, tres filas de puertos, marco y patas.
@@ -51,22 +53,24 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     let k = hooks.len() as u16;
     let m = t.backends().count() as u16;
 
-    // El switch mide lo que sus puertos; nunca más de 2/3 del hueco, ni menos de lo que piden los chips.
+    // El switch mide lo que sus puertos; nunca más de 4/5 del hueco.
     let region_x = CLIENT_W + MIN_GAP;
     let avail = width.saturating_sub(region_x);
     let led = if hardware_mode { LED_PANEL_W } else { 0 };
     let content = 2 + led + k * PORT_W + 2 * k.saturating_sub(1) + 2 * PAD;
-    let chips = ENGINE_W * (m + 1);
-    let hub_w = content.min(avail * 2 / 3).max(chips).min(avail);
+    let hub_w = content.min(avail * 4 / 5);
     let hub_x = region_x + (avail - hub_w) / 2;
 
     // ponytail: por debajo de 13 filas no caben switch y chips; se vuelve a las cajas planas.
     let (hub_h, engine_h) = if hardware_mode { (SWITCH_H, CHIP_H) } else { (HUB_H, BOX_H) };
 
-    let hub_y = if hardware_mode {
-        height.saturating_sub(SWITCH_H + ENGINE_GAP + CHIP_H) / 2
+    // Con altura de sobra, el hueco se reparte en tercios: margen, aire entre switch y chips, margen.
+    let (hub_y, engine_gap) = if hardware_mode {
+        let free = height - SWITCH_H - CHIP_H;
+        let gap = (free / 3).max(ENGINE_GAP);
+        (free.saturating_sub(gap) / 2, gap)
     } else {
-        height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2
+        (height.saturating_sub(HUB_H + ENGINE_GAP + BOX_H) / 2, ENGINE_GAP)
     };
     out.push((NodeId::Hub, Placed { x: hub_x, y: hub_y, w: hub_w, h: hub_h }));
 
@@ -81,11 +85,26 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
         }
     }
 
+    // Los chips se reparten por toda la región; si no caben con aire, se apiñan centrados.
     let engines: Vec<&str> = t.backends().map(|(name, _)| name).collect();
-    let engine_y = hub_y + hub_h + ENGINE_GAP;
+    let engine_y = hub_y + hub_h + engine_gap;
+    let spread = m > 0 && avail / (m + 1) > ENGINE_W + CHIP_GAP;
+    let step = if spread {
+        0
+    } else if m * ENGINE_W + m.saturating_sub(1) * CHIP_GAP <= avail {
+        ENGINE_W + CHIP_GAP
+    } else {
+        ENGINE_W
+    };
+    let packed = (m * ENGINE_W + m.saturating_sub(1) * (step - ENGINE_W.min(step))).min(avail);
     for (i, name) in engines.into_iter().enumerate() {
-        let center = hub_x + hub_w * (i as u16 + 1) / (m + 1);
-        let x = center.saturating_sub(ENGINE_W / 2);
+        let i = i as u16;
+        let x = if spread {
+            (region_x + avail * (i + 1) / (m + 1)).saturating_sub(ENGINE_W / 2)
+        } else {
+            region_x + (avail - packed) / 2 + i * step
+        };
+        let x = x.min(width.saturating_sub(ENGINE_W));
         out.push((NodeId::Backend(name.to_string()), Placed { x, y: engine_y, w: ENGINE_W, h: engine_h }));
     }
 
@@ -297,5 +316,79 @@ mod tests {
                 assert!(!overlaps(*p, *q));
             }
         }
+    }
+
+    fn hub_and_chips(t: &Topology, w: u16, h: u16) -> (Placed, Vec<Placed>) {
+        let placed = layout(t, w, h);
+        let chips = placed.iter().filter(|(n, _)| matches!(n, NodeId::Backend(_))).map(|(_, p)| *p).collect();
+        (get(&placed, &NodeId::Hub), chips)
+    }
+
+    #[test]
+    fn chip_gap_grows_with_height() {
+        let t = topo_with_clients(2);
+        let gap = |h| {
+            let (hub, chips) = hub_and_chips(&t, 120, h);
+            chips[0].y - (hub.y + hub.h)
+        };
+        assert!(gap(30) > gap(15), "{} vs {}", gap(30), gap(15));
+        assert!(gap(15) >= ENGINE_GAP);
+    }
+
+    #[test]
+    fn chips_are_spread_with_air() {
+        let (_, mut chips) = hub_and_chips(&topo_with_clients(2), 120, 30);
+        chips.sort_by_key(|c| c.x);
+        assert_eq!(chips.len(), 2);
+        assert!(chips[1].x - (chips[0].x + chips[0].w) >= CHIP_GAP);
+    }
+
+    #[test]
+    fn chips_never_overlap_hub_or_clients() {
+        for engines in 1..=4 {
+            let mut t = topo_with_clients(4);
+            for e in 0..engines {
+                let definition = serde_json::json!({ "nodes": { "n": { "backend": format!("be{e}") } } });
+                let kind = EventKind::FlowLoaded { flow: format!("g{e}"), nodes: 1, definition };
+                let ev = Event {
+                    v: SCHEMA_VERSION,
+                    id: "x".into(),
+                    ts: String::new(),
+                    trace_id: format!("flow:g{e}:1"),
+                    seq: 1,
+                    source: "test".into(),
+                    kind,
+                };
+                t.reduce(&ev, Instant::now());
+            }
+            for (w, h) in [(100, 20), (120, 30), (160, 40), (200, 60)] {
+                let m = t.backends().count() as u16;
+                if m * ENGINE_W > w - CLIENT_W - MIN_GAP {
+                    continue;
+                }
+                let placed = layout(&t, w, h);
+                let chips: Vec<Placed> =
+                    placed.iter().filter(|(n, _)| matches!(n, NodeId::Backend(_))).map(|(_, p)| *p).collect();
+                for (i, c) in chips.iter().enumerate() {
+                    assert!(c.x + c.w <= w && c.y + c.h <= h);
+                    for (id, p) in &placed {
+                        if !matches!(id, NodeId::Backend(_)) && !matches!(id, NodeId::Port(_)) {
+                            assert!(!overlaps(*c, *p), "{id:?} pisa un chip en {w}x{h} con {engines} motores");
+                        }
+                    }
+                    for d in &chips[i + 1..] {
+                        assert!(!overlaps(*c, *d), "chips solapados en {w}x{h}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hub_no_longer_depends_on_chips() {
+        let t = topo_with_clients(2);
+        let k = t.ports().len() as u16;
+        let content = 2 + LED_PANEL_W + k * PORT_W + 2 * (k - 1) + 2 * PAD;
+        assert_eq!(get(&layout(&t, 160, 30), &NodeId::Hub).w, content);
     }
 }
