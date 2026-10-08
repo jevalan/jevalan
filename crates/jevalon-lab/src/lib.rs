@@ -1,0 +1,120 @@
+//! Laboratorio Jev: carga `lab/`, ejecuta los fixtures y escribe `runs/`.
+
+mod load;
+mod run;
+mod write;
+
+use jevalon_daemon::AppState;
+use jevalon_flow::{Flow, NodeType};
+use jevalon_hub::capability::{Capability, Provider};
+use jevalon_hub::lab::config::{LabConfig, Target};
+use jevalon_hub::lab::fixture::{Fixture, check_fixture};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub use run::Filter;
+
+pub(crate) struct Case {
+    pub cap: Arc<Capability>,
+    pub fixture: Fixture,
+}
+
+pub struct Lab {
+    pub(crate) state: AppState,
+    pub(crate) root: PathBuf,
+    /// Por defecto, `runs/` junto a `lab/`.
+    pub runs_dir: PathBuf,
+    pub(crate) yaml: String,
+    pub(crate) config: LabConfig,
+    /// Targets en el orden de `lab.yaml`.
+    pub(crate) order: Vec<String>,
+    pub(crate) cases: Vec<Case>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FailedAssert {
+    pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Una línea de `results.jsonl` (spec §5.1).
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultLine {
+    pub fixture: String,
+    pub fixture_version: u32,
+    pub capability: String,
+    pub target: String,
+    pub repeat: u32,
+    pub source: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub passed: bool,
+    pub failed_asserts: Vec<FailedAssert>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+    pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    /// `null` = desconocido.
+    pub cost_usd: Option<f64>,
+}
+
+pub struct RunOutcome {
+    pub results: Vec<ResultLine>,
+    pub failed: bool,
+    pub report: String,
+    pub run_dir: Option<PathBuf>,
+    pub write_error: Option<String>,
+}
+
+impl Lab {
+    pub fn fixture_count(&self) -> usize {
+        self.cases.len()
+    }
+
+    /// Nodos Jev (no `rule`) del flujo de la capacidad, con su tipo.
+    pub(crate) fn jev_nodes(&self, cap: &Capability) -> Vec<(String, NodeType)> {
+        let Provider::Flow { flow } = &cap.provider else { return Vec::new() };
+        let Some(flow) = self.state.flows.get(flow) else { return Vec::new() };
+        flow.nodes.iter().filter(|(_, n)| n.ty != NodeType::Rule).map(|(k, n)| (k.clone(), n.ty)).collect()
+    }
+
+    /// El flujo de la capacidad con `backend`/`model` del target; el registro no se toca.
+    pub(crate) fn target_flow(&self, cap: &Capability, target: &Target) -> Option<Arc<Flow>> {
+        let Provider::Flow { flow } = &cap.provider else { return None };
+        let mut flow = (*self.state.flows.get(flow)?).clone();
+        for node in flow.nodes.values_mut().filter(|n| n.ty != NodeType::Rule) {
+            node.backend = target.backend.clone();
+            node.model = target.model.clone();
+        }
+        Some(Arc::new(flow))
+    }
+
+    /// Validaciones de spec §3 sin red; vacío si todo está en orden.
+    pub fn check(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        for Case { cap, fixture } in &self.cases {
+            let nodes = self.jev_nodes(cap);
+            let is_flow = matches!(cap.provider, Provider::Flow { .. });
+            let key_ok = |k: &str| {
+                if is_flow { nodes.iter().any(|(n, _)| n == k) } else { k == cap.provider_id }
+            };
+            let at = format!("{}/{}", cap.name, fixture.id);
+            problems.extend(check_fixture(fixture, cap, &key_ok).into_iter().map(|p| format!("{at}: {p}")));
+            for (node, _) in nodes.iter().filter(|(n, _)| fixture.replay.contains_key(n)) {
+                let v = &fixture.replay[node];
+                if v.get("answer").is_none() || !v["confidence"].is_number() {
+                    problems.push(format!("{at}: el replay de {node:?} necesita answer y confidence"));
+                }
+            }
+        }
+        problems
+    }
+}

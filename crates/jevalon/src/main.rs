@@ -1,3 +1,4 @@
+mod lab;
 mod live;
 mod specialist;
 
@@ -53,6 +54,11 @@ enum Cmd {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Laboratorio: comprueba fixtures y los reproduce sin red.
+    Lab {
+        #[command(subcommand)]
+        action: LabAction,
+    },
     /// Especialista simulado (lo usa la demo como proveedor `exec`).
     #[command(hide = true)]
     MockSpecialist {
@@ -66,6 +72,32 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum LabAction {
+    /// Valida `lab.yaml` y los fixtures, sin red.
+    Check(LabArgs),
+    /// Reproduce los fixtures con su `replay` o con las cassettes.
+    Offline {
+        /// Solo esta capacidad.
+        capability: Option<String>,
+        /// Solo este fixture.
+        #[arg(long)]
+        fixture: Option<String>,
+        #[command(flatten)]
+        args: LabArgs,
+    },
+}
+
+#[derive(clap::Args)]
+struct LabArgs {
+    /// Fichero de configuración del daemon; sin él, `JEVALON_CONFIG` o los valores por defecto.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Directorio del laboratorio.
+    #[arg(long, default_value = "lab")]
+    lab_dir: PathBuf,
+}
+
 fn main() -> ExitCode {
     match Cli::parse().cmd {
         Cmd::Tui { fake, url, token, fx, fake_rate, fake_seed, config, demo, rate } => {
@@ -76,6 +108,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Serve { config } => serve(config),
+        Cmd::Lab { action } => lab::run(action),
         Cmd::MockSpecialist { capability, fail, fail_flag } => specialist::run(&capability, fail, fail_flag.as_deref()),
     }
 }
@@ -104,18 +137,26 @@ fn finish(result: std::io::Result<()>) -> ExitCode {
     }
 }
 
-fn serve(config: Option<PathBuf>) -> ExitCode {
+/// Configuración del daemon como la arma `serve`: fichero, `JEVALON_*` y `.env`.
+fn load_cfg(config: Option<&std::path::Path>) -> Result<jevalon_daemon::config::Config, ExitCode> {
     let dotenv = read_dotenv();
     let env = |key: &str| std::env::var(key).ok().or_else(|| dotenv.get(key).cloned());
-    let cfg = match load(config.as_deref(), &env) {
+    match load(config, &env) {
         Ok(mut cfg) => {
             cfg.hub.dotenv = dotenv.clone();
-            cfg
+            Ok(cfg)
         }
         Err(e) => {
             eprintln!("configuración inválida: {e}");
-            return ExitCode::from(2);
+            Err(ExitCode::from(2))
         }
+    }
+}
+
+fn serve(config: Option<PathBuf>) -> ExitCode {
+    let cfg = match load_cfg(config.as_deref()) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,

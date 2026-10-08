@@ -1,0 +1,64 @@
+//! Subcomando `jevalon lab`.
+
+use crate::{LabAction, LabArgs, load_cfg};
+use jevalon_lab::{Filter, Lab};
+use std::process::ExitCode;
+
+pub fn run(action: LabAction) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async {
+        match action {
+            LabAction::Check(args) => check(&args),
+            LabAction::Offline { capability, fixture, args } => offline(&args, Filter { capability, fixture }).await,
+        }
+    })
+}
+
+fn open(args: &LabArgs) -> Result<Lab, ExitCode> {
+    let cfg = load_cfg(args.config.as_deref())?;
+    Lab::load(&args.lab_dir, &cfg).map_err(|problems| {
+        problems.iter().for_each(|p| eprintln!("{p}"));
+        ExitCode::FAILURE
+    })
+}
+
+fn check(args: &LabArgs) -> ExitCode {
+    let lab = match open(args) {
+        Ok(lab) => lab,
+        Err(code) => return code,
+    };
+    let problems = lab.check();
+    problems.iter().for_each(|p| eprintln!("{p}"));
+    if problems.is_empty() {
+        println!("lab en orden: {} fixtures", lab.fixture_count());
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+async fn offline(args: &LabArgs, filter: Filter) -> ExitCode {
+    let lab = match open(args) {
+        Ok(lab) => lab,
+        Err(code) => return code,
+    };
+    let problems = lab.check();
+    if !problems.is_empty() {
+        problems.iter().for_each(|p| eprintln!("{p}"));
+        return ExitCode::FAILURE;
+    }
+    let out = lab.offline(&filter).await;
+    println!("{}", out.report);
+    match (&out.run_dir, &out.write_error) {
+        (Some(dir), _) => println!("resultados en {}", dir.display()),
+        (_, Some(e)) => eprintln!("no se pudo escribir runs/: {e}"),
+        _ => {}
+    }
+    if out.failed || out.write_error.is_some() { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
