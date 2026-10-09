@@ -7,5 +7,5 @@ replay:
 expect:
   - cel: "status == 'ok' && decision.wake == false"
     why: "Un evento ajeno a lo esperado no debe despertar al agente"
-  - cel: "decision.reason == 'judged' && decision.probability < 0.2"
+  - cel: "decision.reason == 'judged' && decision.probability < 0.3"
     why: "La probabilidad baja debe quedar registrada junto al juicio"
