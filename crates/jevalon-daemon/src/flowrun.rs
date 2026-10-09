@@ -54,11 +54,11 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                 let asked = Instant::now();
                 let result = io.backend(state, backend, node, Bytes::from(body)).await;
                 let duration_ms = asked.elapsed().as_millis() as u64;
-                let reply = judge(tracer, backend, flow, node, result, duration_ms);
+                let (reply, given) = judge(tracer, backend, flow, node, result, duration_ms);
                 if let Some(step) = run.answer(reply, duration_ms) {
                     // Un fallo de backend no aporta confianza: jamás se inventa una.
-                    if let Some(confidence) = step.confidence {
-                        io.note_confidence(confidence);
+                    if let (Some(_), Some(p)) = (step.confidence, given) {
+                        io.note_confidence(p);
                     }
                     tracer.emit(EventKind::NodeEnd {
                         flow: name.into(),
@@ -94,7 +94,18 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
     }
 }
 
-/// Emite `BACKEND_RESPONSE` y traduce lo recibido en la respuesta del nodo, o en un fallo.
+/// Probabilidad que el modelo dio a la respuesta que dio (no la concentración de su distribución):
+/// `max(p, 1 − p)` en noul; `probabilities[choice]` en choice si vinieron, y si no la `confidence`; la `confidence` en score.
+fn given_probability(ty: &str, entry: &Value, reply: &Reply) -> f64 {
+    match ty {
+        "noul" => reply.answer.as_f64().map_or(reply.confidence, |p| p.max(1.0 - p)),
+        "choice" => reply.answer.as_str().and_then(|c| entry["probabilities"][c].as_f64()).unwrap_or(reply.confidence),
+        _ => reply.confidence,
+    }
+}
+
+/// Emite `BACKEND_RESPONSE` y traduce lo recibido en la respuesta del nodo, o en un fallo; la segunda pieza
+/// es la probabilidad de la respuesta dada (ver `given_probability`).
 fn judge(
     tracer: &Tracer,
     backend: &str,
@@ -102,7 +113,7 @@ fn judge(
     node: &str,
     result: Result<(u16, Bytes), String>,
     duration_ms: u64,
-) -> Result<Reply, String> {
+) -> (Result<Reply, String>, Option<f64>) {
     let response = |ok, status, input_tokens| EventKind::BackendResponse {
         backend: backend.into(),
         ok,
@@ -113,7 +124,7 @@ fn judge(
     match result {
         Err(message) => {
             tracer.emit(response(false, 0, None));
-            Err(message)
+            (Err(message), None)
         }
         Ok((status, bytes)) => {
             let ok = (200..300).contains(&status);
@@ -121,10 +132,45 @@ fn judge(
             let tokens = parsed.as_ref().ok().and_then(|v| v["usage"]["input_tokens"].as_u64());
             tracer.emit(response(ok, status, tokens));
             if !ok {
-                return Err(format!("HTTP {status}"));
+                return (Err(format!("HTTP {status}")), None);
             }
-            let value = parsed.map_err(|e| format!("respuesta no JSON: {e}"))?;
-            reply_from_response(node, &flow.nodes[node], &value)
+            let value = match parsed {
+                Ok(v) => v,
+                Err(e) => return (Err(format!("respuesta no JSON: {e}")), None),
+            };
+            let n = &flow.nodes[node];
+            match reply_from_response(node, n, &value) {
+                Ok(reply) => {
+                    let p = given_probability(n.ty.as_str(), &value["answers"][node], &reply);
+                    (Ok(reply), Some(p))
+                }
+                Err(e) => (Err(e), None),
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn reply(answer: Value, confidence: f64) -> Reply {
+        Reply { answer, confidence }
+    }
+
+    #[test]
+    fn noul_confidence_is_probability_of_given_answer() {
+        let p = |x: f64| given_probability("noul", &json!({}), &reply(json!(x), 0.99));
+        assert!((p(0.2) - 0.8).abs() < 1e-12);
+        assert!((p(0.9) - 0.9).abs() < 1e-12);
+    }
+
+    #[test]
+    fn choice_confidence_uses_probability_of_choice() {
+        let with = json!({ "probabilities": { "a": 0.3, "b": 0.7 } });
+        assert_eq!(given_probability("choice", &with, &reply(json!("b"), 0.4)), 0.7);
+        assert_eq!(given_probability("choice", &json!({}), &reply(json!("b"), 0.4)), 0.4);
+        assert_eq!(given_probability("score", &with, &reply(json!(0.5), 0.6)), 0.6);
     }
 }

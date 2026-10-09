@@ -60,6 +60,9 @@ pub struct ResultLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
     pub elapsed_ms: u64,
+    /// ¿Hizo alguna llamada a un backend o especialista? No se vuelca a `results.jsonl`.
+    #[serde(skip)]
+    pub called: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +99,7 @@ impl ResultLine {
             failed_asserts: Vec::new(),
             skipped: None,
             elapsed_ms: 0,
+            called: false,
             confidence: None,
             input_tokens: None,
             output_tokens: None,

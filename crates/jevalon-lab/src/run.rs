@@ -124,6 +124,7 @@ pub(crate) fn finish_line(line: &mut ResultLine, fx: &Fixture, done: &Executed) 
     line.passed = failures.is_empty();
     line.failed_asserts = failures.into_iter().map(|f| FailedAssert { why: f.why, reason: f.reason }).collect();
     line.elapsed_ms = done.measure.elapsed_ms;
+    line.called = done.measure.backend_calls + done.measure.specialist_calls > 0;
     line.confidence = done.measure.confidence;
     line.input_tokens = done.measure.input_tokens;
     line.output_tokens = done.measure.output_tokens;

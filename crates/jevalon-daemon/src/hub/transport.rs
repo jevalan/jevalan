@@ -35,6 +35,7 @@ struct Tally {
     /// Llamadas a backends y, de ellas, las que no devolvieron los dos contadores de `usage`.
     calls: u32,
     unmetered: u32,
+    specialist_calls: u32,
     /// Suma de `usage.cost` y llamadas que no lo traían.
     cost: f64,
     uncosted: u32,
@@ -59,7 +60,11 @@ impl<'a> Io<'a> {
         matches!(self.transport, Transport::Replay(_))
     }
 
-    /// Confianza del último nodo no `rule`.
+    pub fn specialist_calls(&self) -> u32 {
+        self.tally().specialist_calls
+    }
+
+    /// Probabilidad de la respuesta dada por el último nodo no `rule`.
     pub fn note_confidence(&self, confidence: f64) {
         self.tally().confidence = Some(confidence);
     }
@@ -145,6 +150,9 @@ impl<'a> Io<'a> {
         key: &str,
         live: impl Future<Output = Result<Value, Status>>,
     ) -> Result<Value, Status> {
+        if !matches!(self.transport, Transport::Replay(_)) {
+            self.tally().specialist_calls += 1;
+        }
         match self.transport {
             Transport::Replay(rec) => {
                 rec.get(key).cloned().ok_or_else(|| Status::error(ErrorCode::ProviderFailed, self.miss(key)))

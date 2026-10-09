@@ -13,20 +13,30 @@ pub fn run(action: LabAction) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(async {
-        match action {
-            LabAction::Check(args) => check(&args),
-            LabAction::Offline { capability, fixture, args } => offline(&args, Filter { capability, fixture }).await,
-            LabAction::Record { capability, fixture, target, yes, force, args } => {
-                let opts = LiveOpts { target, repeat: None, yes, force };
-                live(&args, Mode::Record, Filter { capability, fixture }, opts).await
-            }
-            LabAction::Live { capability, fixture, target, repeat, yes, args } => {
-                live(&args, Mode::Live, Filter { capability, fixture }, LiveOpts { target, repeat, yes, force: false })
-                    .await
-            }
+    // `block_on` corre en el hilo principal (1 MB de pila en Windows, poco para TLS y CEL en debug): el trabajo
+    // va a un worker del runtime. La confirmación por stdin es síncrona y vive dentro de esa tarea.
+    match runtime.block_on(async { tokio::spawn(dispatch(action)).await }) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
-    })
+    }
+}
+
+async fn dispatch(action: LabAction) -> ExitCode {
+    match action {
+        LabAction::Check(args) => check(&args),
+        LabAction::Offline { capability, fixture, args } => offline(&args, Filter { capability, fixture }).await,
+        LabAction::Record { capability, fixture, target, yes, force, args } => {
+            let opts = LiveOpts { target, repeat: None, yes, force };
+            live(&args, Mode::Record, Filter { capability, fixture }, opts).await
+        }
+        LabAction::Live { capability, fixture, target, repeat, yes, args } => {
+            live(&args, Mode::Live, Filter { capability, fixture }, LiveOpts { target, repeat, yes, force: false })
+                .await
+        }
+    }
 }
 
 /// `--config`; si no, la del laboratorio salvo que `JEVALON_CONFIG` (entorno o `.env`) ya señale una.

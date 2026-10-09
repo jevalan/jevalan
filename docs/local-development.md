@@ -427,7 +427,7 @@ Each capability gets one table row per target:
 | pasa | runs with every assertion green / non-skipped runs |
 | estable | fixtures with the same outcome in all their repetitions / fixtures |
 | abstain, error | share of each `status` |
-| p50, p95 | latency of the hub execution (nearest-rank) |
+| p50, p95 | latency of the hub execution (nearest-rank), only over runs that called at least one backend or specialist; `-` if none (rule-only runs take ~0 ms) |
 | coste | sum of `cost_usd`; `unknown` if any run lacks a price; `$0 (local)` for local targets |
 | Brier | calibration, see below; `n/a` without confidences |
 
@@ -436,7 +436,10 @@ with the `why` of each broken assertion, the unstable ones and the skipped ones.
 report warns that there is no basis for stability. Offline reports show only pass, skipped and failures.
 
 The Brier score is the mean of `(confidence - hit)^2` over runs that report a confidence, where hit is 1
-if the run passed and 0 otherwise. Lower is better: 0 means confident and right, while a model that is
+if the run passed and 0 otherwise. The confidence is the probability the model assigned to the answer it gave at
+the last Jev node: for `noul` with probability p it is `max(p, 1 - p)`; for `choice`, `probabilities[choice]` if the
+backend sent probabilities, else the reported `confidence`; for `score`, the reported `confidence`. It is not the
+entropy-based concentration the flow engine uses for `min_confidence`. Lower is better: 0 means confident and right, while a model that is
 sure of itself and wrong approaches 1.
 
 `runs/<run-id>/manifest.json` records `git_commit` (read from `.git`, `unknown` if there is none; no process

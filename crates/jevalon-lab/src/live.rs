@@ -68,7 +68,7 @@ impl Lab {
         mode: Mode,
         filter: &Filter,
         opts: &LiveOpts,
-        confirm: &mut dyn FnMut(&str) -> bool,
+        confirm: &mut (dyn FnMut(&str) -> bool + Send),
     ) -> Result<RunOutcome, String> {
         let budget = self.config.budget.ok_or("lab.yaml necesita `budget` para record y live")?;
         if let Some(t) = opts.target.as_deref()
@@ -332,6 +332,7 @@ fn sample(r: &ResultLine, cost: Cost) -> Sample {
         passed: r.passed,
         status: r.status.clone(),
         elapsed_ms: r.elapsed_ms,
+        called: r.called,
         confidence: r.confidence,
         cost,
     }

@@ -18,11 +18,14 @@ pub struct Measure {
     pub elapsed_ms: u64,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
-    /// La del último nodo no `rule` del recorrido.
+    /// Probabilidad que el modelo dio a la respuesta que dio en el último nodo Jev: `max(p, 1 − p)` en noul,
+    /// `probabilities[choice]` en choice (o la `confidence` si no las envió) y la `confidence` en score.
     pub confidence: Option<f64>,
     /// Llamadas a backends y, de ellas, las que no trajeron `usage` completo.
     pub backend_calls: u32,
     pub unmetered_calls: u32,
+    /// Llamadas a proveedores `exec`/`http`.
+    pub specialist_calls: u32,
     /// Suma de `usage.cost` (USD) si todas las llamadas lo declararon.
     pub reported_cost_usd: Option<f64>,
 }
@@ -113,6 +116,7 @@ pub async fn execute_as(
         confidence,
         backend_calls,
         unmetered_calls,
+        specialist_calls: io.specialist_calls(),
         reported_cost_usd,
     };
     Executed { response, measure, missing: io.missing() }

@@ -130,9 +130,9 @@ Una tabla por capacidad:
 | pasa | ejecuciones con todas las aserciones en verde / total no `skipped` |
 | estable | fixtures con el mismo resultado (pasa/falla) en todas sus repeticiones / fixtures |
 | abstain, error | porcentaje de cada `status` |
-| p50, p95 | latencia de `execute` (método del rango más cercano) |
+| p50, p95 | latencia de `execute` (rango más cercano) solo sobre ejecuciones que llamaron a algún backend o especialista; `-` si ninguna (las de solo reglas duran ~0 ms y falsearían el percentil) |
 | coste | suma de `cost_usd`; `unknown` si alguna ejecución live no tiene precio; `$0 (local)` si el target es local |
-| calibración | Brier = media de `(confidence − acierto)²` sobre ejecuciones con `confidence` (acierto = 1 si pasa); `n/a` si no hay ninguna |
+| calibración | Brier = media de `(confidence − acierto)²` sobre ejecuciones con `confidence` (acierto = 1 si pasa); `n/a` si no hay ninguna. La `confidence` medida es la probabilidad que el modelo dio a la respuesta que dio en el último nodo Jev: en `noul` con probabilidad p, `max(p, 1 − p)`; en `choice`, `probabilities[choice]` si el backend las envió y si no la `confidence` reportada; en `score`, la `confidence` reportada. No es la concentración (entropía) de la distribución |
 
 Debajo, por capacidad:
 - una tabla de fiabilidad con 5 tramos de confianza (`[0, 0.2)` … `[0.8, 1]`): número de ejecuciones y tasa de acierto;

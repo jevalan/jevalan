@@ -148,7 +148,8 @@ async fn measure_reports_tokens_and_confidence() {
     say(&script, "worth", 200, body.to_string());
     let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
     let m = out.measure;
-    assert_eq!((m.input_tokens, m.output_tokens, m.confidence), (Some(10), Some(3), Some(0.85)));
+    assert_eq!((m.input_tokens, m.output_tokens, m.confidence), (Some(10), Some(3), Some(0.7)));
+    // La confianza medida es la probabilidad de la respuesta dada (noul 0.7), no la `confidence` reportada.
 
     // Solo reglas: nada que medir.
     let rules = run(&wakeup(DEAD, DEAD), json!({ "waiting_for": "x", "skipped": 0 }), None, &Transport::Live).await;

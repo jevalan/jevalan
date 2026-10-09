@@ -16,6 +16,8 @@ pub struct Sample {
     pub passed: bool,
     pub status: String,
     pub elapsed_ms: u64,
+    /// ¿Llamó a algún backend o especialista? Las que no, solo aplican reglas y no cuentan en la latencia.
+    pub called: bool,
     /// Confianza del último nodo Jev, si la hubo.
     pub confidence: Option<f64>,
     pub cost: Cost,
@@ -120,7 +122,7 @@ pub fn summarize(samples: &[Sample]) -> Summary {
     let pct = |status: &str| {
         if n == 0 { 0.0 } else { runs.iter().filter(|s| s.status == status).count() as f64 * 100.0 / n as f64 }
     };
-    let mut ms: Vec<u64> = runs.iter().map(|s| s.elapsed_ms).collect();
+    let mut ms: Vec<u64> = runs.iter().filter(|s| s.called).map(|s| s.elapsed_ms).collect();
     ms.sort_unstable();
     let cost = if runs.iter().all(|s| s.cost == Cost::Local) && n > 0 {
         Cost::Local
@@ -157,9 +159,24 @@ mod tests {
             passed,
             status: status.into(),
             elapsed_ms: ms,
+            called: true,
             confidence: conf,
             cost,
         }
+    }
+
+    #[test]
+    fn latency_ignores_runs_without_calls() {
+        let v = [
+            Sample { called: false, ..s("rules", true, "ok", 0, None, Cost::Local) },
+            Sample { called: false, ..s("rules2", true, "ok", 1, None, Cost::Local) },
+            s("a", true, "ok", 400, None, Cost::Local),
+            s("b", true, "ok", 800, None, Cost::Local),
+        ];
+        let sum = summarize(&v);
+        assert_eq!((sum.p50, sum.p95), (Some(400), Some(800)));
+        let none = summarize(&[Sample { called: false, ..s("r", true, "ok", 0, None, Cost::Local) }]);
+        assert_eq!((none.p50, none.p95), (None, None));
     }
 
     #[test]
