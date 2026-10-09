@@ -1,6 +1,6 @@
 mod common;
 
-use common::{cfg_with, fake_backend, start_daemon};
+use common::{cfg_with, fake_backend, fake_backend_at, start_daemon};
 use futures_util::StreamExt;
 use serde_json::Value;
 use tokio_tungstenite::connect_async;
@@ -25,6 +25,21 @@ async fn body_is_forwarded_byte_for_byte_and_response_returned_untouched() {
     assert_eq!(resp.text().await.unwrap(), OK_BODY);
     let log = log.lock().unwrap();
     assert_eq!(&log[0].body[..], raw.as_bytes());
+}
+
+#[tokio::test]
+async fn backend_path_decides_where_the_request_lands() {
+    let (url, log) = fake_backend_at("/api/alpha/decisions", 200, OK_BODY).await;
+    let mut cfg = cfg_with(&[("a", &url, Some("k"))], None);
+    cfg.backends.get_mut("a").unwrap().path = "/api/alpha/decisions".into();
+    let daemon = start_daemon(cfg).await;
+
+    let resp = client().post(format!("{daemon}/a/v1/systemone")).body(REQUEST).send().await.unwrap();
+
+    assert_eq!(resp.status(), 200);
+    let log = log.lock().unwrap();
+    assert_eq!((log.len(), &log[0].body[..]), (1, REQUEST.as_bytes()));
+    assert_eq!(log[0].headers["authorization"], "Bearer k");
 }
 
 #[tokio::test]

@@ -69,7 +69,10 @@ pub async fn demo_config(addr: SocketAddr, seed: u64, specialist: Vec<String>) -
         let MockHandle { url, down } = spawn_mock(seed.wrapping_add(i as u64), (30, 400), 0.05).await?;
         switches.insert(name.to_string(), Switch::Mock(down));
         let api_key = (name == "typesafe").then(|| "demo-key".to_string());
-        backends.insert(name.to_string(), Backend { url, api_key, timeout: Duration::from_secs(5) });
+        backends.insert(
+            name.to_string(),
+            Backend { url, path: "/v1/systemone".into(), api_key, timeout: Duration::from_secs(5) },
+        );
     }
     let (capabilities_dir, flag) = write_capabilities(seed, specialist)?;
     switches.insert("toolgate".into(), Switch::Flag(flag));

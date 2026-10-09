@@ -67,8 +67,9 @@ Copy [`.env.example`](../.env.example) to `.env` for local secrets.
 | Config file path | `--config` | `JEVALON_CONFIG` | none |
 
 Each backend takes `url` (http or https), optional `api_key_env` (the name of an environment
-variable holding the key, sent as `Authorization: Bearer <key>`) and optional `timeout_ms`
-(default 5000). Backend names match `[a-z0-9-]+` and cannot be `v1`.
+variable holding the key, sent as `Authorization: Bearer <key>`), optional `timeout_ms`
+(default 5000) and optional `path` (default `/v1/systemone`; must start with `/` and contain no `..`).
+The daemon forwards to `url + path`; the client-facing route `/{backend}/v1/systemone` does not change. Backend names match `[a-z0-9-]+` and cannot be `v1`.
 
 The daemon fails fast if `default_backend` is not defined, a `url` is not http(s), or an
 `api_key_env` variable is empty or missing.
@@ -77,6 +78,10 @@ The daemon fails fast if `default_backend` is not defined, a `url` is not http(s
 
 - `ollama`: local, no auth, `http://localhost:11434`.
 - `typesafe`: `https://api.typesafe.ai`, needs `TYPESAFE_API_KEY`.
+- `openrouter`: OpenRouter's Decisions API, `url: https://openrouter.ai` with `path: /api/alpha/decisions`, needs
+  `OPENROUTER_API_KEY`. Same body as System One (`model: typesafe/jev-1.13`). Two differences: a `noul` question
+  must carry `criteria` with `"true"` and `"false"` keys (`flows/agent-wakeup.yaml` does), and `noul` answers
+  carry no `confidence` (jevalon derives it). It is not in `config.example.yaml`; see `lab/config.openrouter.yaml`.
 
 With the built-in defaults (no config file) only `ollama` exists. The bundled
 `flows/agent-guard.yaml` uses the `typesafe` backend, so it is reported as invalid (see
@@ -285,6 +290,7 @@ it follows the user's reproducible-testing plan,
 lab/
   lab.yaml                              # targets, budget, repeat, prices
   config.yaml                           # daemon config used when none is given (no keys)
+  config.openrouter.yaml                # same plus the openrouter backend (needs OPENROUTER_API_KEY)
   fixtures/<capability>/<id>.yaml       # one file per case
   cassettes/<capability>/<fixture>/<target>.json   # replies written by `record`
 runs/<run-id>/                          # manifest.json, results.jsonl, report.md (git-ignored)
@@ -294,6 +300,17 @@ Without `--config` or `JEVALON_CONFIG`, the lab reads `lab/config.yaml` (flows a
 `serve`). Its backends carry no API key, which is enough offline; for `record`/`live` copy it, add
 `api_key_env: TYPESAFE_API_KEY` to the `typesafe` backend and pass `--config`. Use `--lab-dir` for
 another directory.
+
+To run against OpenRouter, put `OPENROUTER_API_KEY=...` in `.env` (the lab reads it) and run:
+
+```bash
+cargo run -p jevalon -- lab live --target openrouter --config lab/config.openrouter.yaml
+```
+
+The `openrouter` target in `lab.yaml` is only validated when the active config defines that backend: with
+`lab/config.yaml`, `lab check` and `lab offline` print `nota: target openrouter: backend no configurado en
+esta config` and carry on (live runs skip it). `record`/`live --target openrouter` fail if the backend is
+missing.
 
 ### A fixture
 
@@ -356,7 +373,8 @@ capabilities take no targets: they run once with their own specialist, named aft
 The repository's `lab/lab.yaml` ships with the `prices` block commented out: a made-up rate would give
 a made-up cost.
 
-Cost per run is never an estimate. It is `$0 (local)` for `local: true` targets; exactly `$0` when the
+Cost per run is never an estimate. It is `$0 (local)` for `local: true` targets; the sum of `usage.cost` (USD, as reported by the backend, e.g. OpenRouter) when every backend response carried it, taking
+precedence over the price table; exactly `$0` when the
 run made no backend call (a rule-only path); the priced sum of tokens when every backend response carried
 `usage`; and `unknown` otherwise (no price, a response without `usage`, or an `exec`/`http` specialist).
 Partial sums are never reported.
@@ -365,7 +383,7 @@ Partial sums are never reported.
 
 | Command | What it does |
 |---|---|
-| `jevalon lab check` | Validates `lab.yaml` (each target's backend must exist in the daemon config) and every fixture (schema, `input`, CEL, `replay` keys and a manual node replay `confidence` within [0, 1]). No network. Exit 1 on any problem. |
+| `jevalon lab check` | Validates `lab.yaml` (a target whose backend is not in the daemon config is reported as a note, not an error) and every fixture (schema, `input`, CEL, `replay` keys and a manual node replay `confidence` within [0, 1]). No network. Exit 1 on any problem. |
 | `jevalon lab offline [capability] [--fixture id]` | Runs the fixtures from `replay` or cassette. Exit 1 if an assertion fails, a cassette is unreadable or nothing ran. |
 | `jevalon lab record [capability] [--fixture id] [--target t] [--yes] [--force]` | Runs live and writes cassettes (overwrites that fixture and target; never touches `replay`). |
 | `jevalon lab live [capability] [--fixture id] [--target t] [--repeat n] [--yes]` | Fixtures x targets x repetitions against real backends; writes `runs/<run-id>/` and prints the summary. |

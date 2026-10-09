@@ -42,8 +42,12 @@ fn repo() -> PathBuf {
 fn cfg() -> Config {
     let mut cfg = load(None, &|_| None).unwrap();
     for name in ["typesafe", "ollama"] {
-        let backend =
-            Backend { url: "http://127.0.0.1:1".into(), api_key: None, timeout: std::time::Duration::from_secs(1) };
+        let backend = Backend {
+            url: "http://127.0.0.1:1".into(),
+            path: "/v1/systemone".into(),
+            api_key: None,
+            timeout: std::time::Duration::from_secs(1),
+        };
         cfg.backends.insert(name.into(), backend);
     }
     cfg.flows_dir = repo().join("flows");
@@ -116,11 +120,13 @@ fn check_reports_unknown_replay_key() {
 }
 
 #[test]
-fn check_reports_unknown_backend_and_bad_confidence() {
+fn check_notes_unknown_backend_and_reports_bad_confidence() {
     let t = base();
     t.put("lab.yaml", &LAB_YAML.replace("typesafe", "nope"));
-    let problems = load_lab(&t).check();
-    assert!(problems.iter().any(|p| p.contains("nope") && p.contains("backend")), "{problems:?}");
+    let lab = load_lab(&t);
+    assert!(lab.check().is_empty(), "un backend ausente es un aviso, no un error");
+    let notes = lab.notes();
+    assert_eq!(notes, ["target jev: backend no configurado en esta config"]);
 
     let t = base();
     t.put("fixtures/agent.wakeup/ev.yaml", &WAKE.replace("confidence: 0.9", "confidence: 1.5"));
@@ -292,7 +298,7 @@ async fn live_cfg() -> Config {
     for (name, api_key) in [("typesafe", Some(SECRET.to_string())), ("ollama", None)] {
         let mock = spawn_mock(7, (0, 1), 0.0).await.unwrap();
         let timeout = std::time::Duration::from_secs(2);
-        cfg.backends.insert(name.into(), Backend { url: mock.url, api_key, timeout });
+        cfg.backends.insert(name.into(), Backend { url: mock.url, path: "/v1/systemone".into(), api_key, timeout });
     }
     cfg
 }
@@ -540,7 +546,12 @@ fn worth(usage: Option<(u64, u64)>) -> String {
 async fn cfg_at(url: &str) -> Config {
     let mut cfg = cfg();
     for name in ["typesafe", "ollama"] {
-        let backend = Backend { url: url.into(), api_key: None, timeout: std::time::Duration::from_secs(2) };
+        let backend = Backend {
+            url: url.into(),
+            path: "/v1/systemone".into(),
+            api_key: None,
+            timeout: std::time::Duration::from_secs(2),
+        };
         cfg.backends.insert(name.into(), backend);
     }
     cfg
@@ -633,4 +644,95 @@ async fn force_overwrites() {
     assert!(!out.report.contains("cassette no actualizada"), "{}", out.report);
     let text = std::fs::read_to_string(t.lab().join(CASSETTE_PATH)).unwrap();
     assert!(text.contains("401") && text.contains("fixture_version"), "{text}");
+}
+
+#[tokio::test]
+async fn live_refuses_a_target_whose_backend_is_not_configured() {
+    let t =
+        live_base(&LIVE_YAML.replace("targets:", "targets:\n  or: { backend: openrouter, model: typesafe/jev-1.13 }"));
+    let lab = live_lab(&t, &live_cfg().await).await;
+    assert_eq!(lab.notes(), ["target or: backend no configurado en esta config"]);
+    assert!(lab.check().is_empty());
+
+    let opts = LiveOpts { target: Some("or".into()), ..yes() };
+    let err = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.err().unwrap();
+    assert!(err.contains("or") && err.contains("backend no configurado"), "{err}");
+
+    // Sin `--target` se ejecutan solo los configurados.
+    let out = lab.live(Mode::Live, &wake_only(), &yes(), &mut no_prompt).await.unwrap();
+    assert!(out.results.iter().all(|r| r.target != "or"), "{}", out.report);
+    assert_eq!(out.results.len(), 4);
+}
+
+/// Servidor HTTP mínimo que responde siempre `body` a cualquier petición.
+async fn canned_backend(body: String) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head_end, len) = loop {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_lowercase();
+                    if let Some(i) = text.find("\r\n\r\n") {
+                        let len = text[..i]
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break (i + 4, len);
+                    }
+                };
+                while buf.len() < head_end + len {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn reported_cost_wins_over_the_price_table() {
+    let with_cost = |usage: &str| format!(r#"{{"answers":{{"worth":{{"type":"noul","noul":0.8}}}},"usage":{usage}}}"#);
+    // Con `usage.cost` el coste es ese, no el de la tabla (1 y 2 USD por millón de tokens).
+    let url = canned_backend(with_cost(r#"{"input_tokens":10,"output_tokens":5,"cost":0.0125}"#)).await;
+    let mut cfg = live_cfg().await;
+    cfg.backends.get_mut("typesafe").unwrap().url = url;
+    let t = live_base(LIVE_YAML);
+    let lab = live_lab(&t, &cfg).await;
+    let opts = LiveOpts { target: Some("jev".into()), repeat: Some(1), ..yes() };
+    let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert_eq!(out.results[0].cost_usd, Some(0.0125), "{}", out.report);
+
+    // Sin `usage.cost` vuelve la tabla de precios: 10 × 1 + 5 × 2 por millón.
+    let url = canned_backend(with_cost(r#"{"input_tokens":10,"output_tokens":5}"#)).await;
+    cfg.backends.get_mut("typesafe").unwrap().url = url;
+    let lab = live_lab(&t, &cfg).await;
+    let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert!((out.results[0].cost_usd.unwrap() - 20e-6).abs() < 1e-12, "{}", out.report);
+
+    // Sin precio ni coste declarado: desconocido.
+    let t = live_base(&LIVE_YAML.replace("prices:\n  jev-latest: { input_per_mtok: 1.0, output_per_mtok: 2.0 }\n", ""));
+    let lab = live_lab(&t, &cfg).await;
+    let out = lab.live(Mode::Live, &wake_only(), &opts, &mut no_prompt).await.unwrap();
+    assert_eq!(out.results[0].cost_usd, None);
 }

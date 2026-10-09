@@ -45,7 +45,11 @@ impl Lab {
     async fn offline_case(&self, case: &Case) -> ResultLine {
         let (cap, fx) = (&case.cap, &case.fixture);
         let is_flow = matches!(cap.provider, Provider::Flow { .. });
-        let target = if is_flow { self.order.first().cloned().unwrap_or_default() } else { cap.provider_id.clone() };
+        let target = if is_flow {
+            self.order.iter().find(|n| self.has_backend(n)).cloned().unwrap_or_default()
+        } else {
+            cap.provider_id.clone()
+        };
         let mut line = ResultLine::blank(case, &target, 1, "replay");
 
         // El replay manual manda; la cassette solo completa las claves que faltan.

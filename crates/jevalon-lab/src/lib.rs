@@ -127,17 +127,20 @@ impl Lab {
         Some(Arc::new(flow))
     }
 
+    /// ¿Puede ejecutarse el target? Los que no figuran en `lab.yaml` (fixtures de otros proveedores) cuentan que sí.
+    pub(crate) fn has_backend(&self, target: &str) -> bool {
+        self.config.targets.get(target).is_none_or(|t| self.state.cfg.backends.contains_key(&t.backend))
+    }
+
+    /// Targets que se saltan porque su backend no está en la configuración del daemon: aviso, no error.
+    pub fn notes(&self) -> Vec<String> {
+        let skipped = self.order.iter().filter(|n| !self.has_backend(n));
+        skipped.map(|n| format!("target {n}: backend no configurado en esta config")).collect()
+    }
+
     /// Validaciones de spec §3 sin red; vacío si todo está en orden.
     pub fn check(&self) -> Vec<String> {
         let mut problems = Vec::new();
-        for (name, target) in &self.config.targets {
-            if !self.state.cfg.backends.contains_key(&target.backend) {
-                problems.push(format!(
-                    "lab.yaml: el target {name:?} usa el backend {:?}, que no está en la configuración del daemon",
-                    target.backend
-                ));
-            }
-        }
         for Case { cap, fixture } in &self.cases {
             let nodes = self.jev_nodes(cap);
             let is_flow = matches!(cap.provider, Provider::Flow { .. });

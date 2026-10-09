@@ -35,6 +35,9 @@ struct Tally {
     /// Llamadas a backends y, de ellas, las que no devolvieron los dos contadores de `usage`.
     calls: u32,
     unmetered: u32,
+    /// Suma de `usage.cost` y llamadas que no lo traían.
+    cost: f64,
+    uncosted: u32,
 }
 
 /// Transporte más lo que se mide durante una ejecución.
@@ -76,6 +79,12 @@ impl<'a> Io<'a> {
         (t.calls, t.unmetered)
     }
 
+    /// Coste en USD que declararon los backends; `None` si no hubo llamadas o alguna no lo trajo.
+    pub fn reported_cost(&self) -> Option<f64> {
+        let t = self.tally();
+        (t.calls > 0 && t.uncosted == 0).then_some(t.cost)
+    }
+
     fn miss(&self, key: &str) -> String {
         self.tally().missing.get_or_insert_with(|| key.to_string());
         format!("missing_recording:{key}")
@@ -99,9 +108,11 @@ impl<'a> Io<'a> {
         };
         // Una llamada fallida o sin `usage` no se puede tasar: el coste de la ejecución deja de ser conocido.
         let mut metered = false;
+        let mut cost = None;
         if let Ok((status, bytes)) = &result {
             let parsed = serde_json::from_slice::<Value>(bytes).ok();
             if let Some(usage) = parsed.as_ref().map(|v| &v["usage"]) {
+                cost = usage["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0);
                 metered = usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64();
                 let mut guard = self.tally();
                 let t = &mut *guard;
@@ -120,6 +131,10 @@ impl<'a> Io<'a> {
         let mut t = self.tally();
         t.calls += 1;
         t.unmetered += u32::from(!metered);
+        match cost {
+            Some(c) => t.cost += c,
+            None => t.uncosted += 1,
+        }
         drop(t);
         result
     }

@@ -23,6 +23,8 @@ pub struct Measure {
     /// Llamadas a backends y, de ellas, las que no trajeron `usage` completo.
     pub backend_calls: u32,
     pub unmetered_calls: u32,
+    /// Suma de `usage.cost` (USD) si todas las llamadas lo declararon.
+    pub reported_cost_usd: Option<f64>,
 }
 
 pub struct Executed {
@@ -103,7 +105,16 @@ pub async fn execute_as(
     let response = response_body(req, &status, &provider_id, &version, trace);
     let (input_tokens, output_tokens, confidence) = io.measured();
     let (backend_calls, unmetered_calls) = io.calls();
-    let measure = Measure { elapsed_ms, input_tokens, output_tokens, confidence, backend_calls, unmetered_calls };
+    let reported_cost_usd = io.reported_cost();
+    let measure = Measure {
+        elapsed_ms,
+        input_tokens,
+        output_tokens,
+        confidence,
+        backend_calls,
+        unmetered_calls,
+        reported_cost_usd,
+    };
     Executed { response, measure, missing: io.missing() }
 }
 

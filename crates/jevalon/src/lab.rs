@@ -53,6 +53,7 @@ fn check(args: &LabArgs) -> ExitCode {
     };
     let problems = lab.check();
     problems.iter().for_each(|p| eprintln!("{p}"));
+    lab.notes().iter().for_each(|n| eprintln!("nota: {n}"));
     if problems.is_empty() {
         println!("lab en orden: {} fixtures", lab.fixture_count());
         ExitCode::SUCCESS
@@ -71,6 +72,7 @@ async fn offline(args: &LabArgs, filter: Filter) -> ExitCode {
         problems.iter().for_each(|p| eprintln!("{p}"));
         return ExitCode::FAILURE;
     }
+    lab.notes().iter().for_each(|n| eprintln!("nota: {n}"));
     let out = lab.offline(&filter).await;
     println!("{}", out.report);
     // Un filtro que no admite nada, o todo `skipped`, no demuestra nada: no puede pasar por verde.
@@ -96,6 +98,7 @@ async fn live(args: &LabArgs, mode: Mode, filter: Filter, opts: LiveOpts) -> Exi
         problems.iter().for_each(|p| eprintln!("{p}"));
         return ExitCode::FAILURE;
     }
+    lab.notes().iter().for_each(|n| eprintln!("nota: {n}"));
     let mut confirm = |message: &str| ask(message, &mut std::io::stdin().lock());
     let out = match lab.live(mode, &filter, &opts, &mut confirm).await {
         Ok(out) => out,

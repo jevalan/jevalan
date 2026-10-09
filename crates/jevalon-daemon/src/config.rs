@@ -45,6 +45,8 @@ impl std::fmt::Debug for Hub {
 #[derive(Clone)]
 pub struct Backend {
     pub url: String,
+    /// Ruta bajo `url` (por defecto `/v1/systemone`).
+    pub path: String,
     pub api_key: Option<String>,
     pub timeout: Duration,
 }
@@ -54,6 +56,7 @@ impl std::fmt::Debug for Backend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Backend")
             .field("url", &self.url)
+            .field("path", &self.path)
             .field("api_key", &self.api_key.as_ref().map(|_| "***"))
             .field("timeout", &self.timeout)
             .finish()
@@ -90,11 +93,13 @@ struct RawServer {
 #[serde(deny_unknown_fields)]
 struct RawBackend {
     url: String,
+    path: Option<String>,
     api_key_env: Option<String>,
     timeout_ms: Option<u64>,
 }
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8080";
+const DEFAULT_PATH: &str = "/v1/systemone";
 const DEFAULT_TIMEOUT_MS: u64 = 5000;
 
 /// Carga la configuración; `env` se inyecta para poder probarla sin tocar el entorno real.
@@ -121,7 +126,8 @@ fn build(raw: RawConfig, env: &dyn Fn(&str) -> Option<String>) -> Result<Config,
     let token = env(&token_env).filter(|t| !t.is_empty());
 
     let raw_backends = raw.backends.unwrap_or_else(|| {
-        let ollama = RawBackend { url: "http://localhost:11434".into(), api_key_env: None, timeout_ms: None };
+        let ollama =
+            RawBackend { url: "http://localhost:11434".into(), path: None, api_key_env: None, timeout_ms: None };
         BTreeMap::from([("ollama".to_string(), ollama)])
     });
     let mut backends = BTreeMap::new();
@@ -139,8 +145,12 @@ fn build(raw: RawConfig, env: &dyn Fn(&str) -> Option<String>) -> Result<Config,
             },
             None => None,
         };
+        let path = b.path.unwrap_or_else(|| DEFAULT_PATH.into());
+        if !path.starts_with('/') || path.contains("..") {
+            return Err(format!("el path del backend «{name}» debe empezar por / y no contener ..: {path}"));
+        }
         let timeout = Duration::from_millis(b.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
-        backends.insert(name, Backend { url: b.url.trim_end_matches('/').to_string(), api_key, timeout });
+        backends.insert(name, Backend { url: b.url.trim_end_matches('/').to_string(), path, api_key, timeout });
     }
 
     let default_backend = env("JEVALON_DEFAULT_BACKEND").or(raw.default_backend).unwrap_or_else(|| "ollama".into());
@@ -244,6 +254,18 @@ flows_dir: ./misflujos
     fn reserved_or_malformed_names_are_errors() {
         assert!(load_yaml("backends: { v1: { url: 'http://x' } }\ndefault_backend: v1", &[]).is_err());
         assert!(load_yaml("backends: { Mayus: { url: 'http://x' } }\ndefault_backend: Mayus", &[]).is_err());
+    }
+
+    #[test]
+    fn backend_path_defaults_and_validates() {
+        let cfg = load_yaml(SAMPLE, &[("TS_KEY", "k")]).unwrap();
+        assert_eq!(cfg.backends["ollama"].path, "/v1/systemone");
+        let yaml = "backends: { a: { url: 'http://x', path: /api/alpha/decisions } }\ndefault_backend: a";
+        assert_eq!(load_yaml(yaml, &[]).unwrap().backends["a"].path, "/api/alpha/decisions");
+        for bad in ["decisions", "/a/../b", "''"] {
+            let yaml = format!("backends: {{ a: {{ url: 'http://x', path: {bad} }} }}\ndefault_backend: a");
+            assert!(load_yaml(&yaml, &[]).is_err(), "{bad}");
+        }
     }
 
     #[test]

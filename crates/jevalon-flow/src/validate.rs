@@ -164,7 +164,12 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
 
     let mut ranges = Vec::new();
     let answer_ports: Vec<String> = match (d.ty, &d.criteria) {
-        (NodeType::Noul, None) if d.out.keys().any(|p| p.contains("..")) => {
+        // Los criterios `true`/`false` conviven con salidas por rangos: solo viajan a System One.
+        (NodeType::Noul, c)
+            if c.as_ref()
+                .is_none_or(|c| matches!(c, Criteria::Options(m) if m.keys().all(|k| k == "true" || k == "false")))
+                && d.out.keys().any(|p| p.contains("..")) =>
+        {
             if d.threshold.is_some() {
                 return Err(bad("un noul con rangos no admite threshold"));
             }
@@ -570,6 +575,15 @@ outputs:
     fn noul_accepts_ranges_over_zero_one() {
         let f = ok(RANGES);
         assert_eq!(f.nodes["worth"].ranges.len(), 3);
+    }
+
+    #[test]
+    fn noul_ranges_accept_true_false_criteria_but_nothing_else() {
+        let with = |c: &str| {
+            RANGES.replace(r#"instructions: "¿Vale la pena?""#, &format!("instructions: \"x\"\n    criteria: {c}"))
+        };
+        assert_eq!(ok(&with(r#"{ "true": "Sí", "false": "No" }"#)).nodes["worth"].ranges.len(), 3);
+        assert!(matches!(err(&with(r#"{ quizá: "Tal vez" }"#)), FlowError::BadCriteria { .. }));
     }
 
     #[test]

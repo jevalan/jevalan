@@ -77,6 +77,9 @@ impl Lab {
         {
             return Err(format!("el target {t:?} no existe (hay: {})", self.order.join(", ")));
         }
+        if let Some(t) = opts.target.as_deref().filter(|t| !self.has_backend(t)) {
+            return Err(format!("target {t}: backend no configurado en esta config"));
+        }
         let repeat = if mode == Mode::Record { 1 } else { opts.repeat.unwrap_or(self.config.repeat) };
         if repeat == 0 {
             return Err("repeat debe ser al menos 1".into());
@@ -171,7 +174,9 @@ impl Lab {
             match &case.cap.provider {
                 Provider::Flow { flow } => {
                     let calls = self.state.flows.get(flow).map(|f| longest_path(&f));
-                    for name in self.order.iter().filter(|n| opts.target.as_deref().is_none_or(|t| t == n.as_str())) {
+                    let wanted =
+                        |n: &&String| opts.target.as_deref().is_none_or(|t| t == n.as_str()) && self.has_backend(n);
+                    for name in self.order.iter().filter(wanted) {
                         let Some(calls) = calls else {
                             skip(name, format!("el flujo {flow} no está cargado"));
                             continue;
@@ -219,6 +224,9 @@ impl Lab {
         finish_line(&mut line, &case.fixture, &done);
         let m = &done.measure;
         let cost = match job.spec {
+            Some(t) if !t.local && m.reported_cost_usd.is_some() => {
+                Cost::Known(m.reported_cost_usd.unwrap_or_default())
+            }
             Some(t) => {
                 let price = self.config.prices.get(&t.model);
                 cost_of(m.backend_calls, m.unmetered_calls, line.input_tokens, line.output_tokens, price, t.local)

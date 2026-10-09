@@ -35,9 +35,14 @@ async fn record(State(fake): State<Fake>, headers: HeaderMap, body: Bytes) -> im
 
 /// Backend de mentirijillas: guarda lo que recibe en `/v1/systemone` y responde lo indicado.
 pub async fn fake_backend(reply_status: u16, reply_body: &'static str) -> (String, Log) {
+    fake_backend_at("/v1/systemone", reply_status, reply_body).await
+}
+
+/// Como `fake_backend`, pero escuchando en `path`.
+pub async fn fake_backend_at(path: &str, reply_status: u16, reply_body: &'static str) -> (String, Log) {
     let log = Log::default();
     let fake = Fake { status: reply_status, body: reply_body, log: log.clone() };
-    let app = Router::new().route("/v1/systemone", post(record)).with_state(fake);
+    let app = Router::new().route(path, post(record)).with_state(fake);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -59,6 +64,7 @@ pub fn cfg_with(backends: &[(&str, &str, Option<&str>)], token: Option<&str>) ->
         .map(|(name, url, key)| {
             let backend = Backend {
                 url: url.to_string(),
+                path: "/v1/systemone".into(),
                 api_key: key.map(str::to_string),
                 timeout: Duration::from_millis(2000),
             };

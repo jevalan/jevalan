@@ -212,7 +212,12 @@ mod tests {
     }
 
     fn cfg(dir: &Path) -> Config {
-        let backend = |url: &str| Backend { url: url.into(), api_key: None, timeout: Duration::from_millis(100) };
+        let backend = |url: &str| Backend {
+            url: url.into(),
+            path: "/v1/systemone".into(),
+            api_key: None,
+            timeout: Duration::from_millis(100),
+        };
         Config {
             addr: "127.0.0.1:0".parse().unwrap(),
             token: None,

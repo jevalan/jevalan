@@ -180,3 +180,44 @@ async fn measure_counts_backend_calls_and_unmetered_ones() {
     let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
     assert_eq!((out.measure.backend_calls, out.measure.unmetered_calls), (1, 1));
 }
+
+#[tokio::test]
+async fn measure_sums_reported_cost_only_when_every_call_declares_it() {
+    let (url, script) = scripted_backend().await;
+    let usage = |extra: Value| {
+        let mut u = json!({ "input_tokens": 1, "output_tokens": 1 });
+        u.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        json!({ "answers": { "worth": { "type": "noul", "noul": 0.7 } }, "usage": u }).to_string()
+    };
+    say(&script, "worth", 200, usage(json!({ "cost": 0.0125 })));
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    assert_eq!(out.measure.reported_cost_usd, Some(0.0125));
+
+    say(&script, "worth", 200, usage(json!({})));
+    let out = run(&wakeup(&url, &url), event(), None, &Transport::Live).await;
+    assert_eq!(out.measure.reported_cost_usd, None);
+
+    // Sin llamadas a backends tampoco hay coste declarado.
+    let rules = run(&wakeup(DEAD, DEAD), json!({ "waiting_for": "x", "skipped": 0 }), None, &Transport::Live).await;
+    assert_eq!(rules.measure.reported_cost_usd, None);
+}
+
+#[tokio::test]
+async fn io_mixes_costed_and_uncosted_calls_into_none() {
+    use jevalon_daemon::hub::transport::Io;
+    let reply = |usage: Value| json!({ "status": 200, "body": { "usage": usage } });
+    let rec = Recordings::from([
+        ("a".to_string(), reply(json!({ "input_tokens": 1, "output_tokens": 1, "cost": 0.5 }))),
+        ("b".to_string(), reply(json!({ "input_tokens": 1, "output_tokens": 1, "cost": 0.25 }))),
+        ("c".to_string(), reply(json!({ "input_tokens": 1, "output_tokens": 1 }))),
+    ]);
+    let transport = Transport::Replay(Arc::new(rec));
+    let state = AppState::new(cfg_with(&[("x", DEAD, None)], None));
+    let io = Io::new(&transport);
+    for node in ["a", "b"] {
+        io.backend(&state, "x", node, Default::default()).await.unwrap();
+    }
+    assert_eq!(io.reported_cost(), Some(0.75));
+    io.backend(&state, "x", "c", Default::default()).await.unwrap();
+    assert_eq!(io.reported_cost(), None);
+}

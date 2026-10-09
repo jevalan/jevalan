@@ -71,12 +71,12 @@ async fn passthrough(state: AppState, backend: String, headers: HeaderMap, body:
     reply
 }
 
-/// Envía `body` sin tocarlo a `<url>/v1/systemone`. Solo viajan `Content-Type` y, si la hay, la clave configurada.
+/// Envía `body` sin tocarlo a `<url><path>` (por defecto `/v1/systemone`). Solo viajan `Content-Type` y, si la hay, la clave configurada.
 pub async fn call_backend(state: &AppState, backend: &str, body: Bytes) -> Result<(u16, Bytes), String> {
     let cfg = state.cfg.backends.get(backend).ok_or_else(|| format!("backend desconocido: {backend}"))?;
     let mut req = state
         .http
-        .post(format!("{}/v1/systemone", cfg.url))
+        .post(format!("{}{}", cfg.url, cfg.path))
         .timeout(cfg.timeout)
         .header(header::CONTENT_TYPE, "application/json")
         .body(body);
