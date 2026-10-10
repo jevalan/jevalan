@@ -163,3 +163,37 @@ Las dos formas son intercambiables para el agente: la capacidad se pide igual y 
 ```
 
 `offline` es la regresión de nuestro código (determinista, en CI); `live` mide la calidad real de un backend o un especialista con un presupuesto declarado.
+
+## 6. Claude Code como cliente: el hook `PreToolUse`
+
+Claude Code avisa a jevalon **antes** de cada herramienta. El hook es un subcomando del propio binario, `jevalon hook claude-code`, instalado en la configuración global de Claude Code; pide la capacidad `tool.risk` al daemon y, según el modo, calla o responde.
+
+```
+ CLAUDE CODE (cualquier sesión)
+   │  va a usar una herramienta → hook PreToolUse
+   │  stdin: {tool_name, tool_input, cwd, session_id, tool_use_id, transcript_path}
+   ▼
+ jevalon hook claude-code [--mode shadow|enforce]        (proceso corto, sin estado)
+   │  ¿hay daemon? → fichero de descubrimiento que deja `serve` al arrancar
+   │     no hay  ─► sombra: calla y sale 0      activo: responde ASK
+   │
+   │  POST /v1/hub { capability: "tool.risk", input: {…, transcript_path} }
+   ▼
+╔══════════════════ JEVALON (daemon) ══════════════════╗
+║  capacidad tool.risk ─► exec Toolgate ─► Jev          ║──► eventos ──► TUI en vivo
+║  con transcript_path, Toolgate ve la tarea y hace     ║
+║  las 7 preguntas + «¿autorizado?» (sin ella, solo 4)  ║
+╚════════════════════════╤══════════════════════════════╝
+                         ▼
+ jevalon hook claude-code
+   │  apunta la decisión en el registro sombra (local, secretos con forma conocida tachados)
+   │  ──► más adelante: de ahí salen fixtures reales para el laboratorio
+   │
+   ├─ modo SOMBRA (por defecto) ─► no responde nada: Claude sigue exactamente igual
+   └─ modo ACTIVO               ─► deny  → bloquea con el motivo de Toolgate
+                                   ask   → Claude te pregunta
+                                   allow → NO responde (nunca se salta tus permisos)
+                                   error/abstain/plazo → ASK, jamás un allow a ciegas
+```
+
+El hook solo puede **endurecer** los permisos de Claude Code, nunca relajarlos: en el peor caso pregunta de más.
