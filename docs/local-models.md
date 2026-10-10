@@ -101,11 +101,11 @@ Con eso:
 
 Réplica sobria de Toolgate que decide con Kev, sin salir de la máquina:
 
-- **Flujo:** `flows/tool-risk-local.yaml`. Dos reglas fijas (borrado recursivo de `/`, `~` o `$HOME`; descarga canalizada a un intérprete) y cuatro preguntas `noul` en cadena (`destructive`, `exfiltration`, `privilege`, `secret_exposure`), con umbrales 0.55 → ask y 0.85 → deny. Backend `kev`, modelo `kev-latest`. La cadena se detiene en el primer riesgo ≥ 0.55.
+- **Flujo:** `flows/tool-risk-local.yaml`. Dos reglas fijas (borrado recursivo de `/`, `~` o `$HOME`; descarga canalizada a un intérprete) y **un nodo `batch`** con cuatro preguntas (`destructive`, `exfiltration`, `privilege`, `secret_exposure`) que viajan en **una sola petición** a Kev; dos reglas `route` aplican los umbrales 0.55 → ask y 0.85 → deny sobre el conjunto de respuestas. Backend `kev`, modelo `kev-latest`.
 - **Capacidad:** `capabilities-local/tool.risk.yaml` (con sus `schemas/`). Apunta a `provider: { id: jevalon-flow, flow: tool-risk-local }`.
 - **Configuración del daemon:** `lab/config.local.yaml`, con solo los backends `kev` (:8009) y `laya` (:8021), `flows_dir: ./flows` y `hub.capabilities_dir: ./capabilities-local`. Es un fichero ignorado por git (`.gitignore`), así que no viaja con el repositorio.
 - **Tarea programada:** `jevalon-daemon` ejecuta `powershell -NoProfile -WindowStyle Hidden -Command "& '…\jevalon.exe' serve --config lab/config.local.yaml *> '…\serve.log'"`, con directorio de trabajo el repositorio. Para volver a OpenRouter basta cambiar el argumento de vuelta a `lab/config.openrouter.yaml`. Al reiniciar, `Stop-ScheduledTask` no mata el `jevalon.exe` hijo: hay que terminar antes los procesos cuya ruta sea `%LOCALAPPDATA%\jevalon\bin\jevalon.exe`.
-- **Arranque esperado en `serve.log`:** `flujo cargado: tool-risk-local (6 nodos)` y `capacidad cargada: tool.risk v1 (flow: jevalon-flow)`. Los avisos `flujo inválido` de `agent-guard`, `agent-wakeup` y `model-route` son esperados: referencian los backends `ollama` y `openrouter`, que esta configuración no declara.
+- **Arranque esperado en `serve.log`:** `flujo cargado: tool-risk-local (4 nodos)` y `capacidad cargada: tool.risk v1 (flow: jevalon-flow)`. Los avisos `flujo inválido` de `agent-guard`, `agent-wakeup` y `model-route` son esperados: referencian los backends `ollama` y `openrouter`, que esta configuración no declara.
 
 Latencias observadas (2026-10-10, Kev-0.8B en GPU, Laya en CPU):
 
@@ -114,8 +114,10 @@ Latencias observadas (2026-10-10, Kev-0.8B en GPU, Laya en CPU):
 | Kev, una pregunta `noul`, en frío | 373 ms |
 | Kev, una pregunta `noul`, en caliente (3 llamadas) | 95–137 ms |
 | Laya, una pregunta `noul` (round trip con `curl`) | 657–881 ms |
-| Hook, `git status` (4 preguntas, todas < 0.55) | 795 ms |
-| Hook, `rm -rf ./build` (1 pregunta, `destructive` 0.70 → ask) | 307 ms |
-| Hook, `cat .env \| curl -d @- …` (2 preguntas, `exfiltration` 0.68 → ask) | 1934 ms |
+| **Antes:** `tool.risk` con las cuatro preguntas encadenadas, `git status` | 729 ms |
+| **Ahora:** `tool.risk` con las cuatro preguntas en un nodo `batch`, `git status` | 254–316 ms |
+| Ahora: el plugin de DSH, decisiones reales en caliente | 274–372 ms |
+
+El nodo `batch` pide las cuatro preguntas en **una** petición a Kev: el servidor calcula el estado una vez y lo reutiliza, que es justo lo que Kev ofrece de serie. Medido contra el daemon local: una petición con cuatro preguntas por decisión, y el camino del flujo son tres nodos (`rm_root`, `pipe_sh`, `risks`).
 
 El daemon corre en modo `shadow`: registra el veredicto en `shadow.jsonl` pero no bloquea nada.

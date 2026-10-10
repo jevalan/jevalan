@@ -112,21 +112,24 @@ Reimplementa Wakegate dentro de jevalon: tres reglas y una sola pregunta a Jev.
 
 El umbral de dormir pasó de 0.2 a 0.3 tras el primer ensayo real del laboratorio (2026-10-09): un evento ajeno caía justo en la frontera.
 
-### 3.2 `tool.risk` como flujo nativo (posible, no implementado)
+### 3.2 `tool.risk` como flujo nativo (implementado)
 
-Toolgate es, por dentro, otro «decide»: reglas fijas, preguntas a Jev y umbrales. Podría escribirse como flujo propio:
+Toolgate es, por dentro, otro «decide»: reglas fijas, preguntas a Jev y umbrales. El flujo propio ya está escrito y es el que sirve `tool.risk` en local: `flows/tool-risk-local.yaml`, con la capacidad apuntándolo por `flow` en `capabilities-local/tool.risk.yaml`.
 
 ```
- TU AGENTE ─► JEVALON ─ capacidad tool.risk ─ provider: flow "tool-risk"
+ TU AGENTE ─► JEVALON ─ capacidad tool.risk ─ provider: flow "tool-risk-local"
                  │
-                 ├─ rule  "command.matches('rm -rf /')"         ─ true ─► deny
-                 ├─ rule  "command.matches('curl.*\\| *sh')"    ─ true ─► ask
-                 ├─ nodo de 7 preguntas en UNA llamada ─────────────────────────►  OPENROUTER / Jev
-                 │     (falta: el nodo de varias preguntas, «batching»)  ◄────────
-                 ├─ rule  "max(riesgos) >= 0.85"  ─ true ─► deny
-                 ├─ rule  "max(riesgos) >= 0.55"  ─ true ─► ask
-                 └────────────────────────────────────────────────► allow
+                 ├─ rule  "rm -rf /"                          ─ true ─► deny
+                 ├─ rule  "curl … | sh"                       ─ true ─► ask
+                 ├─ batch de 4 preguntas en UNA llamada ──────────────►  KEV
+                 │     destructive · exfiltration · privilege          ◄────────  p de cada una
+                 │     secret_exposure
+                 ├─ route "alguno ≥ 0.85"  ─ true ─► deny
+                 ├─ route "alguno ≥ 0.55"  ─ true ─► ask
+                 └──────────────────────────────────────────► allow
 ```
+
+El nodo `batch` pide varias preguntas en una sola petición System One y reparte las respuestas con sus reglas `route`, evaluadas en orden; el CEL ve `answers.<nodo>.<pregunta>`. Antes eran hasta cuatro llamadas encadenadas —que se cortaban en el primer riesgo ≥ 0.55— y ahora es una sola, con lo que el umbral se aplica al conjunto y no al primero que aparezca.
 
 ## 4. Especialista ajeno frente a flujo propio
 
@@ -136,7 +139,7 @@ Toolgate es, por dentro, otro «decide»: reglas fijas, preguntas a Jev y umbral
 | Calibración | la suya, evaluada por sus autores | la nuestra, medida con el laboratorio |
 | Dependencias | el runtime del especialista (Node para Toolgate) | ninguna |
 | Visibilidad en la TUI | un chip con el especialista | el grafo nodo a nodo |
-| Coste por decisión | lo que haga el especialista (Toolgate: 1 llamada con 7 preguntas) | una llamada por nodo Jev (hasta que exista el nodo de varias preguntas) |
+| Coste por decisión | lo que haga el especialista (Toolgate: 1 llamada con 7 preguntas) | una llamada por nodo Jev; con un nodo `batch`, **una** para varias preguntas |
 | Lo que trae de serie | contexto de la tarea, redacción de secretos, libro de acciones, auditoría | lo que escribamos |
 
 Las dos formas son intercambiables para el agente: la capacidad se pide igual y se cambia de proveedor en `capabilities/<nombre>.yaml`. El laboratorio permite pasar los mismos fixtures a ambas y comparar si deciden igual de bien.
