@@ -49,6 +49,30 @@ cargo run -p jevalon -- serve --config config.example.yaml
 
 Without `--config` the daemon uses `JEVALON_CONFIG` if set, or built-in defaults.
 
+### Where the build artifacts go, and the sandbox trap
+
+Development was moved off the small disks: `CARGO_TARGET_DIR` is set for the user to `G:\dev\targets\jevalon`, and
+`TEMP`/`TMP` to `G:\dev\tmp`. Your own builds (PowerShell, an editor, a CI runner under your account) write there
+without ceremony.
+
+**But an agent running under the DeepSeek Harness sandbox cannot write to `G:` at all.** Its confined processes may
+write only under the session workspace root and one per-session directory inside `%TEMP%`; `G:`, `D:` and the rest of
+`E:` are read-only to them. Granting the sandbox's identity (`S-1-4-…`) Modify rights on `G:\dev` was tried and does
+**not** lift it: the confinement is not only an ACL question, so the grant was rolled back rather than left widening
+permissions for nothing.
+
+For an agent session, point the build at the session temp instead:
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-target'   # writable by confined children
+cargo test --workspace
+```
+
+Two consequences worth remembering: a build target under the session temp is thrown away with the session, and a
+`cargo` invocation that inherits the user's `CARGO_TARGET_DIR` (i.e. `G:`) fails with *Access denied* from inside the
+sandbox. Also note that the harness's own file tools do write inside `crates/` and `docs/` even though confined child
+processes cannot — which is why `cargo fmt` (a child process) fails where the file tools succeed.
+
 ### Configuration
 
 Precedence: flags, then `JEVALON_*` environment variables, then the file, then defaults.
