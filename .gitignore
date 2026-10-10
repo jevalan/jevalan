@@ -25,5 +25,11 @@ config.local.yaml
 # Rust
 /target
 
+# Andamiaje de la sesión: artefactos de compilación y copias de permisos.
+# El primero es un enlace a G:\dev\targets; sin esta línea, un `git add .`
+# se llevaría varios gigabytes de objetos.
+/.dsh-cargo-target/
+/.dsh-acl-recovery/
+
 # Laboratorio
 /runs
