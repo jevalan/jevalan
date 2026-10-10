@@ -76,7 +76,7 @@ defaults: { deadline_ms: 5000 }
 
 Dos reglas que hacen falta para que el índice sea útil:
 
-- **El `digest` no cubre el bloque `provider`.** Se calcula sobre el manifiesto canónico sin él, para que el hash sea el mismo en todas las máquinas y el binding no lo altere.
+- **El `digest` no cubre el bloque `provider`, y se calcula sobre la capacidad ya resuelta** (con los esquemas dentro, no con la referencia `$file`). Sin lo primero, el binding alteraría el hash; sin lo segundo, dos capacidades que apuntan al mismo fichero con contenidos distintos compartirían digest, y quien fijara por hash estaría fijando una referencia y no un contrato.
 - **`requires.env` es informativo, no una petición.** Quien consume decide qué inyecta; el hub no lee variables que el manifiesto no declare en su `exec.env`.
 
 `namespace` es el campo que evita la suplantación: `tool.risk` es un nombre genérico y sin espacio de nombres cualquiera publica el suyo. La propiedad se verifica por el `publisher.repo` (mismo modelo que los registros de paquetes: el dueño del repo controla su namespace).
