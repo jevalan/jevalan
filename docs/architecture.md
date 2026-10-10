@@ -1,0 +1,165 @@
+# Arquitectura de jevalon
+
+Este documento explica, con diagramas, cómo encajan las piezas de jevalon y por qué. Las especificaciones con todo el detalle están en `docs/superpowers/specs/`:
+
+- `2026-10-07-system-one-core-design.md` — núcleo System One, flujos y TUI.
+- `2026-10-08-decision-hub-design.md` — hub de decisiones `jev-hub/0.1`.
+- `2026-10-08-jev-lab-design.md` — laboratorio.
+
+## 1. Vista general
+
+jevalon es un **hub local de decisiones**. Los agentes (Claude Code, Crush, scripts…) le preguntan; jevalon decide —o hace que decida un especialista— y devuelve una respuesta tipada. Nunca ejecuta el efecto: eso queda en manos de quien pregunta.
+
+```
+            ┌───────────── agentes, hooks, scripts ─────────────┐
+            │                                                    │
+   POST /{backend}/v1/systemone   POST /v1/decide/{flujo}   POST /v1/hub
+   (pregunta System One cruda)    (un flujo concreto)       (por capacidad, jev-hub/0.1)
+            │                          │                         │
+╔═══════════▼══════════════════════════▼═════════════════════════▼══════════════╗
+║                                   JEVALON                                   ║
+║                                                                             ║
+║   passthrough ──────────────┐    motor de flujos ◄──────── registro de      ║
+║   (reenvía sin tocar)       │    (rule · noul · choice ·   capacidades      ║
+║                             │     score)                   capabilities/    ║
+║                             │         │                    ├─ flow ─────────╢──► flujos de flows/
+║                             │         │                    ├─ exec ─────────╢──► proceso especialista
+║                             │         │                    └─ http ─────────╢──► servicio especialista
+║                             ▼         ▼                                     ║
+║                       backends System One (Jev vía OpenRouter, TypeSafe,    ║
+║                       Ollama…) — custodia de claves, plazos, coste          ║
+║                                                                             ║
+║   bus de eventos ──── WebSocket /events ────► TUI (dashboard en vivo)       ║
+╚═════════════════════════════════════════════════════════════════════════════╝
+                                  ▲
+                                  │ mismo camino, en proceso, sin HTTP
+                         jevalon lab (offline / record / live)
+```
+
+Tres principios atraviesan todo:
+
+1. **Jev juzga, el código actúa.** Un modelo System One devuelve probabilidades tipadas; reglas y umbrales locales convierten esas probabilidades en una decisión; el agente aplica el efecto.
+2. **El agente no sabe quién decide.** Pide una capacidad (`tool.risk`, `agent.wakeup`); que la sirva un flujo propio o un especialista ajeno se elige en la configuración.
+3. **Todo se ve.** Cada petición emite eventos al bus (sin datos sensibles: nunca la entrada ni la decisión) y la TUI los pinta en vivo.
+
+## 2. Una capacidad servida por un especialista ajeno: `tool.risk` con Toolgate
+
+Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como **especialista**: jevalon lo lanza como proceso, le pasa la entrada y clasifica su respuesta.
+
+```
+ TU AGENTE (Claude Code, Crush, un script…)
+   │  POST /v1/hub  { capability: "tool.risk", input: {tool_name: "Bash", command: "git status"} }
+   ▼
+╔══════════════════════════ JEVALON (nuestro hub) ═══════════════════════════╗
+║  1. envoltura jev-hub/0.1 ok?          4. plazo = min(pedido, 5000 ms)    ║
+║  2. capacidad "tool.risk" v1 existe?   5. ¿qué proveedor la sirve?        ║
+║  3. input cumple su JSON Schema?          → capabilities/tool.risk.yaml   ║
+║                                            provider: exec "toolgate"      ║
+║      ┌────────────────────────────────────────────────┐                   ║
+║      │ lanza un proceso SIN shell, entorno limpio      │                   ║
+║      │ (solo PATH + las claves de la lista `env`)      │                   ║
+║      │ escribe el input por stdin ─────────────────┐  │                   ║
+║      └─────────────────────────────────────────────│──┘                   ║
+╚════════════════════════════════════════════════════│═══════════════════════╝
+                                                     ▼
+      ┌──────────────────────── TOOLGATE (proceso node, especialista ajeno) ─┐
+      │  a) reglas fijas (regex)  ── rm -rf / → DENY   curl|sh → ASK  ──┐     │
+      │        │ no casa ninguna                                        │     │
+      │        ▼                                                        │     │
+      │  b) una llamada a Jev con 7 preguntas (sí/no) ─────────────────────────────►  OPENROUTER
+      │       destruye? exfiltra? privilegios? secretos?                │     │       Decisions API
+      │       fuera de tarea? viola restricción? decisión reservada?   ◄──────────────  Jev: p de cada una
+      │       + ¿autorizado por la tarea?                               │     │
+      │        ▼                                                        │     │
+      │  c) umbrales: riesgo máx ≥ 0.85 → deny · ≥ 0.55 → ask · resto → allow │
+      │     (suaviza si está autorizado, nunca los secretos)            │     │
+      │        ▼                                                        ▼     │
+      │  stdout: {verdict, reason, source, probabilities}                     │
+      └──────────────────────────────────────┬────────────────────────────────┘
+                                             ▼
+╔════════════════════════════════ JEVALON ═══════════════════════════════════╗
+║  6. ¿source = no-opinion? → ABSTAIN   ¿source = fail-mode? → ERROR       ║
+║  7. la decisión cumple su JSON Schema? si no → ERROR invalid_decision    ║
+║  8. eventos al bus: HUB_REQUEST, BACKEND_*, HUB_RESPONSE ──► TUI en vivo ║
+║     (nunca el input ni la decisión)                                       ║
+╚═══════════════════════════════════════════╤═════════════════════════════════╝
+                                            ▼
+ TU AGENTE ◄─ { status: "ok", decision: {verdict: "allow", …}, provider: "toolgate", trace }
+             y él decide qué hacer: ejecutar, preguntarte o no hacerlo
+```
+
+Garantías del lado de jevalon: el proceso nunca pasa por una shell, no hereda el entorno del daemon, se mata con todo su árbol si agota el plazo, su salida se limita a 1 MiB, y `exec` está desactivado salvo `hub.allow_exec: true`. `abstain` y `error` nunca llevan `decision`.
+
+## 3. Una capacidad servida por un flujo propio
+
+### 3.1 `agent.wakeup` (hoy)
+
+Reimplementa Wakegate dentro de jevalon: tres reglas y una sola pregunta a Jev.
+
+```
+ TU AGENTE ─► JEVALON ─ capacidad agent.wakeup ─ provider: flow "agent-wakeup"
+                 │
+                 ├─ rule  "input.from_user"                         ─ true ─► despierta (user-message)
+                 ├─ rule  "!has(input.event) && !has(input.observation)" ─ true ─► despierta (nothing-to-judge)
+                 ├─ rule  "input.skipped >= max_skips (10)"         ─ true ─► despierta (skip-limit)
+                 ├─ noul  "¿el evento justifica despertarlo?" ─────────────────────►  OPENROUTER / Jev
+                 │                                                  ◄────────────  p
+                 ├─ p < 0.3        ─► duerme (judged)
+                 ├─ 0.3 ≤ p < 0.5  ─► despierta (unsure)
+                 ├─ p ≥ 0.5        ─► despierta (judged)
+                 └─ error de Jev   ─► despierta (error) — ante la duda, despertar
+```
+
+El umbral de dormir pasó de 0.2 a 0.3 tras el primer ensayo real del laboratorio (2026-10-09): un evento ajeno caía justo en la frontera.
+
+### 3.2 `tool.risk` como flujo nativo (posible, no implementado)
+
+Toolgate es, por dentro, otro «decide»: reglas fijas, preguntas a Jev y umbrales. Podría escribirse como flujo propio:
+
+```
+ TU AGENTE ─► JEVALON ─ capacidad tool.risk ─ provider: flow "tool-risk"
+                 │
+                 ├─ rule  "command.matches('rm -rf /')"         ─ true ─► deny
+                 ├─ rule  "command.matches('curl.*\\| *sh')"    ─ true ─► ask
+                 ├─ nodo de 7 preguntas en UNA llamada ─────────────────────────►  OPENROUTER / Jev
+                 │     (falta: el nodo de varias preguntas, «batching»)  ◄────────
+                 ├─ rule  "max(riesgos) >= 0.85"  ─ true ─► deny
+                 ├─ rule  "max(riesgos) >= 0.55"  ─ true ─► ask
+                 └────────────────────────────────────────────────► allow
+```
+
+## 4. Especialista ajeno frente a flujo propio
+
+| | Especialista (`exec`/`http`) | Flujo propio (`flow`) |
+|---|---|---|
+| Quién tiene la receta | el especialista (Toolgate) | nosotros (un YAML en `flows/`) |
+| Calibración | la suya, evaluada por sus autores | la nuestra, medida con el laboratorio |
+| Dependencias | el runtime del especialista (Node para Toolgate) | ninguna |
+| Visibilidad en la TUI | un chip con el especialista | el grafo nodo a nodo |
+| Coste por decisión | lo que haga el especialista (Toolgate: 1 llamada con 7 preguntas) | una llamada por nodo Jev (hasta que exista el nodo de varias preguntas) |
+| Lo que trae de serie | contexto de la tarea, redacción de secretos, libro de acciones, auditoría | lo que escribamos |
+
+Las dos formas son intercambiables para el agente: la capacidad se pide igual y se cambia de proveedor en `capabilities/<nombre>.yaml`. El laboratorio permite pasar los mismos fixtures a ambas y comparar si deciden igual de bien.
+
+## 5. El laboratorio
+
+```
+ lab/fixtures/<capacidad>/<caso>.yaml          lab/lab.yaml (targets, presupuesto, repeticiones)
+ (entrada + aserciones CEL con su `why`)                │
+          │                                             │
+          ▼                                             ▼
+ ┌─────────────────────────── jevalon lab ───────────────────────────┐
+ │  offline: respuestas grabadas (replay a mano o cassette), sin red │
+ │  record:  llamadas reales que se graban como cassettes            │
+ │  live:    llamadas reales, fixtures × targets × repeticiones      │
+ │                   │                                               │
+ │                   ▼                                               │
+ │   hub::execute(..., Transport::{Replay | Record | Live})          │
+ │   — el MISMO camino que POST /v1/hub, en proceso                  │
+ └──────────────────────────────┬────────────────────────────────────┘
+                                ▼
+ runs/<id>/ manifest.json · results.jsonl · report.md
+ (pasa, estable, abstain/error, p50/p95, coste real, calibración Brier)
+```
+
+`offline` es la regresión de nuestro código (determinista, en CI); `live` mide la calidad real de un backend o un especialista con un presupuesto declarado.
