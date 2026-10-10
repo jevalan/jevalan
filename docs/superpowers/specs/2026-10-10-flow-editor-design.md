@@ -63,6 +63,14 @@ El objetivo de la fase B, en palabras del roadmap: componer capacidades —nodos
 
 El daemon **no publica** el borrador: lo valida y lo ejecuta en el sitio, sin tocar su registro (`Registry`) ni emitir `FLOW_LOADED`. El flujo publicado sigue siendo el del fichero.
 
+### Lo que se reutiliza y lo que no
+
+El editor vive en un crate propio, pero **no arranca de cero**:
+
+- **Se reutiliza tal cual**: `jevalon-flow` (parse, validación y `Run`), `jevalon-events` (los tipos de evento), y de la TUI los widgets de pintura `flow_graph` y `geometry`, más el patrón de bucle de terminal de `jevalon-tui::run` (que se copia, no se comparte: `run.rs` está atado al dashboard).
+- **No se reutiliza la app del dashboard** (`app.rs`, `screen.rs`, store, cinco pantallas): el editor tiene otro modelo de foco, otro teclado y otra razón de ser. Compartirla obligaría a llenar la app de banderas de modo, que es la forma habitual de arruinar una pantalla que hoy funciona.
+- **Dependencia nueva**: `jevalon-edit` dependerá de `jevalon-flow` y `jevalon-events`, y de la TUI solo si se decide compartir widgets en vez de copiarlos. Esa decisión es del plan, no de esta spec.
+
 ### Piezas
 
 | Pieza | Dónde | Responsabilidad |
