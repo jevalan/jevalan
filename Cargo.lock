@@ -1379,6 +1379,8 @@ dependencies = [
  "jevalon-daemon",
  "jevalon-lab",
  "jevalon-tui",
+ "regex",
+ "reqwest",
  "serde_json",
  "tokio",
 ]

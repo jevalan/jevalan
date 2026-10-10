@@ -4,6 +4,7 @@ pub mod auth;
 pub mod bus;
 pub mod config;
 pub mod decide;
+pub mod discovery;
 pub mod flowrun;
 pub mod flows;
 pub mod hub;
@@ -81,10 +82,12 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub async fn serve(cfg: Config) -> std::io::Result<()> {
-    run(cfg, false, async {
+    let result = run(cfg, false, async {
         let _ = tokio::signal::ctrl_c().await;
     })
-    .await
+    .await;
+    discovery::remove();
+    result
 }
 
 /// Como `serve`, pero sin escribir en stdout ni stderr (no estropea una TUI) y con parada a voluntad.
@@ -95,6 +98,9 @@ pub async fn serve_quiet(cfg: Config, shutdown: impl Future<Output = ()> + Send 
 async fn run(cfg: Config, quiet: bool, shutdown: impl Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.addr).await?;
     let addr = listener.local_addr()?;
+    if !quiet {
+        discovery::write(addr, cfg.token.as_deref());
+    }
     let state = AppState::new(cfg);
     let watcher = state.load_flows();
     let cap_watcher = state.load_capabilities();

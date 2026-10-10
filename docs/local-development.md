@@ -276,6 +276,33 @@ echo "TOOLGATE_CLI=$(npm root -g)/@riskaverse/toolgate/dist/cli.js" >> .env   # 
 - `exec.env` names that are not defined are simply not passed: Toolgate with only `OPENROUTER_API_KEY` works.
 - `lab/config.openrouter.yaml` sets `hub.allow_exec: true`; put `OPENROUTER_API_KEY` in the environment or `.env`.
 
+### Claude Code hook
+
+`jevalon hook claude-code` is a `PreToolUse` hook: it asks the daemon for `tool.risk` before every tool call.
+
+1. Start the daemon (`jevalon serve`). Once listening it writes `daemon.json` (`addr`, `token`, `pid`) in `%LOCALAPPDATA%/jevalon` (Windows) or `$HOME/.jevalon`, and removes it on a graceful shutdown. The token is stored there because the hook runs from any directory without a `.env`; the file lives in your user profile. If the daemon is not running, the hook finds no file and does not even try to connect.
+2. Pick a mode with `--mode`:
+   - `shadow` (default): prints nothing and always exits 0. It only records each decision.
+   - `enforce`: `deny` blocks with Toolgate's reason, `ask` makes Claude ask you, `allow` stays silent (Claude's own permissions still apply). If jevalon cannot decide (no daemon, abstain, error, timeout, bad input) it answers `ask`, never `allow`.
+3. Every call is appended to `shadow.jsonl` in the same directory, with secrets of known shapes (`sk-...`, `ghp_...`, `AKIA...`, `Bearer ...`, `key=value`) replaced by `[REDACTED]`.
+
+Add it to `~/.claude/settings.json`, with the absolute path to the binary:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "E:/workspace/personal/jevalon/target/release/jevalon.exe hook claude-code --mode shadow" }
+        ]
+      }
+    ]
+  }
+}
+```
+
 ### In the demo
 
 `jevalon tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary

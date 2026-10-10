@@ -1,3 +1,4 @@
+mod hook;
 mod lab;
 mod live;
 mod specialist;
@@ -54,6 +55,11 @@ enum Cmd {
         #[arg(long)]
         config: Option<PathBuf>,
     },
+    /// Cliente de agentes externos.
+    Hook {
+        #[command(subcommand)]
+        client: HookClient,
+    },
     /// Laboratorio: comprueba, reproduce, graba y mide fixtures.
     Lab {
         #[command(subcommand)]
@@ -69,6 +75,16 @@ enum Cmd {
         /// Falla mientras exista este fichero.
         #[arg(long)]
         fail_flag: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookClient {
+    /// Hook `PreToolUse` de Claude Code: lee el JSON de stdin y consulta `tool.risk`.
+    ClaudeCode {
+        /// shadow: solo registra y calla; enforce: puede responder deny o ask.
+        #[arg(long, value_enum, default_value_t = hook::Mode::Shadow)]
+        mode: hook::Mode,
     },
 }
 
@@ -146,6 +162,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Serve { config } => serve(config),
+        Cmd::Hook { client: HookClient::ClaudeCode { mode } } => hook::run(mode),
         Cmd::Lab { action } => lab::run(action),
         Cmd::MockSpecialist { capability, fail, fail_flag } => specialist::run(&capability, fail, fail_flag.as_deref()),
     }
