@@ -44,7 +44,7 @@ Tres principios atraviesan todo:
 
 ## 2. Una capacidad servida por un especialista ajeno: `tool.risk` con Toolgate
 
-Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como **especialista**: jevalon lo lanza como proceso, le pasa la entrada y clasifica su respuesta.
+Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como **especialista**: jevalon lo lanza como proceso, le pasa la entrada y clasifica su respuesta. El comando sale de la configuración, con `${VAR}` resuelto al cargar la capacidad (entorno o `.env`): `node ${TOOLGATE_CLI} decide`.
 
 ```
  TU AGENTE (Claude Code, Crush, un script…)

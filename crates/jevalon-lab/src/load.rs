@@ -17,7 +17,7 @@ impl Lab {
         let config = parse_lab_config(&yaml).map_err(|e| vec![e])?;
         let state = AppState::new(cfg.clone());
         state.flows.load_dir(&cfg.flows_dir, &state.cfg, &state.bus);
-        state.capabilities.load_dir(&cfg.hub.capabilities_dir, &state.flows, &state.bus);
+        state.capabilities.load_dir(&cfg.hub.capabilities_dir, &state.flows, &cfg.hub, &state.bus);
 
         let mut problems = Vec::new();
         let mut cases = Vec::new();

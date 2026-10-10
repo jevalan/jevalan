@@ -259,12 +259,22 @@ toolgate decide --help
 ```
 
 On Windows npm installs `toolgate.cmd`, which the hub refuses (launching a `.cmd`/`.bat` goes through
-`cmd.exe`, a shell) and which Rust cannot find without the extension. Point the provider at Node
-instead, using the path printed by `npm root -g`:
+`cmd.exe`, a shell). `capabilities/tool.risk.yaml` therefore runs
+`["node", "${TOOLGATE_CLI}", "decide"]`: `${NAME}` (`[A-Z_][A-Z0-9_]*`, whole or part of any element of
+`exec.command`) is resolved when the capability loads, from the process environment first and then from
+`./.env`. Define it once, in `.env` or in your shell:
 
-```yaml
-exec: { command: ["node", "C:/Users/you/AppData/Roaming/npm/node_modules/@riskaverse/toolgate/dist/cli.js", "decide"], env: [TYPESAFE_API_KEY] }
+```bash
+echo "TOOLGATE_CLI=$(npm root -g)/@riskaverse/toolgate/dist/cli.js" >> .env   # forward slashes on Windows
 ```
+
+- With `hub.allow_exec: true`, an undefined or empty variable makes the capability **invalid** at load
+  (`exec.command usa ${TOOLGATE_CLI}, que no está definida`). With `allow_exec: false` (the default, and
+  `lab/config.yaml`) it stays valid, just unrunnable (`provider_disabled`), so `lab check`/`lab offline` need no Toolgate.
+- The `.cmd`/`.bat` ban applies to the expanded program. Request data is never used, and the expanded command
+  never appears in events, logs or `/v1/hub/capabilities`.
+- `exec.env` names that are not defined are simply not passed: Toolgate with only `OPENROUTER_API_KEY` works.
+- `lab/config.openrouter.yaml` sets `hub.allow_exec: true`; put `OPENROUTER_API_KEY` in the environment or `.env`.
 
 ### In the demo
 

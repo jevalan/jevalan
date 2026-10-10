@@ -157,11 +157,26 @@ pub fn valid_capability_name(s: &str) -> bool {
             .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
+/// Sin variables: un `${NAME}` en `exec.command` queda tal cual.
 pub fn parse_capability(
     name: &str,
     yaml: &str,
     base_dir: &Path,
     flow_exists: &dyn Fn(&str) -> bool,
+) -> Result<Capability, CapError> {
+    parse_capability_with(name, yaml, base_dir, flow_exists, &|_| None, false)
+}
+
+/// Como `parse_capability`, pero resuelve `${NAME}` en `exec.command` con `vars` al cargar (jamás con datos de
+/// una petición). Con `strict`, una variable sin definir o vacía invalida la capacidad; sin él, se deja el
+/// literal y la capacidad sigue siendo válida (aunque inservible, pues su anfitrión no ejecuta `exec`).
+pub fn parse_capability_with(
+    name: &str,
+    yaml: &str,
+    base_dir: &Path,
+    flow_exists: &dyn Fn(&str) -> bool,
+    vars: &dyn Fn(&str) -> Option<String>,
+    strict: bool,
 ) -> Result<Capability, CapError> {
     if !valid_capability_name(name) {
         return Err(CapError::BadName(name.into()));
@@ -177,7 +192,10 @@ pub fn parse_capability(
     for expr in [&def.provider.abstain_when, &def.provider.error_when].into_iter().flatten() {
         crate::program::compiled(expr).map_err(CapError::BadExpression)?;
     }
-    let p = def.provider;
+    let mut p = def.provider;
+    if let Some(e) = p.exec.as_mut() {
+        e.command = e.command.iter().map(|arg| expand(arg, vars, strict)).collect::<Result<_, _>>()?;
+    }
     let provider = match (p.flow, p.exec, p.http) {
         (Some(flow), None, None) if flow_exists(&flow) => Provider::Flow { flow },
         (Some(flow), None, None) => return Err(CapError::BadProvider(format!("flujo desconocido: {flow}"))),
@@ -208,6 +226,32 @@ pub fn parse_capability(
         input: Arc::new(input),
         decision: Arc::new(decision),
     })
+}
+
+/// Sustituye cada `${NAME}` (`[A-Z_][A-Z0-9_]*`) de `arg`; ver `parse_capability_with`.
+fn expand(arg: &str, vars: &dyn Fn(&str) -> Option<String>, strict: bool) -> Result<String, CapError> {
+    let bad = |m: String| CapError::BadProvider(m);
+    let (mut out, mut rest) = (String::new(), arg);
+    while let Some(i) = rest.find("${") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 2..];
+        let end = tail.find('}').ok_or_else(|| bad(format!("exec.command: «{arg}» deja un ${{ sin cerrar")))?;
+        let name = &tail[..end];
+        let mut chars = name.chars();
+        let valid = chars.next().is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+            && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !valid {
+            return Err(bad(format!("exec.command: «${{{name}}}» no es un nombre de variable válido")));
+        }
+        match vars(name).filter(|v| !v.is_empty()) {
+            Some(v) => out.push_str(&v),
+            None if strict => return Err(bad(format!("exec.command usa ${{{name}}}, que no está definida"))),
+            None => out.push_str(&format!("${{{name}}}")),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// Un `.cmd` / `.bat` haría pasar el lanzamiento por `cmd.exe`, es decir, por un intérprete de órdenes.
@@ -334,5 +378,52 @@ defaults: { deadline_ms: 5000 }
             let y = EXEC.replace("\"toolgate\"", &format!("{prog:?}"));
             assert!(matches!(load("tool.risk", &y), Err(CapError::BadProvider(m)) if m.contains("cmd.exe")), "{prog}");
         }
+    }
+
+    fn with_vars(arg: &str, vars: &[(&str, &str)], strict: bool) -> Result<Capability, CapError> {
+        let y = EXEC.replace("\"toolgate\"", &format!("{arg:?}"));
+        let lookup = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
+        parse_capability_with("tool.risk", &y, &dir(), &|_| false, &lookup, strict)
+    }
+
+    fn program(c: &Capability) -> &str {
+        match &c.provider {
+            Provider::Exec { command, .. } => &command[0],
+            _ => panic!("no es exec"),
+        }
+    }
+
+    #[test]
+    fn vars_expand_whole_and_partial() {
+        let c = with_vars("${CLI}", &[("CLI", "/opt/x/cli.js")], true).unwrap();
+        assert_eq!(program(&c), "/opt/x/cli.js");
+        let c = with_vars("--policy=${A}/${B_2}.yaml", &[("A", "dir"), ("B_2", "p")], true).unwrap();
+        assert_eq!(program(&c), "--policy=dir/p.yaml");
+    }
+
+    #[test]
+    fn undefined_or_empty_var_is_invalid_when_strict() {
+        for vars in [&[][..], &[("CLI", "")][..]] {
+            let e = with_vars("${CLI}", vars, true).unwrap_err();
+            assert!(e.to_string().contains("exec.command usa ${CLI}, que no está definida"), "{e}");
+        }
+    }
+
+    #[test]
+    fn undefined_var_is_tolerated_when_lenient() {
+        assert_eq!(program(&with_vars("${CLI}", &[], false).unwrap()), "${CLI}");
+    }
+
+    #[test]
+    fn bad_var_names_are_invalid() {
+        for arg in ["${cli}", "${1X}", "${}", "${CLI"] {
+            assert!(matches!(with_vars(arg, &[("CLI", "x")], true), Err(CapError::BadProvider(_))), "{arg}");
+        }
+    }
+
+    #[test]
+    fn batch_check_applies_to_expanded_program() {
+        let e = with_vars("${CLI}", &[("CLI", "C:/npm/toolgate.cmd")], true).unwrap_err();
+        assert!(e.to_string().contains("cmd.exe"), "{e}");
     }
 }

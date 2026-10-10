@@ -2,9 +2,10 @@
 
 use super::CapRegistry;
 use crate::bus::Bus;
+use crate::config::Hub;
 use crate::flows;
 use jevalon_events::v2::{Event, EventKind, new_event};
-use jevalon_hub::capability::{CapError, Capability, Provider, parse_capability};
+use jevalon_hub::capability::{CapError, Capability, Provider, parse_capability_with};
 use notify::{EventKind as FsKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -13,21 +14,24 @@ use std::sync::{Arc, PoisonError};
 const SOURCE: &str = "daemon";
 
 impl CapRegistry {
-    pub fn load_dir(&self, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+    pub fn load_dir(&self, dir: &Path, flows: &flows::Registry, hub: &Hub, bus: &Bus) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| cap_name(p).is_some()).collect();
         paths.sort();
         for path in paths {
-            self.load_file(&path, dir, flows, bus);
+            self.load_file(&path, dir, flows, hub, bus);
         }
     }
 
     /// Un fichero ilegible cuenta como inválido; la versión vigente se respeta.
-    pub fn load_file(&self, path: &Path, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+    pub fn load_file(&self, path: &Path, dir: &Path, flows: &flows::Registry, hub: &Hub, bus: &Bus) {
         let Some(name) = cap_name(path) else { return };
         let read = std::fs::read_to_string(path).map_err(|e| format!("no se puede leer {}: {e}", path.display()));
         let parsed = read.and_then(|text| {
-            let cap = parse_capability(&name, &text, dir, &|f| flows.get(f).is_some()).map_err(|e| e.to_string())?;
+            // Primero el entorno del proceso; si falta, el `.env`. Sin `allow_exec` una variable ausente no invalida.
+            let vars = |n: &str| std::env::var(n).ok().or_else(|| hub.dotenv.get(n).cloned());
+            let cap = parse_capability_with(&name, &text, dir, &|f| flows.get(f).is_some(), &vars, hub.allow_exec)
+                .map_err(|e| e.to_string())?;
             // Además del YAML cuentan los esquemas ya resueltos: un `$file` editado también es un cambio.
             let key = format!("{text}\n@@\n{}\n@@\n{}", cap.input_schema, cap.decision_schema);
             Ok((cap, key))
@@ -69,7 +73,7 @@ impl CapRegistry {
     }
 
     /// Cambió el conjunto de flujos: las capacidades `flow` huérfanas caen y las que recuperan su flujo vuelven.
-    pub fn revalidate(&self, dir: &Path, flows: &flows::Registry, bus: &Bus) {
+    pub fn revalidate(&self, dir: &Path, flows: &flows::Registry, hub: &Hub, bus: &Bus) {
         {
             let mut inner = self.write();
             let orphans: Vec<(String, String)> = inner
@@ -91,7 +95,7 @@ impl CapRegistry {
                 bus.publish(new_event(&removed, 1, SOURCE, EventKind::CapabilityRemoved { capability: name }));
             }
         }
-        self.load_dir(dir, flows, bus);
+        self.load_dir(dir, flows, hub, bus);
     }
 
     /// Un `CAPABILITY_LOADED` por capacidad vigente, para quien acaba de conectarse.
@@ -105,6 +109,7 @@ impl CapRegistry {
         self: Arc<Self>,
         dir: PathBuf,
         flows: Arc<flows::Registry>,
+        hub: Hub,
         bus: Bus,
     ) -> notify::Result<RecommendedWatcher> {
         let base = dir.clone();
@@ -116,14 +121,14 @@ impl CapRegistry {
             for path in &event.paths {
                 // Cualquier cambio bajo `schemas/` puede afectar a varias capacidades: se relee todo.
                 if path.parent().is_some_and(|p| p != base) {
-                    self.load_dir(&base, &flows, &bus);
+                    self.load_dir(&base, &flows, &hub, &bus);
                     continue;
                 }
                 let Some(name) = cap_name(path) else { continue };
                 if matches!(event.kind, FsKind::Remove(_)) || !path.exists() {
                     self.remove(&name, &bus);
                 } else {
-                    self.load_file(path, &base, &flows, &bus);
+                    self.load_file(path, &base, &flows, &hub, &bus);
                 }
             }
         })?;

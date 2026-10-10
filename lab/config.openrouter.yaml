@@ -8,4 +8,4 @@ default_backend: ollama
 flows_dir: ./flows
 hub:
   capabilities_dir: ./capabilities
-  allow_exec: false
+  allow_exec: true

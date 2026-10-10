@@ -55,6 +55,11 @@ fn copy_schemas(to: &Path) {
 
 /// Daemon con el flujo `agent-wakeup` y las capacidades dadas en un directorio propio (con sus esquemas).
 async fn start(caps: &[(&str, String)]) -> Daemon {
+    start_with(caps, false, &[]).await
+}
+
+/// Como `start`, con `allow_exec` y las variables del `.env` indicados.
+async fn start_with(caps: &[(&str, String)], allow_exec: bool, dotenv: &[(&str, &str)]) -> Daemon {
     let flows = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
     let caps_dir = TempDir::with(&[]);
     copy_schemas(&caps_dir.0);
@@ -71,6 +76,8 @@ async fn start(caps: &[(&str, String)]) -> Daemon {
     );
     cfg.flows_dir = flows.0.clone();
     cfg.hub.capabilities_dir = caps_dir.0.clone();
+    cfg.hub.allow_exec = allow_exec;
+    cfg.hub.dotenv = dotenv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let state = AppState::new(cfg);
     let (flow_watcher, cap_watcher) = (state.load_flows().unwrap(), state.load_capabilities().unwrap());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -218,4 +225,76 @@ async fn editing_a_schema_file_reloads_its_capability() {
     };
     assert!(eventually(reloaded).await);
     assert!(replay(&daemon).await.iter().any(|e| e["trace_id"] == "capability:agent.wakeup:2"));
+}
+
+const SPECIALIST: &str = env!("CARGO_BIN_EXE_fake-specialist");
+
+fn exec_cap(program: &str) -> String {
+    let def = json!({
+        "version": "1",
+        "input_schema": { "type": "object" },
+        "decision_schema": { "$file": "schemas/tool.risk.decision.json" },
+        "provider": { "id": "toolgate", "exec": { "command": [program, "decide"], "env": ["TYPESAFE_API_KEY"] } },
+        "defaults": { "deadline_ms": 5000 },
+    });
+    serde_yaml::to_string(&def).unwrap()
+}
+
+async fn invalid_reason(daemon: &Daemon) -> Option<String> {
+    daemon.listing().await["invalid"]["tool.risk"].as_str().map(str::to_string)
+}
+
+#[tokio::test]
+async fn exec_command_expands_vars_from_dotenv_and_runs() {
+    let daemon =
+        start_with(&[("tool.risk.yaml", exec_cap("${FAKE_SPECIALIST}"))], true, &[("FAKE_SPECIALIST", SPECIALIST)])
+            .await;
+    assert_eq!(invalid_reason(&daemon).await, None);
+    let body = json!({
+        "protocol_version": "jev-hub/0.1", "request_id": "r", "capability": "tool.risk",
+        "capability_version": "1", "input": { "mode": "allow" },
+    });
+    let resp = reqwest::Client::new().post(format!("{}/v1/hub", daemon.url)).json(&body).send().await.unwrap();
+    let reply: Value = resp.json().await.unwrap();
+    assert_eq!(
+        (reply["status"].as_str(), reply["decision"]["verdict"].as_str()),
+        (Some("ok"), Some("allow")),
+        "{reply}"
+    );
+
+    // El comando expandido no se publica ni por HTTP ni por el bus.
+    let published = format!("{}{}", daemon.listing().await, serde_json::to_string(&replay(&daemon).await).unwrap());
+    assert!(!published.contains("fake-specialist") && !published.contains("FAKE_SPECIALIST"), "{published}");
+}
+
+#[tokio::test]
+async fn process_env_wins_over_dotenv_and_dotenv_fills_the_gaps() {
+    // CARGO_MANIFEST_DIR existe en el entorno del proceso: si ganara el `.env`, el `.cmd` invalidaría la capacidad.
+    let cap = [("tool.risk.yaml", exec_cap("${CARGO_MANIFEST_DIR}/x"))];
+    let daemon = start_with(&cap, true, &[("CARGO_MANIFEST_DIR", "C:/x/toolgate.cmd")]).await;
+    assert_eq!(invalid_reason(&daemon).await, None);
+    assert!(daemon.listing().await["capabilities"].get("tool.risk").is_some());
+
+    let cap = [("tool.risk.yaml", exec_cap("${SOLO_EN_DOTENV}/x"))];
+    let daemon = start_with(&cap, true, &[("SOLO_EN_DOTENV", "/opt")]).await;
+    assert_eq!(invalid_reason(&daemon).await, None);
+}
+
+#[tokio::test]
+async fn partial_expansion_and_batch_via_expansion() {
+    let cap = [("tool.risk.yaml", exec_cap("${DIR_X}/bin/${NAME_X}.cmd"))];
+    let daemon = start_with(&cap, true, &[("DIR_X", "C:/npm"), ("NAME_X", "toolgate")]).await;
+    assert!(invalid_reason(&daemon).await.unwrap().contains("cmd.exe"));
+}
+
+#[tokio::test]
+async fn undefined_var_invalidates_only_when_exec_is_allowed() {
+    let cap = [("tool.risk.yaml", exec_cap("${NO_DEFINIDA_JAMAS}"))];
+    let strict = start_with(&cap, true, &[]).await;
+    let reason = invalid_reason(&strict).await.unwrap();
+    assert!(reason.contains("exec.command usa ${NO_DEFINIDA_JAMAS}, que no está definida"), "{reason}");
+
+    let lenient = start_with(&cap, false, &[]).await;
+    assert_eq!(invalid_reason(&lenient).await, None);
+    assert_eq!(lenient.code_of("tool.risk").await.as_deref(), Some("provider_disabled"));
 }

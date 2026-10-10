@@ -45,7 +45,7 @@ impl AppState {
         let (cfg, bus) = (Arc::new(cfg), Bus::new(BUS_CAPACITY));
         let (flows, capabilities) = (Arc::new(Registry::new()), Arc::new(hub::CapRegistry::new()));
         let hook = (capabilities.clone(), cfg.clone(), bus.clone());
-        flows.set_on_change(move |flows| hook.0.revalidate(&hook.1.hub.capabilities_dir, flows, &hook.2));
+        flows.set_on_change(move |flows| hook.0.revalidate(&hook.1.hub.capabilities_dir, flows, &hook.1.hub, &hook.2));
         let hub_http =
             reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
         Self { cfg, bus, http: reqwest::Client::new(), hub_http, flows, capabilities, boot: bus::new_trace_id().into() }
@@ -54,8 +54,8 @@ impl AppState {
     /// Carga `capabilities_dir` y vigila los cambios mientras viva el vigilante devuelto.
     pub fn load_capabilities(&self) -> notify::Result<notify::RecommendedWatcher> {
         let dir = self.cfg.hub.capabilities_dir.clone();
-        self.capabilities.load_dir(&dir, &self.flows, &self.bus);
-        self.capabilities.clone().watch(dir, self.flows.clone(), self.bus.clone())
+        self.capabilities.load_dir(&dir, &self.flows, &self.cfg.hub, &self.bus);
+        self.capabilities.clone().watch(dir, self.flows.clone(), self.cfg.hub.clone(), self.bus.clone())
     }
 
     /// Carga `flows_dir` y vigila los cambios mientras viva el vigilante devuelto.
