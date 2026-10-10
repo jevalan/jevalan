@@ -117,11 +117,22 @@ impl Lab {
         self.cases.len()
     }
 
-    /// Nodos Jev (no `rule`) del flujo de la capacidad, con su tipo.
-    pub(crate) fn jev_nodes(&self, cap: &Capability) -> Vec<(String, NodeType)> {
+    /// Preguntas Jev (no `rule`) del flujo de la capacidad, con su tipo. Un nodo suelto da una entrada con
+    /// su nombre; un nodo `batch`, una por pregunta, nombrada `"<nodo>.<pregunta>"`: esa es la clave con la
+    /// que el daemon pide y graba cada respuesta (D3).
+    pub(crate) fn jev_questions(&self, cap: &Capability) -> Vec<(String, NodeType)> {
         let Provider::Flow { flow } = &cap.provider else { return Vec::new() };
         let Some(flow) = self.state.flows.get(flow) else { return Vec::new() };
-        flow.nodes.iter().filter(|(_, n)| n.ty != NodeType::Rule).map(|(k, n)| (k.clone(), n.ty)).collect()
+        flow.nodes
+            .iter()
+            .filter(|(_, n)| n.ty != NodeType::Rule)
+            .flat_map(|(name, node)| match node.ty {
+                NodeType::Batch => {
+                    node.questions.iter().map(|(question, q)| (format!("{name}.{question}"), q.ty)).collect::<Vec<_>>()
+                }
+                ty => vec![(name.clone(), ty)],
+            })
+            .collect()
     }
 
     /// El flujo de la capacidad con `backend`/`model` del target; el registro no se toca.
@@ -150,14 +161,15 @@ impl Lab {
     pub fn check(&self) -> Vec<String> {
         let mut problems = Vec::new();
         for Case { cap, fixture } in &self.cases {
-            let nodes = self.jev_nodes(cap);
+            // Un nodo `batch` responde por preguntas: las claves del replay son `"<nodo>.<pregunta>"` (D3).
+            let questions = self.jev_questions(cap);
             let is_flow = matches!(cap.provider, Provider::Flow { .. });
             let key_ok = |k: &str| {
-                if is_flow { nodes.iter().any(|(n, _)| n == k) } else { k == cap.provider_id }
+                if is_flow { questions.iter().any(|(n, _)| n == k) } else { k == cap.provider_id }
             };
             let at = format!("{}/{}", cap.name, fixture.id);
             problems.extend(check_fixture(fixture, cap, &key_ok).into_iter().map(|p| format!("{at}: {p}")));
-            for (node, _) in nodes.iter().filter(|(n, _)| fixture.replay.contains_key(n)) {
+            for (node, _) in questions.iter().filter(|(n, _)| fixture.replay.contains_key(n)) {
                 let v = &fixture.replay[node];
                 if v.get("answer").is_none() || !v["confidence"].is_number() {
                     problems.push(format!("{at}: el replay de {node:?} necesita answer y confidence"));

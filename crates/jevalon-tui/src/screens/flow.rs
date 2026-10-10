@@ -127,6 +127,18 @@ mod tests {
     }
 
     #[test]
+    fn batch_node_renders_in_the_flow_screen() {
+        let mut ctx = loaded_ctx(Instant::now());
+        let batch = crate::fake::batch_flow();
+        ctx.flows.insert(batch.name.clone(), std::sync::Arc::new(batch));
+        let out = render(&mut FlowScreen::new("tool-risk".into()), &ctx, 100, 24);
+        assert!(out.contains("batch · risks"), "falta el nodo batch en\n{out}");
+        // Los destinos de `route` no son aristas de `out`: el dibujo solo cablea lo que el YAML cablea.
+        assert!(out.contains("abstain"), "falta la salida del puerto de error en\n{out}");
+        assert!(out.contains("⠤error"), "falta la arista del puerto de error en\n{out}");
+    }
+
+    #[test]
     fn missing_flow_shows_a_notice() {
         let ctx = Ctx::new(FxMode::Events, Instant::now());
         let out = render(&mut FlowScreen::new("fantasma".into()), &ctx, 100, 24);

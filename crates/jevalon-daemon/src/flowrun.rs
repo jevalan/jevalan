@@ -5,8 +5,8 @@ use crate::bus::Tracer;
 use crate::hub::transport::Io;
 use axum::body::Bytes;
 use jevalon_events::v2::EventKind;
-use jevalon_flow::{Flow, Next, PathStep, Reply, Run, reply_from_response, request_body};
-use serde_json::Value;
+use jevalon_flow::{Flow, Next, PathStep, Reply, Run, reply_from_response, request_body, request_body_many};
+use serde_json::{Map, Value, json};
 use std::time::Instant;
 
 pub enum Finish {
@@ -69,6 +69,48 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                     });
                 }
             }
+            Next::BatchAsk { node, backend, model, questions } => {
+                tracer.emit(EventKind::NodeStart {
+                    flow: name.into(),
+                    node: node.into(),
+                    node_type: flow.nodes[node].ty.as_str().into(),
+                    backend: backend.into(),
+                    model: model.into(),
+                });
+                // D3: cada pregunta viaja con el nombre del nodo por delante, para que dos nodos `batch`
+                // del mismo flujo no puedan pisarse las claves en una misma petición.
+                let named: Map<String, Value> = questions
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(question, body)| (format!("{node}.{question}"), body.clone()))
+                    .collect();
+                let body = request_body_many(model, input, named.clone()).to_string();
+                // Una sola petición al backend para todas las preguntas del nodo: solo viaja su cuenta.
+                tracer.emit(EventKind::BackendRequest {
+                    backend: backend.into(),
+                    model: model.into(),
+                    questions: named.len() as u32,
+                });
+                let asked = Instant::now();
+                let names: Vec<String> = named.keys().cloned().collect();
+                let result = io.backend_many(state, backend, node, &names, Bytes::from(body)).await;
+                let duration_ms = asked.elapsed().as_millis() as u64;
+                let (replies, given) = judge_many(tracer, backend, flow, node, result, duration_ms);
+                if let Some(step) = run.answer_batch(replies, duration_ms) {
+                    // La confianza que se anota es la media de las dadas a cada pregunta (ver `answer_batch`).
+                    if let (Some(_), Some(p)) = (step.confidence, given) {
+                        io.note_confidence(p);
+                    }
+                    tracer.emit(EventKind::NodeEnd {
+                        flow: name.into(),
+                        node: node.into(),
+                        answer: step.answer.clone(),
+                        confidence: step.confidence.unwrap_or(0.0),
+                        port: step.port.clone(),
+                    });
+                }
+            }
             Next::Outcome { outcome, data } => {
                 let path = run.path().to_vec();
                 tracer.emit(EventKind::DecisionMade {
@@ -114,6 +156,61 @@ fn judge(
     result: Result<(u16, Bytes), String>,
     duration_ms: u64,
 ) -> (Result<Reply, String>, Option<f64>) {
+    let value = match judge_value(tracer, backend, result, duration_ms) {
+        Ok(value) => value,
+        Err(e) => return (Err(e), None),
+    };
+    let n = &flow.nodes[node];
+    match reply_from_response(node, n, &value) {
+        Ok(reply) => {
+            let p = given_probability(n.ty.as_str(), &value["answers"][node], &reply);
+            (Ok(reply), Some(p))
+        }
+        Err(e) => (Err(e), None),
+    }
+}
+
+/// Traduce una respuesta con **todas** las preguntas de un nodo `batch` en los cuerpos de cada una; la
+/// segunda pieza es la media de las probabilidades dadas, que es la confianza que se anota.
+fn judge_many(
+    tracer: &Tracer,
+    backend: &str,
+    flow: &Flow,
+    node: &str,
+    result: Result<(u16, Bytes), String>,
+    duration_ms: u64,
+) -> (Result<Map<String, Value>, String>, Option<f64>) {
+    let value = match judge_value(tracer, backend, result, duration_ms) {
+        Ok(value) => value,
+        Err(e) => return (Err(e), None),
+    };
+    let n = &flow.nodes[node];
+    let mut bodies = Map::new();
+    let mut total = 0.0;
+    for question in n.questions.keys() {
+        let key = format!("{node}.{question}");
+        let Some(entry) = value["answers"].get(&key).cloned() else {
+            return (Err(format!("la respuesta no trae {key}")), None);
+        };
+        // La probabilidad se mide por pregunta, con el mismo criterio que un nodo suelto.
+        let single = json!({ "answers": { question: entry.clone() } });
+        match reply_from_response(question, &n.questions[question], &single) {
+            Ok(reply) => total += given_probability(n.questions[question].ty.as_str(), &entry, &reply),
+            Err(e) => return (Err(format!("{question}: {e}")), None),
+        }
+        bodies.insert(question.clone(), entry);
+    }
+    let mean = total / bodies.len().max(1) as f64;
+    (Ok(bodies), Some(mean))
+}
+
+/// Emite `BACKEND_RESPONSE` con lo que haga falta saber de la respuesta y devuelve el JSON ya leído.
+fn judge_value(
+    tracer: &Tracer,
+    backend: &str,
+    result: Result<(u16, Bytes), String>,
+    duration_ms: u64,
+) -> Result<Value, String> {
     let response = |ok, status, input_tokens| EventKind::BackendResponse {
         backend: backend.into(),
         ok,
@@ -121,33 +218,21 @@ fn judge(
         duration_ms,
         input_tokens,
     };
-    match result {
+    let (status, bytes) = match result {
         Err(message) => {
             tracer.emit(response(false, 0, None));
-            (Err(message), None)
+            return Err(message);
         }
-        Ok((status, bytes)) => {
-            let ok = (200..300).contains(&status);
-            let parsed = serde_json::from_slice::<Value>(&bytes);
-            let tokens = parsed.as_ref().ok().and_then(|v| v["usage"]["input_tokens"].as_u64());
-            tracer.emit(response(ok, status, tokens));
-            if !ok {
-                return (Err(format!("HTTP {status}")), None);
-            }
-            let value = match parsed {
-                Ok(v) => v,
-                Err(e) => return (Err(format!("respuesta no JSON: {e}")), None),
-            };
-            let n = &flow.nodes[node];
-            match reply_from_response(node, n, &value) {
-                Ok(reply) => {
-                    let p = given_probability(n.ty.as_str(), &value["answers"][node], &reply);
-                    (Ok(reply), Some(p))
-                }
-                Err(e) => (Err(e), None),
-            }
-        }
+        Ok(done) => done,
+    };
+    let ok = (200..300).contains(&status);
+    let parsed = serde_json::from_slice::<Value>(&bytes);
+    let tokens = parsed.as_ref().ok().and_then(|v| v["usage"]["input_tokens"].as_u64());
+    tracer.emit(response(ok, status, tokens));
+    if !ok {
+        return Err(format!("HTTP {status}"));
     }
+    parsed.map_err(|e| format!("respuesta no JSON: {e}"))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{GUARD, TempDir, answer, say, scripted_backend, start_with_flows};
+use common::{GUARD, Scripted, TempDir, answer, say, scripted_backend, start_with_flows};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio_tungstenite::connect_async;
@@ -13,7 +13,7 @@ async fn decide(daemon: &str, flow: &str, body: Value) -> (u16, Value) {
     (resp.status().as_u16(), resp.json().await.unwrap())
 }
 
-async fn guard_daemon() -> (String, common::Script, TempDir) {
+async fn guard_daemon() -> (String, Scripted, TempDir) {
     let (backend, script) = scripted_backend().await;
     let dir = TempDir::with(&[("agent-guard.yaml", GUARD)]);
     (start_with_flows(&backend, &dir).await, script, dir)

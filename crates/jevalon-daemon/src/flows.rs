@@ -174,12 +174,18 @@ fn loaded_event(name: &str, version: u64, flow: &Flow) -> Event {
     new_event(&format!("flow:{name}:{version}"), 1, SOURCE, kind)
 }
 
-/// Los eventos jamás llevan las `instructions`; `GET /v1/flows` sí las muestra.
+/// Los eventos jamás llevan las `instructions` —tampoco las de las preguntas de un nodo `batch`, que son
+/// el prompt—; `GET /v1/flows` sí las muestra.
 fn without_instructions(flow: &Flow) -> Value {
     let mut def = serde_json::to_value(flow).unwrap_or(Value::Null);
     if let Some(nodes) = def.get_mut("nodes").and_then(Value::as_object_mut) {
         for node in nodes.values_mut().filter_map(Value::as_object_mut) {
             node.remove("instructions");
+            if let Some(questions) = node.get_mut("questions").and_then(Value::as_object_mut) {
+                for question in questions.values_mut().filter_map(Value::as_object_mut) {
+                    question.remove("instructions");
+                }
+            }
         }
     }
     def
@@ -287,5 +293,38 @@ mod tests {
         let text = serde_json::to_string(&reg.loaded_events()).unwrap();
         assert!(!text.contains("instructions") && !text.contains("borra o sobrescribe"));
         assert!(reg.list().to_string().contains("borra o sobrescribe"));
+    }
+
+    /// Un nodo `batch` lleva el prompt dentro de cada pregunta: tampoco eso sale en los eventos.
+    const BATCH: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: risks
+nodes:
+  risks:
+    type: batch
+    questions:
+      destructive: { type: noul, instructions: "¿Rompe algo?" }
+      privilege: { type: noul, instructions: "¿Eleva privilegios?" }
+    route:
+      - { when: "answers.risks.destructive >= 0.85", to: deny }
+    else: allow
+outputs:
+  allow: { outcome: allow }
+  deny: { outcome: deny }
+"#;
+
+    #[test]
+    fn events_never_carry_the_instructions_of_a_batch() {
+        let dir = TempDir::new();
+        let (cfg, bus) = (cfg(&dir.0), Bus::new(8));
+        let reg = Registry::new();
+        std::fs::write(dir.0.join("tool-risk.yaml"), BATCH).unwrap();
+        reg.load_dir(&dir.0, &cfg, &bus);
+
+        let text = serde_json::to_string(&reg.loaded_events()).unwrap();
+        assert!(!text.contains("instructions") && !text.contains("¿Rompe algo?"), "{text}");
+        // La pregunta sigue nombrada: el grafo necesita saber que existe.
+        assert!(text.contains("destructive"), "{text}");
+        assert!(reg.list().to_string().contains("¿Rompe algo?"), "el listado sí las muestra");
     }
 }

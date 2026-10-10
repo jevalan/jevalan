@@ -87,4 +87,29 @@ mod tests {
         let flow = jevalon_flow::parse("agent-wakeup", yaml, &["openrouter"], "openrouter").unwrap();
         assert_eq!(longest_path(&flow), 1);
     }
+
+    /// Un nodo `batch` es **una** llamada, por muchas preguntas que lleve (D6).
+    #[test]
+    fn longest_path_counts_a_batch_node_once() {
+        let yaml = r#"
+defaults: { backend: ollama, model: nimble }
+start: risks
+nodes:
+  risks:
+    type: batch
+    questions:
+      destructive: { type: noul, instructions: "x" }
+      exfiltration: { type: noul, instructions: "x" }
+      privilege: { type: noul, instructions: "x" }
+      secret_exposure: { type: noul, instructions: "x" }
+    route:
+      - { when: "answers.risks.destructive >= 0.85", to: deny }
+    else: allow
+outputs:
+  allow: { outcome: allow }
+  deny: { outcome: deny }
+"#;
+        let flow = jevalon_flow::parse("tool-risk", yaml, &["ollama"], "ollama").unwrap();
+        assert_eq!(longest_path(&flow), 1);
+    }
 }

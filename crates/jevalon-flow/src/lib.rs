@@ -5,9 +5,10 @@ mod program;
 mod run;
 mod validate;
 
-pub use model::{Criteria, Defaults, FlowDef, NodeDef, NodeType, OutputDef};
+pub use model::{Criteria, Defaults, FlowDef, NodeDef, NodeType, OutputDef, RouteDef};
 pub use run::{
-    Next, PathStep, Reply, Run, binary_confidence, question, reply_from_response, request_body, resolve_refs,
+    Next, PathStep, Reply, Run, binary_confidence, question, questions, reply_from_response, request_body,
+    request_body_many, resolve_refs,
 };
 pub use validate::{Flow, FlowError, Node, parse, validate};
 

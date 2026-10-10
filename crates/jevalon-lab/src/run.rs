@@ -52,8 +52,9 @@ impl Lab {
         };
         let mut line = ResultLine::blank(case, &target, 1, "replay");
 
-        // El replay manual manda; la cassette solo completa las claves que faltan.
-        let nodes = self.jev_nodes(cap);
+        // El replay manual manda; la cassette solo completa las claves que faltan. Las claves de un `batch`
+        // son las de sus preguntas, `"<nodo>.<pregunta>"`, que es lo que el daemon pedirá (D3).
+        let nodes = self.jev_questions(cap);
         let mut rec = Recordings::new();
         for (key, value) in &fx.replay {
             let reply = match nodes.iter().find(|(n, _)| n == key) {

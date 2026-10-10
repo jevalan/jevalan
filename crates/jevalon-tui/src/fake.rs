@@ -3,7 +3,7 @@
 use crate::screen::Feed;
 use jevalon_events::{Endpoint, Event, EventKind, SCHEMA_VERSION, new_event, rfc3339};
 use jevalon_flow::{Criteria, Flow, Next, NodeType, Reply, Run, parse};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -85,6 +85,36 @@ impl Rng {
     }
 }
 
+/// Flujo con un nodo `batch` de tres preguntas, para el generador de trazas y el grafo.
+#[cfg(test)]
+pub(crate) const BATCH_FLOW: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: risks
+nodes:
+  risks:
+    type: batch
+    questions:
+      destructive: { type: noul, instructions: "¿Rompe algo?" }
+      privilege: { type: noul, instructions: "¿Eleva privilegios?" }
+      risk: { type: score, instructions: "¿Cuánto riesgo?", criteria: ["ninguno", "bajo", "alto"] }
+    route:
+      - { when: "answers.risks.destructive >= 0.85", to: deny }
+      - { when: "answers.risks.privilege >= 0.55 || answers.risks.risk >= 2", to: ask }
+    else: allow
+    out: { error: abstain }
+outputs:
+  allow: { outcome: allow }
+  deny: { outcome: deny, data: { verdict: deny } }
+  ask: { outcome: ask-user }
+  abstain: { outcome: abstain }
+"#;
+
+/// El flujo de `BATCH_FLOW`, ya validado; solo lo usan las pruebas y el grafo de la TUI.
+#[cfg(test)]
+pub(crate) fn batch_flow() -> Flow {
+    parse("tool-risk", BATCH_FLOW, &FLOW_BACKENDS, DEFAULT_BACKEND).expect("flujo de pruebas válido")
+}
+
 /// Los flujos embebidos, ya validados. Son del repositorio: si no validan, es un defecto de compilación.
 pub fn flows() -> Vec<Flow> {
     FLOWS
@@ -162,12 +192,18 @@ pub fn down_backend(elapsed: Duration) -> Option<&'static str> {
     }
 }
 
-/// La definición que viaja en `FLOW_LOADED`: jamás lleva las `instructions`.
+/// La definición que viaja en `FLOW_LOADED`: jamás lleva las `instructions`, tampoco las de las preguntas
+/// de un nodo `batch`, que son el prompt.
 fn definition(flow: &Flow) -> Value {
     let mut def = serde_json::to_value(flow).unwrap_or(Value::Null);
     if let Some(nodes) = def.get_mut("nodes").and_then(Value::as_object_mut) {
         for node in nodes.values_mut().filter_map(Value::as_object_mut) {
             node.remove("instructions");
+            if let Some(questions) = node.get_mut("questions").and_then(Value::as_object_mut) {
+                for question in questions.values_mut().filter_map(Value::as_object_mut) {
+                    question.remove("instructions");
+                }
+            }
         }
     }
     def
@@ -196,10 +232,9 @@ fn latency(rng: &mut Rng, backend: &str) -> u64 {
     if backend == "typesafe" { rng.range(80, 250) } else { rng.range(20, 120) }
 }
 
-/// Respuesta aleatoria pero determinista a la pregunta de un nodo.
-fn random_reply(rng: &mut Rng, flow: &Flow, node: &str) -> Reply {
-    let n = &flow.nodes[node];
-    let answer = match (n.ty, &n.criteria) {
+/// Respuesta de una pregunta: la opción elegida, la puntuación o la probabilidad de «true», con su confianza.
+fn question_reply(rng: &mut Rng, ty: NodeType, criteria: Option<&Criteria>) -> Reply {
+    let answer = match (ty, criteria) {
         (NodeType::Choice, Some(Criteria::Options(options))) => {
             let i = rng.range(0, options.len() as u64 - 1) as usize;
             json!(options.keys().nth(i))
@@ -207,10 +242,46 @@ fn random_reply(rng: &mut Rng, flow: &Flow, node: &str) -> Reply {
         (NodeType::Score, Some(Criteria::Levels(levels))) => json!(rng.unit() * (levels.len() - 1) as f64),
         _ => json!(rng.unit()),
     };
-    // Tres decimales bastan y viajan por JSON sin perder ni una cifra.
-    let round = |x: f64| (x * 1000.0).round() / 1000.0;
-    let answer = answer.as_f64().map_or(answer.clone(), |x| json!(round(x)));
-    Reply { answer, confidence: round(0.4 + 0.6 * rng.unit()) }
+    let answer = answer.as_f64().map_or(answer.clone(), |x| json!(round3(x)));
+    Reply { answer, confidence: round3(0.4 + 0.6 * rng.unit()) }
+}
+
+/// Respuesta aleatoria pero determinista a la pregunta de un nodo. En un `batch`, una por pregunta.
+fn random_reply(rng: &mut Rng, flow: &Flow, node: &str) -> Reply {
+    let n = &flow.nodes[node];
+    if n.ty == NodeType::Batch {
+        // El flujo espera un objeto con todas las respuestas, no un valor suelto.
+        let answers: Map<String, Value> = n
+            .questions
+            .iter()
+            .map(|(question, q)| (question.clone(), question_reply(rng, q.ty, q.criteria.as_ref()).answer))
+            .collect();
+        return Reply { answer: Value::Object(answers), confidence: round3(0.4 + 0.6 * rng.unit()) };
+    }
+    question_reply(rng, n.ty, n.criteria.as_ref())
+}
+
+/// Tres decimales: bastan y viajan por JSON sin perder ni una cifra.
+fn round3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+/// Respuestas de cada pregunta de un nodo `batch` con la forma que devuelve System One:
+/// `{ "<pregunta>": {type, <tipo>, confidence} }`, a partir del objeto que da `random_reply`.
+fn batch_entries(answer: &Value, flow: &Flow, node: &str) -> Map<String, Value> {
+    let n = &flow.nodes[node];
+    n.questions
+        .iter()
+        .filter_map(|(question, q)| {
+            let value = answer.get(question)?.clone();
+            let entry = match q.ty {
+                NodeType::Choice => json!({ "type": "choice", "choice": value, "confidence": 0.9 }),
+                NodeType::Score => json!({ "type": "score", "score": value, "confidence": 0.9 }),
+                _ => json!({ "type": "noul", "noul": value, "confidence": 0.9 }),
+            };
+            Some((question.clone(), entry))
+        })
+        .collect()
 }
 
 /// Acumula los eventos de una traza con su desfase y su `seq`.
@@ -320,6 +391,50 @@ fn walk(out: &mut Out, rng: &mut Rng, flow: &Flow, input: Value, down: Option<&s
                 );
                 let reply = if ok { Ok(random_reply(rng, flow, node)) } else { Err("timeout".to_string()) };
                 if let Some(step) = run.answer(reply, dur) {
+                    let end = EventKind::NodeEnd {
+                        flow: name.into(),
+                        node: node.into(),
+                        answer: step.answer.clone(),
+                        confidence: step.confidence.unwrap_or(0.0),
+                        port: step.port.clone(),
+                    };
+                    out.push(t, end);
+                }
+            }
+            Next::BatchAsk { node, backend, model, questions } => {
+                t += rng.range(1, 5);
+                out.push(
+                    t,
+                    EventKind::NodeStart {
+                        flow: name.into(),
+                        node: node.into(),
+                        node_type: flow.nodes[node].ty.as_str().into(),
+                        backend: backend.into(),
+                        model: model.into(),
+                    },
+                );
+                // Una sola petición con todas las preguntas del nodo: el evento lleva su cuenta.
+                let asked = questions.as_object().map_or(0, |q| q.len()) as u32;
+                out.push(
+                    t,
+                    EventKind::BackendRequest { backend: backend.into(), model: model.into(), questions: asked },
+                );
+                let ok = down != Some(backend) && !rng.chance(0.03);
+                let dur = if ok { latency(rng, backend) } else { 800 };
+                t += dur;
+                out.push(
+                    t,
+                    EventKind::BackendResponse {
+                        backend: backend.into(),
+                        ok,
+                        status: if ok { 200 } else { 0 },
+                        duration_ms: dur,
+                        input_tokens: None,
+                    },
+                );
+                // `random_reply` da el objeto de respuestas; `answer_batch` espera el cuerpo de cada pregunta.
+                let reply = if ok { Ok(random_reply(rng, flow, node)) } else { Err("timeout".to_string()) };
+                if let Some(step) = run.answer_batch(reply.map(|r| batch_entries(&r.answer, flow, node)), dur) {
                     let end = EventKind::NodeEnd {
                         flow: name.into(),
                         node: node.into(),
@@ -706,6 +821,41 @@ mod tests {
         assert_eq!(down_backend(Duration::from_secs(44)), Some("ollama"));
         assert_eq!(down_backend(Duration::from_secs(124)), Some("toolgate"));
         assert_eq!(down_backend(Duration::from_secs(10)), None);
+    }
+
+    /// Flujo con un nodo `batch` de tres preguntas, compartido con la pantalla de flujo.
+    fn batch_flow() -> Flow {
+        super::batch_flow()
+    }
+
+    #[test]
+    fn fake_answers_every_question_of_a_batch() {
+        let flow = batch_flow();
+        let answer = random_reply(&mut Rng::new(3), &flow, "risks").answer;
+        let questions = answer.as_object().unwrap_or_else(|| panic!("un batch responde un objeto: {answer}"));
+        assert_eq!(questions.keys().collect::<Vec<_>>(), ["destructive", "privilege", "risk"]);
+        for (question, value) in questions {
+            match question.as_str() {
+                "risk" => assert!((0.0..=2.0).contains(&value.as_f64().unwrap()), "{value}"),
+                _ => assert!((0.0..=1.0).contains(&value.as_f64().unwrap()), "{value}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_batch_trace_asks_once_for_every_question() {
+        let flow = batch_flow();
+        let mut out = Out { trace_id: "t", events: Vec::new() };
+        let (_, decided) = walk(&mut out, &mut Rng::new(11), &flow, Value::Null, None);
+        let kinds = kinds(&out.events);
+        assert!(decided);
+        assert!(matches!(kinds[0], EventKind::NodeStart { node_type, .. } if node_type == "batch"));
+        let requests: Vec<&EventKind> =
+            kinds.iter().filter(|k| matches!(k, EventKind::BackendRequest { .. })).copied().collect();
+        assert_eq!(requests.len(), 1, "una sola petición por nodo batch");
+        assert!(matches!(requests[0], EventKind::BackendRequest { questions: 3, .. }));
+        assert_eq!(kinds.iter().filter(|k| matches!(k, EventKind::NodeEnd { .. })).count(), 1);
+        assert!(matches!(kinds.last(), Some(EventKind::DecisionMade { path_len: 1, .. })));
     }
 
     #[test]

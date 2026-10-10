@@ -26,6 +26,24 @@ pub fn system_one_reply(node: &str, node_type: &str, answer: &Value, confidence:
     json!({ "status": 200, "body": { "answers": { node: { "type": node_type, node_type: answer, "confidence": confidence } } } })
 }
 
+/// Respuesta uniendo las grabaciones de cada pregunta de un nodo `batch`: una petición, muchas respuestas.
+/// `questions` son las claves completas, `"<nodo>.<pregunta>"`. El estado HTTP lo pone la primera;
+/// ninguna grabación, ninguna respuesta.
+pub fn replay_many(rec: &Recordings, questions: &[String]) -> Option<(u16, Bytes)> {
+    let mut answers = serde_json::Map::new();
+    let mut status = 200;
+    for (i, key) in questions.iter().enumerate() {
+        let hit = rec.get(key)?;
+        if i == 0 {
+            status = hit["status"].as_u64().unwrap_or(0) as u16;
+        }
+        for (name, body) in hit["body"]["answers"].as_object().into_iter().flatten() {
+            answers.insert(name.clone(), body.clone());
+        }
+    }
+    Some((status, Bytes::from(json!({ "answers": answers }).to_string())))
+}
+
 #[derive(Default)]
 struct Tally {
     input_tokens: Option<u64>,
@@ -103,7 +121,34 @@ impl<'a> Io<'a> {
         node: &str,
         body: Bytes,
     ) -> Result<(u16, Bytes), String> {
+        self.backend_keys(state, backend, node, &[], body).await
+    }
+
+    /// Como `backend`, pero para un nodo `batch`: la grabación se busca pregunta a pregunta —`questions`
+    /// son las claves completas, `"<nodo>.<pregunta>"`— y las respuestas se juntan en una sola (D3).
+    pub async fn backend_many(
+        &self,
+        state: &AppState,
+        backend: &str,
+        node: &str,
+        questions: &[String],
+        body: Bytes,
+    ) -> Result<(u16, Bytes), String> {
+        self.backend_keys(state, backend, node, questions, body).await
+    }
+
+    async fn backend_keys(
+        &self,
+        state: &AppState,
+        backend: &str,
+        node: &str,
+        questions: &[String],
+        body: Bytes,
+    ) -> Result<(u16, Bytes), String> {
         let result = match self.transport {
+            Transport::Replay(rec) if !questions.is_empty() => {
+                replay_many(rec, questions).ok_or_else(|| self.miss(&questions[0]))
+            }
             Transport::Replay(rec) => {
                 let hit = rec.get(node).ok_or_else(|| self.miss(node))?;
                 let status = hit["status"].as_u64().unwrap_or(0) as u16;

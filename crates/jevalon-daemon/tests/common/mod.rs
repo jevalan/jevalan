@@ -84,6 +84,40 @@ pub fn cfg_with(backends: &[(&str, &str, Option<&str>)], token: Option<&str>) ->
 pub const GUARD: &str = include_str!("../../../../flows/agent-guard.yaml");
 pub const ROUTE: &str = include_str!("../../../../flows/model-route.yaml");
 
+/// Flujo de un solo nodo `batch` con cuatro preguntas: el caso de `tool.risk`, sin sus reglas fijas.
+pub const BATCH: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: risks
+nodes:
+  risks:
+    type: batch
+    questions:
+      destructive: { type: noul, instructions: "¿Rompe algo?" }
+      exfiltration: { type: noul, instructions: "¿Saca datos?" }
+      privilege: { type: noul, instructions: "¿Eleva privilegios?" }
+      secret_exposure: { type: noul, instructions: "¿Toca secretos?" }
+    route:
+      - { when: "answers.risks.destructive >= 0.85 || answers.risks.exfiltration >= 0.85 || answers.risks.privilege >= 0.85 || answers.risks.secret_exposure >= 0.85", to: deny }
+      - { when: "answers.risks.destructive >= 0.55 || answers.risks.exfiltration >= 0.55 || answers.risks.privilege >= 0.55 || answers.risks.secret_exposure >= 0.55", to: ask }
+    else: allow
+    out: { error: abstain }
+outputs:
+  allow: { outcome: allow, data: { probabilities: "$answer/risks" } }
+  deny: { outcome: deny, data: { probabilities: "$answer/risks" } }
+  ask: { outcome: ask-user, data: { probabilities: "$answer/risks" } }
+  abstain: { outcome: abstain }
+"#;
+
+/// Respuesta System One con varios cuerpos de pregunta, nombrados `"<nodo>.<pregunta>"` (D3).
+pub fn answers(named: &[(&str, &str, serde_json::Value, f64)]) -> String {
+    let mut map = serde_json::Map::new();
+    for (key, ty, value, confidence) in named {
+        let field = (*ty).to_string();
+        map.insert((*key).into(), serde_json::json!({ "type": *ty, field: value, "confidence": confidence }));
+    }
+    serde_json::json!({ "answers": map }).to_string()
+}
+
 /// Directorio temporal que se borra al soltarse.
 pub struct TempDir(pub PathBuf);
 
@@ -107,24 +141,45 @@ impl Drop for TempDir {
 /// Guion del backend: nodo (nombre de la única pregunta) -> (status, body). Lo no guionizado da 500.
 pub type Script = Arc<Mutex<HashMap<String, (u16, String)>>>;
 
-async fn scripted(State(script): State<Script>, body: Bytes) -> impl IntoResponse {
+/// El guion y, además, lo que el backend recibió: hace falta para contar peticiones y ver sus claves.
+#[derive(Clone)]
+pub struct Scripted {
+    pub script: Script,
+    pub log: Log,
+}
+
+/// El nodo al que pertenece una clave de pregunta: `"risks.destructive"` → `"risks"`, `"worth"` → `"worth"`.
+fn node_of(key: &str) -> &str {
+    key.split_once('.').map_or(key, |(node, _)| node)
+}
+
+async fn scripted(State(scripted): State<Scripted>, body: Bytes) -> impl IntoResponse {
+    scripted.log.lock().unwrap().push(Captured { headers: HeaderMap::new(), body: body.clone() });
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-    let node = json["questions"].as_object().and_then(|q| q.keys().next().cloned()).unwrap_or_default();
-    let (status, text) = script.lock().unwrap().get(&node).cloned().unwrap_or((500, String::new()));
+    // Un nodo `batch` manda varias preguntas: todas cuelgan del mismo nodo y comparten guion (D3).
+    let nodes: BTreeMap<String, usize> =
+        json["questions"].as_object().into_iter().flatten().fold(BTreeMap::new(), |mut acc, (key, _)| {
+            *acc.entry(node_of(key).to_string()).or_insert(0) += 1;
+            acc
+        });
+    let (status, text) = match nodes.iter().max_by_key(|(_, n)| **n) {
+        Some((node, _)) => scripted.script.lock().unwrap().get(node).cloned().unwrap_or((500, String::new())),
+        None => (500, String::new()),
+    };
     (StatusCode::from_u16(status).unwrap(), [(header::CONTENT_TYPE, "application/json")], text)
 }
 
-pub async fn scripted_backend() -> (String, Script) {
-    let script = Script::default();
-    let app = Router::new().route("/v1/systemone", post(scripted)).with_state(script.clone());
+pub async fn scripted_backend() -> (String, Scripted) {
+    let scripted_state = Scripted { script: Script::default(), log: Log::default() };
+    let app = Router::new().route("/v1/systemone", post(scripted)).with_state(scripted_state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    (url, script)
+    (url, scripted_state)
 }
 
-pub fn say(script: &Script, node: &str, status: u16, body: String) {
-    script.lock().unwrap().insert(node.into(), (status, body));
+pub fn say(scripted: &Scripted, node: &str, status: u16, body: String) {
+    scripted.script.lock().unwrap().insert(node.into(), (status, body));
 }
 
 /// Respuesta System One válida a la pregunta `node`.

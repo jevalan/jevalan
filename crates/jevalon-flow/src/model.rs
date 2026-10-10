@@ -33,6 +33,8 @@ pub enum NodeType {
     Score,
     Noul,
     Rule,
+    /// Un puñado de preguntas en una sola llamada al backend; no pregunta nada por sí mismo.
+    Batch,
 }
 
 impl NodeType {
@@ -43,8 +45,17 @@ impl NodeType {
             Self::Score => "score",
             Self::Noul => "noul",
             Self::Rule => "rule",
+            Self::Batch => "batch",
         }
     }
+}
+
+/// Una regla de enrutado de un nodo `batch`: `when` sobre la entrada y las respuestas, `to` su destino.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteDef {
+    pub when: String,
+    pub to: String,
 }
 
 /// `criteria` tal cual se envía a System One: lista de niveles (score) u opciones (choice, noul).
@@ -76,7 +87,18 @@ pub struct NodeDef {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_confidence: Option<f64>,
-    /// Puerto → destino (nodo o salida).
+    /// Solo `batch`: preguntas en una sola llamada, cada una con el cuerpo de un nodo suelto.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub questions: BTreeMap<String, NodeDef>,
+    /// Solo `batch`: reglas de enrutado, en orden; gana la primera `when` verdadera.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route: Vec<RouteDef>,
+    /// Solo `batch`: destino si ninguna `when` casa. En YAML se escribe `else`, que en Rust es palabra reservada.
+    #[serde(default, rename = "else", skip_serializing_if = "Option::is_none")]
+    pub else_branch: Option<String>,
+    /// Puerto → destino (nodo o salida). Ausente vale vacío: una pregunta de `batch` no cablea puertos y un
+    /// nodo suelto sin ellos lo denuncia `validate` con `MissingPort`, que es donde toca.
+    #[serde(default)]
     pub out: BTreeMap<String, String>,
 }
 

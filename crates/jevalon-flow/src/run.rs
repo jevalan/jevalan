@@ -31,6 +31,13 @@ pub enum Next<'f> {
         model: &'f str,
         question: Value,
     },
+    /// Un nodo `batch`: todas sus preguntas viajan juntas en una sola llamada.
+    BatchAsk {
+        node: &'f str,
+        backend: &'f str,
+        model: &'f str,
+        questions: Value,
+    },
     /// Un nodo `rule` se evalúa sin preguntar a nadie: ya queda registrado en el camino.
     Ruled(PathStep),
     Outcome {
@@ -91,6 +98,9 @@ impl<'f> Run<'f> {
         match &self.pos {
             Pos::Failed(node, error, rule) => Next::Failed { node: node.clone(), error: error.clone(), rule: *rule },
             Pos::At(name) => match flow.nodes.get_key_value(name.as_str()) {
+                Some((k, n)) if n.ty == NodeType::Batch => {
+                    Next::BatchAsk { node: k, backend: &n.backend, model: &n.model, questions: questions(n) }
+                }
                 Some((k, n)) => Next::Ask { node: k, backend: &n.backend, model: &n.model, question: question(n) },
                 None => {
                     let o = &flow.outputs[name.as_str()];
@@ -108,7 +118,8 @@ impl<'f> Run<'f> {
         let Pos::At(current) = &self.pos else { return None };
         let flow = self.flow;
         let (name, node) = flow.nodes.get_key_value(current.as_str())?;
-        if node.ty == NodeType::Rule {
+        // Un `batch` no se responde con una sola respuesta: eso es `answer_batch`.
+        if matches!(node.ty, NodeType::Rule | NodeType::Batch) {
             return None;
         }
         let step = |answer: Value, confidence: Option<f64>, port: &str| PathStep {
@@ -146,6 +157,117 @@ impl<'f> Run<'f> {
     }
 }
 
+/// Respuestas crudas del backend a cada pregunta del nodo `batch` —tal como vienen en `answers`—, o el
+/// fallo que impidió obtenerlas.
+type Answers = Result<Map<String, Value>, String>;
+
+impl Run<'_> {
+    /// Registra de una vez la respuesta de un nodo `batch` y enruta según sus reglas.
+    ///
+    /// Cada entrada es el cuerpo de una pregunta (`{type, <tipo>, confidence?}`); su valor se extrae y se
+    /// valida con las mismas reglas que el de un nodo suelto. El nodo deja **un solo** `PathStep`: la
+    /// invariante «un nodo, un paso» sostiene las referencias, los eventos y la TUI (D2).
+    pub fn answer_batch(&mut self, replies: Answers, duration_ms: u64) -> Option<&PathStep> {
+        let (name, node) = self.batch_node()?;
+        let step = |answer: Value, confidence: Option<f64>, port: &str| PathStep {
+            node: name.clone(),
+            backend: node.backend.clone(),
+            model: node.model.clone(),
+            answer,
+            confidence,
+            port: port.into(),
+            duration_ms,
+        };
+        let fail = |run: &mut Self, e: String| {
+            run.pos = match node.out.get(ERROR) {
+                Some(target) => Pos::At(target.clone()),
+                None => Pos::Failed(name.clone(), e, false),
+            };
+        };
+        // Falta una respuesta o viene inservible: jamás se decide con lo que llegue (D6).
+        let given = replies.and_then(|given| {
+            let mut values = Map::new();
+            let mut total = 0.0;
+            for (question, body) in &node.questions {
+                let entry = given.get(question).ok_or_else(|| format!("falta {question}"))?;
+                let Reply { answer, confidence } =
+                    reply_from_response(question, body, &json!({ "answers": { question: entry } }))
+                        .map_err(|e| format!("{question}: {e}"))?;
+                // El puerto que saldría no interesa —aquí enrutan las reglas—, pero sí su validación:
+                // un valor fuera de [0, 1], de la escala o de los criterios es un fallo, no una respuesta.
+                port_for(body, &Reply { answer: answer.clone(), confidence })?;
+                values.insert(question.clone(), answer);
+                total += confidence;
+            }
+            Ok((values, total / node.questions.len() as f64))
+        });
+        let (values, confidence) = match given {
+            Ok(given) => given,
+            Err(e) => {
+                fail(self, e);
+                self.path.push(step(Value::Null, None, ERROR));
+                return self.path.last();
+            }
+        };
+        // La primera `when` verdadera gana; sin ninguna, manda `else`.
+        let target = match route_for(&node, &name, &self.input, &self.path, &values) {
+            Ok(Some(target)) => Some(target),
+            Ok(None) => node.else_branch.clone(),
+            Err(e) => {
+                fail(self, e);
+                None
+            }
+        };
+        let Some(target) = target else {
+            self.path.push(step(Value::Null, None, ERROR));
+            return self.path.last();
+        };
+        self.pos = Pos::At(target.clone());
+        self.path.push(step(Value::Object(values), Some(confidence), &target));
+        self.path.last()
+    }
+
+    /// El nodo `batch` en curso, si el camino está parado en uno: se copia para no retener el préstamo.
+    fn batch_node(&self) -> Option<(String, Node)> {
+        let Pos::At(current) = &self.pos else { return None };
+        let (name, node) = self.flow.nodes.get_key_value(current.as_str())?;
+        (node.ty == NodeType::Batch).then(|| (name.clone(), node.clone()))
+    }
+}
+
+/// Programa CEL de la primera regla de `route` que casa con las respuestas del nodo, o `None` si ninguna casa.
+fn route_for(
+    node: &Node,
+    name: &str,
+    input: &Value,
+    path: &[PathStep],
+    values: &Map<String, Value>,
+) -> Result<Option<String>, String> {
+    // `answers` acumula los pasos ya recorridos y, bajo el nombre de este nodo, las respuestas recién dadas:
+    // así `answers.<nodo>.<pregunta>` ve lo que el backend acaba de contestar.
+    let mut answers: Map<String, Value> = path.iter().map(|s| (s.node.clone(), s.answer.clone())).collect();
+    answers.insert(name.into(), Value::Object(values.clone()));
+    for (when, to) in &node.route {
+        if eval_when(when, input, &answers)? {
+            return Ok(Some(to.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Evalúa un `when` con `input` y las respuestas (ya obtenidas y las de este mismo paso).
+fn eval_when(when: &str, input: &Value, answers: &Map<String, Value>) -> Result<bool, String> {
+    let program = crate::program::compiled(when)?;
+    let mut ctx = cel::Context::default();
+    ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;
+    ctx.add_variable("answers", Value::Object(answers.clone())).map_err(|e| e.to_string())?;
+    match program.execute(&ctx) {
+        Ok(cel::Value::Bool(b)) => Ok(b),
+        Ok(other) => Err(format!("la ruta no devuelve un booleano: {other:?}")),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Puerto de respuesta para `r`, o un error si la respuesta no encaja con el nodo.
 fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
     if !(0.0..=1.0).contains(&r.confidence) {
@@ -171,6 +293,8 @@ fn port_for(node: &Node, r: &Reply) -> Result<String, String> {
             let s = r.answer.as_f64().ok_or("score debe ser un número")?;
             pick_range(&node.ranges, s).ok_or_else(|| format!("score fuera de escala: {s}"))
         }
+        // Un `batch` no tiene puerto propio: enrutan sus reglas `route`.
+        NodeType::Batch => Err("batch no recibe una sola respuesta".into()),
     }
 }
 
@@ -184,12 +308,19 @@ fn pick_range(ranges: &[(f64, f64, String)], v: f64) -> Option<String> {
         .map(|(_, (_, _, p))| p.clone())
 }
 
-/// Sustituye `"$input<pointer>"` y `"$answer/<nodo>"` (valores exactos) por lo apuntado; `null` si no existe.
+/// Sustituye `"$input<pointer>"` y `"$answer/<nodo>"` (o `"$answer/<nodo>/<pregunta>"`) por lo apuntado;
+/// `null` si no existe.
 pub fn resolve_refs(data: &Value, input: &Value, path: &[PathStep]) -> Value {
     match data {
         Value::String(s) => {
-            if let Some(node) = s.strip_prefix("$answer/") {
-                path.iter().rev().find(|p| p.node == node).map_or(Value::Null, |p| p.answer.clone())
+            if let Some(rest) = s.strip_prefix("$answer/") {
+                let (node, question) = rest.split_once('/').map_or((rest, None), |(n, q)| (n, Some(q)));
+                let step = path.iter().rev().find(|p| p.node == node);
+                match (step, question) {
+                    (Some(p), Some(q)) => p.answer.get(q).cloned().unwrap_or(Value::Null),
+                    (Some(p), None) => p.answer.clone(),
+                    _ => Value::Null,
+                }
             } else if let Some(ptr) = s.strip_prefix("$input") {
                 input.pointer(ptr).cloned().unwrap_or(Value::Null)
             } else {
@@ -237,6 +368,11 @@ pub fn question(node: &Node) -> Value {
     q
 }
 
+/// Preguntas de un nodo `batch`, con la forma `{ "<pregunta>": {type, instructions, criteria?} }`.
+pub fn questions(node: &Node) -> Value {
+    Value::Object(node.questions.iter().map(|(q, n)| (q.clone(), question(n))).collect())
+}
+
 /// Cuerpo de `POST /v1/systemone` con una sola pregunta, llamada como el nodo.
 pub fn request_body(model: &str, state: &Value, node: &str, question: &Value) -> Value {
     let mut questions = Map::new();
@@ -244,7 +380,13 @@ pub fn request_body(model: &str, state: &Value, node: &str, question: &Value) ->
     json!({ "model": model, "state": state, "questions": questions })
 }
 
-/// Extrae la respuesta de `name` de una respuesta System One completa.
+/// Cuerpo de `POST /v1/systemone` con varias preguntas ya nombradas; `request_body` no se toca.
+pub fn request_body_many(model: &str, state: &Value, questions: Map<String, Value>) -> Value {
+    json!({ "model": model, "state": state, "questions": questions })
+}
+
+/// Extrae la respuesta de `name` de una respuesta System One completa. En un `batch`, `name` es
+/// `"<nodo>.<pregunta>"` y `node` el cuerpo de esa pregunta.
 pub fn reply_from_response(name: &str, node: &Node, response: &Value) -> Result<Reply, String> {
     let ty = node.ty.as_str();
     let a = response
@@ -298,6 +440,7 @@ mod tests {
             Next::Outcome { outcome, .. } => outcome.to_string(),
             Next::Failed { node, .. } => format!("failed:{node}"),
             Next::Ask { node, .. } => format!("ask:{node}"),
+            Next::BatchAsk { node, .. } => format!("batch:{node}"),
             Next::Ruled(step) => format!("ruled:{}", step.node),
         };
         (end, run.path().iter().map(|s| s.port.clone()).collect())
@@ -570,5 +713,195 @@ outputs:
             Next::Outcome { data, .. } => assert_eq!(data, Some(json!({"wake": true, "reason": "user-message"}))),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Flujo de un solo nodo `batch` con cuatro preguntas, dos reglas y `else`: el caso real de `tool.risk`.
+    const BATCH_RUN: &str = r#"
+defaults: { backend: ollama, model: nimble }
+start: risks
+nodes:
+  risks:
+    type: batch
+    questions:
+      destructive: { type: noul, instructions: "¿Rompe algo?" }
+      exfiltration: { type: noul, instructions: "¿Sale de la máquina?" }
+      privilege: { type: noul, instructions: "¿Eleva privilegios?" }
+      secret_exposure: { type: noul, instructions: "¿Toca secretos?" }
+    route:
+      - { when: "answers.risks.destructive >= 0.85 || answers.risks.exfiltration >= 0.85 || answers.risks.privilege >= 0.85 || answers.risks.secret_exposure >= 0.85", to: deny }
+      - { when: "answers.risks.destructive >= 0.55 || answers.risks.exfiltration >= 0.55 || answers.risks.privilege >= 0.55 || answers.risks.secret_exposure >= 0.55", to: ask }
+    else: allow
+    out: { error: abstain }
+outputs:
+  allow: { outcome: allow, data: { probabilities: "$answer/risks" } }
+  deny: { outcome: deny, data: { destructive: "$answer/risks/destructive" } }
+  ask: { outcome: ask-user, data: { secret: "$answer/risks/secret_exposure" } }
+  abstain: { outcome: abstain }
+"#;
+
+    fn batch_flow() -> Flow {
+        parse("tool-risk", BATCH_RUN, &BACKENDS, "ollama").unwrap()
+    }
+
+    /// Respuestas del nodo `batch`: una probabilidad por pregunta, con la confianza dada, tal como las
+    /// devuelve System One.
+    fn replies(p: [f64; 4], confidence: f64) -> Answers {
+        let keys = ["destructive", "exfiltration", "privilege", "secret_exposure"];
+        Ok(keys
+            .into_iter()
+            .zip(p)
+            .map(|(k, p)| (k.to_string(), json!({ "type": "noul", "noul": p, "confidence": confidence })))
+            .collect())
+    }
+
+    #[test]
+    fn batch_ask_carries_every_question() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        let Next::BatchAsk { node, backend, model, questions } = run.next() else { panic!("se esperaba un batch") };
+        assert_eq!((node, backend, model), ("risks", "ollama", "nimble"));
+        assert_eq!(questions.as_object().unwrap().len(), 4);
+        assert_eq!(questions["secret_exposure"]["type"], "noul");
+        assert!(questions["secret_exposure"]["instructions"].is_string());
+        // Un `batch` no se responde con una respuesta suelta.
+        assert!(run.answer(ok(json!(0.1), 0.9), 1).is_none());
+        assert_eq!(run.path().len(), 0);
+    }
+
+    #[test]
+    fn batch_routes_on_the_first_matching_when() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        assert!(matches!(run.next(), Next::BatchAsk { .. }));
+        let step = run.answer_batch(replies([0.9, 0.1, 0.1, 0.1], 0.9), 7).unwrap().clone();
+        assert_eq!(step.port, "deny");
+        assert_eq!(
+            step.answer,
+            json!({"destructive": 0.9, "exfiltration": 0.1, "privilege": 0.1, "secret_exposure": 0.1})
+        );
+        assert_eq!(step.confidence, Some(0.9));
+        assert_eq!(step.duration_ms, 7);
+        // Un solo paso para todo el nodo (D2).
+        assert_eq!(run.path().len(), 1);
+        match run.next() {
+            Next::Outcome { outcome, data } => {
+                assert_eq!((outcome, data), ("deny", Some(json!({"destructive": 0.9}))))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn batch_else_when_no_route_matches() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        let step = run.answer_batch(replies([0.1, 0.2, 0.3, 0.4], 0.8), 1).unwrap().clone();
+        assert_eq!(step.port, "allow");
+        match run.next() {
+            Next::Outcome { outcome, data } => assert_eq!(
+                (outcome, data),
+                (
+                    "allow",
+                    Some(
+                        json!({"probabilities": {"destructive": 0.1, "exfiltration": 0.2, "privilege": 0.3, "secret_exposure": 0.4}})
+                    )
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn batch_on_the_threshold_is_true() {
+        // La frontera del `noul` que el flujo reemplaza: 0.55 ya pide permiso, 0.85 ya niega.
+        let route = |p: f64| {
+            let flow = batch_flow();
+            let mut run = Run::new(&flow, json!({}));
+            run.next();
+            run.answer_batch(replies([p, 0.0, 0.0, 0.0], 0.9), 1).unwrap().port.clone()
+        };
+        assert_eq!(route(0.549), "allow");
+        assert_eq!(route(0.55), "ask");
+        assert_eq!(route(0.849), "ask");
+        assert_eq!(route(0.85), "deny");
+    }
+
+    #[test]
+    fn batch_backend_error_takes_the_error_port() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        let step = run.answer_batch(Err("timeout".into()), 3).unwrap().clone();
+        assert_eq!((step.port.as_str(), step.answer.clone(), step.confidence), ("error", json!(null), None));
+        match run.next() {
+            Next::Outcome { outcome, .. } => assert_eq!(outcome, "abstain"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn batch_missing_an_answer_is_an_error() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        // Al backend le falta una de las cuatro: no se decide con lo que llegue.
+        let partial: Answers = Ok([("destructive", json!({ "type": "noul", "noul": 0.1, "confidence": 0.9 }))]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect());
+        assert_eq!(run.answer_batch(partial, 1).unwrap().port, "error");
+
+        // Una probabilidad que no está en [0, 1] tampoco vale.
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        assert_eq!(run.answer_batch(replies([1.5, 0.0, 0.0, 0.0], 0.9), 1).unwrap().port, "error");
+    }
+
+    #[test]
+    fn batch_refs_resolve_the_object_and_a_single_question() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        run.answer_batch(replies([0.9, 0.1, 0.1, 0.1], 0.9), 1);
+        match run.next() {
+            Next::Outcome { data, .. } => assert_eq!(data, Some(json!({"destructive": 0.9}))),
+            other => panic!("{other:?}"),
+        }
+
+        // Y el objeto entero, como lo pide la salida de `tool.risk`.
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        run.answer_batch(replies([0.1, 0.2, 0.3, 0.4], 0.8), 1);
+        match run.next() {
+            Next::Outcome { data, .. } => assert_eq!(
+                data,
+                Some(
+                    json!({"probabilities": {"destructive": 0.1, "exfiltration": 0.2, "privilege": 0.3, "secret_exposure": 0.4}})
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn batch_confidence_is_the_mean_of_the_answers() {
+        let flow = batch_flow();
+        let mut run = Run::new(&flow, json!({}));
+        run.next();
+        let entry = |c: f64| json!({ "type": "noul", "noul": 0.1, "confidence": c });
+        let mixed: Answers = Ok([
+            ("destructive", entry(0.4)),
+            ("exfiltration", entry(0.8)),
+            ("privilege", entry(0.6)),
+            ("secret_exposure", entry(0.6)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect());
+        let confidence = run.answer_batch(mixed, 1).unwrap().confidence.unwrap_or_default();
+        assert!((confidence - 0.6).abs() < 1e-9, "la confianza anotada es la media: {confidence}");
     }
 }
