@@ -37,7 +37,8 @@ const CRUMB_CHARS: usize = 32;
 const LAB_YAML: &str = "\
 # Banco de fixtures importados del registro sombra (`jevalon shadow fixtures`).
 # Los reproduce el flujo local `tool-risk-local` (nodo `batch` `risks`), de modo que este banco se corre
-# con `--config lab/config.local.yaml`; véase docs/local-development.md.
+# con `--config lab/config.local.yaml`. Sus fixtures son de modo `offline` y solo tienen sentido ahí:
+# reproducen decisiones ya grabadas, no miden al modelo. Véase docs/local-development.md.
 targets:
   kev:  { backend: kev,  model: kev-latest }
   laya: { backend: laya, model: laya-latest }
@@ -61,6 +62,11 @@ struct OutFixture {
     id: String,
     version: u32,
     description: String,
+    /// Solo `offline`, y no es un descuido: este banco reproduce con `replay` decisiones ya grabadas, y
+    /// en modo vivo el `replay` no se usa —responde el modelo, que va a temperatura alta—, de suerte que
+    /// la igualdad exacta que exige el `expect` es imposible por construcción. Correrlo en vivo solo
+    /// produce un cero engañoso.
+    modes: Vec<&'static str>,
     input: Value,
     replay: BTreeMap<String, Replay>,
     expect: Vec<OutExpect>,
@@ -387,6 +393,7 @@ fn render(id: &str, c: &Candidate<'_>) -> Result<String, String> {
             e.tool_name,
             e.reason.as_deref().unwrap_or("sin motivo")
         ),
+        modes: vec!["offline"],
         input: c.input.clone(),
         replay,
         expect: vec![

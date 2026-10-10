@@ -51,15 +51,15 @@ Without `--config` the daemon uses `JEVALON_CONFIG` if set, or built-in defaults
 
 ### Where the build artifacts go, and the sandbox trap
 
-Development was moved off the small disks: `CARGO_TARGET_DIR` is set for the user to `G:\dev\targets\jevalon`, and
-`TEMP`/`TMP` to `G:\dev\tmp`. Your own builds (PowerShell, an editor, a CI runner under your account) write there
-without ceremony.
+`CARGO_TARGET_DIR` is set for the user to this repository's own `target/`, and `TEMP`/`TMP` to `G:\dev\tmp`, so that
+the system disk stays out of the way. A `target/` on `G:\dev\targets` was tried and abandoned: it works for your own
+builds but not from a sandboxed session, so it made the default `cargo` invocation fail.
 
-**But an agent running under the DeepSeek Harness sandbox cannot write to `G:` at all.** Its confined processes may
-write only under the session workspace root and one per-session directory inside `%TEMP%`; `G:`, `D:` and the rest of
-`E:` are read-only to them. Granting the sandbox's identity (`S-1-4-…`) Modify rights on `G:\dev` was tried and does
-**not** lift it: the confinement is not only an ACL question, so the grant was rolled back rather than left widening
-permissions for nothing.
+**An agent running under the DeepSeek Harness sandbox cannot write anywhere outside its session workspace**, and that
+includes `G:`. Its confined processes may write only under the workspace root and one per-session directory inside
+`%TEMP%`; `G:`, `D:` and the rest of `E:` are read-only to them. Granting the sandbox's identity (`S-1-4-…`) Modify
+rights on `G:\dev` was tried and does **not** lift it: the confinement is not only an ACL question, so the grant was
+rolled back rather than left widening permissions for nothing.
 
 For an agent session, point the build at the session temp instead:
 
@@ -69,9 +69,9 @@ cargo test --workspace
 ```
 
 Two consequences worth remembering: a build target under the session temp is thrown away with the session, and a
-`cargo` invocation that inherits the user's `CARGO_TARGET_DIR` (i.e. `G:`) fails with *Access denied* from inside the
-sandbox. Also note that the harness's own file tools do write inside `crates/` and `docs/` even though confined child
-processes cannot — which is why `cargo fmt` (a child process) fails where the file tools succeed.
+`cargo` invocation inside a sandboxed session that inherits a `G:` target fails with *Access denied*. Also note that
+the harness's own file tools do write inside `crates/` and `docs/` even though confined child processes cannot — which
+is why `cargo fmt` (a child process) fails where the file tools succeed.
 
 ### Configuration
 
@@ -414,8 +414,14 @@ cargo run -p jevalon -- lab offline --lab-dir lab-fixtures-batch --config lab/co
 ```
 
 The importer writes `<lab-dir>/lab.yaml` (targets `kev` and `laya`) the first time, so the bench runs out of the box;
-a `lab.yaml` already there is left untouched. `lab offline` replays the fixtures and needs no model; `lab live` does
-need Kev listening — see [local models](local-models.md).
+a `lab.yaml` already there is left untouched. `lab offline` replays the fixtures and needs no model.
+
+**The imported fixtures are `modes: [offline]`, deliberately.** They assert exact equality against recorded
+probabilities, which `replay` satisfies by construction and a live model cannot: it answers at a high temperature, so
+the same input yields a different number every run. Running the bench in `lab live` therefore proves nothing — it
+reported `0/107` and a meaningless Brier score before the mode was pinned — and it spends budget for the privilege.
+Use it as a deterministic regression guard, which is what it is; to measure the model, write fixtures whose
+`expect` tolerates a range, or compare `lab live` runs against each other rather than against a recording.
 
 ### Hook decisions view
 
