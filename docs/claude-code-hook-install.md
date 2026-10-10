@@ -49,3 +49,18 @@ Unregister-ScheduledTask jevalon-daemon -Confirm:$false   # quitarlo del todo
 ## Desinstalar el hook
 
 Quitar la entrada `jevalon.exe` de `PreToolUse` en `~/.claude/settings.json` (o desactivarla desde `/hooks`).
+
+## Privacidad: solo modelos locales (regla vigente)
+
+El hook es **global**: cada herramienta de **cualquier** proyecto de la máquina (también repos de clientes y repos personales con tokens, `.env`, secretos de Kubernetes…) se envía al daemon, y este la pasa a quien sirva `tool.risk`. La redacción del registro sombra solo protege el fichero local; **lo que el daemon reenvía va tal cual**.
+
+Por eso, desde el 2026-10-10:
+
+- El daemon del hook usa **`lab/config.local.yaml`**: `tool.risk` lo decide `flows/tool-risk-local.yaml` contra **Kev (`127.0.0.1:8009`) o Laya (`127.0.0.1:8021`)**. Nada sale de la máquina. Véase `docs/local-models.md`.
+- **Prohibido** apuntar ese daemon a un backend o especialista en la nube (Toolgate, Jev vía OpenRouter o TypeSafe) mientras no exista el blindaje de salida:
+  1. no consultar en absoluto si la herramienta toca rutas sensibles (`.env*`, `*.pem`, `*.key`, `id_rsa*`, kubeconfig, `secret*.yaml`, `sealed*`, `credentials*`, `.npmrc`…), incluidos comandos que las nombren;
+  2. redactar también la **entrada saliente**, no solo el registro, dejando marcas `[REDACTED:<tipo>]`;
+  3. no pasar `transcript_path` tal cual: generar una transcripción temporal saneada;
+  4. lista blanca de carpetas (`cwd`);
+  5. patrones de redacción validados contra un escaneo de secretos de `E:\workspace` (tipo y fichero, nunca valores).
+- `shadow.jsonl` es local pero guarda los comandos completos (con lo reconocible tachado): no se sube a ningún repo ni se comparte. Lo publicable es `jevalon shadow report`, que no incluye entradas.
