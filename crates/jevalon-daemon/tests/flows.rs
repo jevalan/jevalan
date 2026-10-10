@@ -1,11 +1,9 @@
 mod common;
 
-use common::{GUARD, ROUTE, TempDir, answer, eventually, say, scripted_backend, start_with_flows};
-use futures_util::StreamExt;
+use common::{
+    GUARD, ROUTE, TempDir, answer, connect, eventually, next_json, say, scripted_backend, start_with_flows,
+};
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::Message;
 
 const CYCLE: &str = r#"
 start: a
@@ -23,21 +21,6 @@ async fn get_flows(daemon: &str) -> Value {
 async fn decide_status(daemon: &str, flow: &str) -> u16 {
     let resp = reqwest::Client::new().post(format!("{daemon}/v1/decide/{flow}")).body(r#"{"state":"x"}"#).send().await;
     resp.unwrap().status().as_u16()
-}
-
-async fn connect(
-    daemon: &str,
-) -> impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin {
-    connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap().0
-}
-
-async fn next_json<S>(ws: &mut S) -> Value
-where
-    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
-{
-    let next = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.expect("sin evento a tiempo");
-    let Message::Text(text) = next.unwrap().unwrap() else { panic!("se esperaba texto") };
-    serde_json::from_str(&text).unwrap()
 }
 
 #[tokio::test]

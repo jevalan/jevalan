@@ -149,6 +149,7 @@ If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every r
 | `POST /v1/decide/{flow}` | Runs a decision flow |
 | `GET /v1/flows` | Loaded flows and the invalid ones, with the reason |
 | `POST /v1/flows/validate` | Validates a flow text without publishing it: `{flow, yaml}` → `{ok, flow?}` or `{ok: false, error}` |
+| `POST /v1/flows/draft/run` | Runs a flow text once without publishing it: `{flow, yaml, input, transport, cassette?}` → the `Ran` (`outcome`, `path`, `confidence`) |
 | `POST /v1/hub` | Asks a typed decision to a capability (see [Decision hub](#decision-hub)) |
 | `GET /v1/hub/capabilities` | Loaded capabilities and the invalid ones, with the reason |
 | `GET /events` | WebSocket, one JSON event per message |
@@ -224,6 +225,13 @@ lab's budget.
 `flows_dir` is watched. Saving a valid file replaces the flow without a restart; an invalid
 file keeps the previous version and is listed with its reason by `GET /v1/flows`; deleting
 a file stops serving that flow (`404`).
+
+A draft never enters the registry: `POST /v1/flows/validate` and `POST /v1/flows/draft/run` parse the
+text with the same `jevalon_flow::parse` and the daemon's backend catalogue, and run it with the same
+`Run` and `hub::execute` path, but nothing is published and no `FLOW_LOADED` is emitted. The events of
+a draft sign as `flow: "<name> (borrador)"` so the dashboard never mistakes them for a reload. This is
+what lets the visual editor (`jevalon edit`) measure a work-in-progress flow without putting the one
+serving `tool.risk` at risk.
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/flows

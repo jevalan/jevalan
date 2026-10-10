@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message;
 
 pub struct Captured {
     pub headers: HeaderMap,
@@ -222,4 +224,22 @@ where
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     false
+}
+
+/// Conexión al bus de eventos del daemon de pruebas.
+pub async fn connect(
+    daemon: &str,
+) -> impl futures_util::StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin {
+    connect_async(format!("ws://{}/events", daemon.trim_start_matches("http://"))).await.unwrap().0
+}
+
+/// El siguiente evento del bus, ya leído como JSON; falla si no llega en tres segundos.
+pub async fn next_json<S>(ws: &mut S) -> serde_json::Value
+where
+    S: futures_util::StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    use futures_util::StreamExt;
+    let siguiente = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.expect("sin evento a tiempo");
+    let Message::Text(texto) = siguiente.unwrap().unwrap() else { panic!("se esperaba texto") };
+    serde_json::from_str(&texto).unwrap()
 }
