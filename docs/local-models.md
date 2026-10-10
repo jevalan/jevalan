@@ -2,16 +2,16 @@
 
 Cómo levantar en esta máquina los modelos de decisión locales y engancharlos a jevalon como backends. Así se puede probar todo (hook, flujos, laboratorio) **sin que salga nada hacia la nube**.
 
-Máquina de referencia: RTX 3060 Ti (**8 GB de VRAM**), 47 GB de RAM, Windows 11. Los pesos de Hugging Face se guardan en `C:\Users\<usuario>\.cache\huggingface\hub` (disco C:), y los entornos en E:.
+Máquina de referencia: RTX 3060 Ti (**8 GB de VRAM**), 47 GB de RAM, Windows 11. Los pesos de Hugging Face se guardan en `C:\Users\<usuario>\.cache\huggingface\hub` (disco C:), y los entornos en `G:\dev\jev` desde la mudanza del 2026-10-10 — antes vivían en `E:\workspace\personal\jev`, ruta de la que solo queda una carpeta con los entornos bloqueados por los servidores que estén en marcha. **Arranca los modelos desde `G:`.**
 
 ## Resumen
 
 | Modelo | Repo local | Puerto | Dispositivo | Tamaño | Notas |
 |---|---|---|---|---|---|
-| **Kev-4B** | `E:\workspace\personal\jev\kev` | 8009 | GPU (CUDA, bf16) | ~4B | El más potente de los locales; varias preguntas en una sola petición |
+| **Kev-4B** | `G:\dev\jev\kev` | 8009 | GPU (CUDA, bf16) | ~4B | El más potente de los locales; varias preguntas en una sola petición |
 | **Kev-0.8B** | ídem | 8009 | GPU | ~0.8B | Plan B si el 4B no cabe o va lento |
 | **Kev-9B** | ídem | 8009 | — | ~9B | **No cabe** en 8 GB de VRAM en bf16 |
-| **Laya** | `E:\workspace\personal\jev\laya` | 8021 | CPU | 421M | Su venv trae torch solo para CPU; entrada máxima de 8192 tokens |
+| **Laya** | `G:\dev\jev\laya` | 8021 | CPU | 421M | Su venv trae torch solo para CPU; entrada máxima de 8192 tokens |
 | Ollama | instalación global | 11434 | GPU | según modelo | Ya está declarado como backend `ollama` en `config.example.yaml` |
 
 Los tres sirven `POST /v1/systemone`, el mismo contrato que Jev, así que jevalon los trata igual que a cualquier otro backend.
@@ -25,7 +25,7 @@ Kev es una familia de modelos de decisión calibrados (Qwen3.5 con un encoder, u
 Su venv ya trae torch con CUDA (`2.11.0+cu128`). Para comprobarlo:
 
 ```powershell
-E:\workspace\personal\jev\kev\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+G:\dev\jev\kev\.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
 
 ### Arrancar
@@ -33,7 +33,7 @@ E:\workspace\personal\jev\kev\.venv\Scripts\python.exe -c "import torch; print(t
 Con su script (carga el entorno de MSVC para los kernels JIT de triton y flash-linear-attention):
 
 ```bat
-cd /d E:\workspace\personal\jev\kev
+cd /d G:\dev\jev\kev
 serve.bat          :: Kev-4B
 serve.bat 0.8b     :: Kev-0.8B
 ```
@@ -41,7 +41,7 @@ serve.bat 0.8b     :: Kev-0.8B
 O directamente, sin ventana y con log (desde PowerShell). Usa **rutas absolutas**: con `cmd /c serve.bat` y una ruta relativa falla con «"serve.bat" no se reconoce como un comando interno o externo».
 
 ```powershell
-$k = "E:\workspace\personal\jev\kev"
+$k = "G:\dev\jev\kev"
 $env:HF_HUB_DISABLE_SYMLINKS = "1"
 Start-Process "$k\.venv\Scripts\python.exe" -ArgumentList "-m kev.serve --run jaredpalmer/kev-4b --port 8009" `
   -WorkingDirectory $k -WindowStyle Hidden `
@@ -51,7 +51,7 @@ Start-Process "$k\.venv\Scripts\python.exe" -ArgumentList "-m kev.serve --run ja
 ### Comprobar
 
 ```powershell
-Get-Content E:\workspace\personal\jev\kev\kev-serve.err.log -Tail 5       # progreso de «Loading weights»
+Get-Content G:\dev\jev\kev\kev-serve.err.log -Tail 5       # progreso de «Loading weights»
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv              # ¿ha subido a la GPU?
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8009/               # ¿responde?
 ```
@@ -66,7 +66,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8009/               # ¿re
 Encoder de 421M con cabeza de decisión. Su script arranca en CPU a propósito:
 
 ```bat
-E:\workspace\personal\jev\laya\serve.bat     :: :8021, LAYA_DEVICE=cpu, LAYA_PRELOAD=1
+G:\dev\jev\laya\serve.bat     :: :8021, LAYA_DEVICE=cpu, LAYA_PRELOAD=1
 ```
 
 - Su venv trae `torch 2.14.0+cpu`. Pasarlo a GPU exige instalar torch con CUDA (~3 GB) y poner `LAYA_DEVICE=cuda`. **Comprueba antes el espacio libre en E:.**
