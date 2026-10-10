@@ -15,6 +15,8 @@ Cómo está montado el hook `PreToolUse` en modo sombra y cómo actualizarlo. El
 
 El hook apunta a una **copia** del binario, nunca a `target/`: un `cargo clean` o una compilación a medias no deben romper todas las sesiones de Claude Code.
 
+La TUI toma el token de `daemon.json` cuando no se le pasa `--token`, ni hay `JEVALON_TOKEN` ni `.env`, así que `jevalon tui` funciona desde cualquier carpeta.
+
 ## Sustituir el .exe tras recompilar
 
 ```powershell

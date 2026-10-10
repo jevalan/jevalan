@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Directorio de datos del usuario: `%LOCALAPPDATA%/jevalon` en Windows; en otro caso, `$HOME/.jevalon`.
 pub fn data_dir() -> Option<PathBuf> {
@@ -35,6 +35,19 @@ pub fn remove() {
     }
 }
 
+/// Dirección y token de `daemon.json`; `None` si falta o no se entiende.
+pub fn read() -> Option<(String, Option<String>)> {
+    read_from(&path()?)
+}
+
+fn read_from(file: &Path) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let addr = v.get("addr")?.as_str()?.to_string();
+    let token = v.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    Some((addr, token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,5 +57,18 @@ mod tests {
         let v = render("127.0.0.1:8080".parse().unwrap(), Some("t"), 7);
         assert_eq!(v, json!({ "addr": "127.0.0.1:8080", "token": "t", "pid": 7 }));
         assert!(render("127.0.0.1:1".parse().unwrap(), None, 1)["token"].is_null());
+    }
+
+    #[test]
+    fn read_from_parses_addr_and_token_from_file() {
+        let file = std::env::temp_dir().join(format!("jevalon-discovery-test-{}.json", std::process::id()));
+        std::fs::write(&file, render("127.0.0.1:9000".parse().unwrap(), Some("secreto"), 3).to_string()).unwrap();
+        assert_eq!(read_from(&file), Some(("127.0.0.1:9000".into(), Some("secreto".into()))));
+        std::fs::write(&file, render("127.0.0.1:9000".parse().unwrap(), Some(""), 3).to_string()).unwrap();
+        assert_eq!(read_from(&file), Some(("127.0.0.1:9000".into(), None)));
+        std::fs::write(&file, "no es json").unwrap();
+        assert_eq!(read_from(&file), None);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(read_from(&file), None);
     }
 }

@@ -65,7 +65,7 @@ fn process(mode: Mode, stdin: &str, log: bool) -> Option<String> {
     let input = hook.as_ref().and_then(extract_input);
     let decision = match &input {
         None => Decision::failure("entrada del hook ilegible"),
-        Some(input) => match discover() {
+        Some(input) => match jevalon_daemon::discovery::read() {
             None => Decision::failure("sin daemon"),
             Some((addr, token)) => query(&addr, token.as_deref(), input).unwrap_or_else(Decision::failure),
         },
@@ -88,15 +88,6 @@ pub fn extract_input(hook: &Value) -> Option<Value> {
         }
     }
     Some(Value::Object(input))
-}
-
-/// Dirección y token del fichero de descubrimiento; `None` si falta o no se entiende.
-fn discover() -> Option<(String, Option<String>)> {
-    let text = std::fs::read_to_string(jevalon_daemon::discovery::path()?).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    let addr = v.get("addr")?.as_str()?.to_string();
-    let token = v.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
-    Some((addr, token))
 }
 
 fn query(addr: &str, token: Option<&str>, input: &Value) -> Result<Decision, String> {

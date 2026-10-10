@@ -2,6 +2,7 @@
 
 use crate::{finish, now_seed, read_dotenv};
 use jevalon_daemon::config::{Config, load};
+use jevalon_daemon::discovery;
 use jevalon_daemon::mock::{Switches, demo_config};
 use jevalon_daemon::probe::{Probe, probe, wait_healthy};
 use jevalon_daemon::simulate::spawn_simulator;
@@ -13,6 +14,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 const STARTUP_WAIT: Duration = Duration::from_secs(5);
+/// Dirección predeterminada de `jevalon tui` (la misma que declara su `--url`).
+const DEFAULT_URL: &str = "ws://127.0.0.1:8080/events";
 
 pub struct Opts {
     pub url: String,
@@ -39,7 +42,8 @@ pub fn run(opts: Opts) -> ExitCode {
     let mut token = opts.token.or_else(|| dotenv.get("JEVALON_TOKEN").cloned());
 
     match runtime.block_on(probe(&base)) {
-        Probe::Jevalon => {}
+        // El fichero de descubrimiento describe al daemon en ejecución; un daemon ausente deja un fichero caduco.
+        Probe::Jevalon => token = token.or_else(|| discovered_token(&base, &opts.url)),
         Probe::Foreign => {
             eprintln!("error: en {base} escucha algo que no es jevalon; use otro --url o libere el puerto");
             return ExitCode::from(2);
@@ -77,6 +81,14 @@ pub fn run(opts: Opts) -> ExitCode {
         toggle,
         crate::shadow::default_log(),
     ))
+}
+
+/// Token de `daemon.json`, solo si ese fichero describe el daemon de `base` o si `url` es el predeterminado.
+/// Así no se envía el token a una dirección ajena a la que el fichero describe.
+fn discovered_token(base: &str, url: &str) -> Option<String> {
+    let (addr, token) = discovery::read()?;
+    let host = base.split("://").nth(1).unwrap_or_default();
+    if url == DEFAULT_URL || addr == host { token } else { None }
 }
 
 fn fail(msg: &str) -> ExitCode {
