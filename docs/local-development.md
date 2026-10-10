@@ -352,6 +352,47 @@ rows of suspicious asks and denies. By default the report holds no `tool_input` 
 `--with-inputs` adds each example's redacted input (truncated to 120 characters) for local use only. Malformed lines are
 skipped and counted under "líneas ignoradas". `--since` compares against the UTC timestamps as strings.
 
+### Shadow fixtures
+
+`jevalon shadow fixtures [--log <path>] [--since <RFC3339 or YYYY-MM-DD>] [--lab-dir <dir>] [--max <n>]` turns real
+decisions from `shadow.jsonl` into lab fixtures, so the bench grows out of what actually happened. `--log` and
+`--since` behave as in `shadow report`; `--lab-dir` defaults to `lab-fixtures-batch`; `--max` keeps the `n` cases with
+the highest risk first, which is what `lab live` should spend budget on.
+
+Each fixture goes to `<lab-dir>/fixtures/tool.risk/<id>.yaml`, with `id = shadow-<tool>-<crumb>-<fnv1a64 of the
+input>`: always a slug, stable as the log grows, and unable to collide with a hand-written fixture. `replay` is keyed
+by the batch node's questions, `risks.<question>` (`flows/tool-risk-local.yaml`), each
+`{ answer: <probability>, confidence: <binary_confidence(p)> }` — the log records no confidence, so it is recomputed
+with the same formula the flow applies to a `noul` that arrives without one. `expect` is never empty:
+`status == 'ok'`, `decision.verdict == '<recorded>'` and
+`decision.probabilities.<deciding question> == <probability>`, the last one proving that the `batch` replay reaches
+the decision. A fixture already on disk is never overwritten: identical content is reported as already present,
+different content gets `-2` … `-9`, and a full house counts as a failure. Every discard is counted in the output: no
+verdict, `status != ok`, a tool jevalon does not judge (`Agent`, `SubagentHandback`, `Skill`), an `input too large`
+reason, no input or not all four probabilities, cases the current flow no longer reproduces (the recorded verdict
+would differ when replayed, or a fixed rule decides before the `batch`), and repeated cases (same tool and same
+command; the highest risk survives).
+
+**These fixtures are not for `lab/`.** They describe `tool.risk` served by the local flow (`capabilities-local/`), so
+their `replay` is keyed by `risks.<question>`; the hand-written `lab/fixtures/tool.risk/*` describe `tool.risk` served
+by Toolgate (`capabilities/`) and their `replay` is keyed by `toolgate`. `lab check` rejects a `replay` key that is
+neither a node nor a provider, so each set runs with its own configuration:
+
+```bash
+# hand-written fixtures, served by Toolgate
+cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml
+cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml
+
+# imported fixtures, served by the local flow (Kev, and Laya to compare)
+cargo run -p jevalon -- shadow fixtures --lab-dir lab-fixtures-batch --max 20
+cargo run -p jevalon -- lab check --lab-dir lab-fixtures-batch --config lab/config.local.yaml
+cargo run -p jevalon -- lab offline --lab-dir lab-fixtures-batch --config lab/config.local.yaml
+```
+
+The importer writes `<lab-dir>/lab.yaml` (targets `kev` and `laya`) the first time, so the bench runs out of the box;
+a `lab.yaml` already there is left untouched. `lab offline` replays the fixtures and needs no model; `lab live` does
+need Kev listening — see [local models](local-models.md).
+
 ### Hook decisions view
 
 In `jevalon tui` (live or `--fake`), press `H` to open a live view of the Claude Code hook decisions: verdict counters with p50/p95 latency and the "ask sospechosos" count, a scrolling list of the latest calls, and, for the selected one, its eight probabilities as bars with ticks at 0.55 and 0.85 plus the reason. It tails `shadow.jsonl` locally (polling every 500 ms and re-reading from the start if the file shrinks) and never shows `tool_input`, so it is safe to screenshot. It works without the daemon; `esc` goes back.

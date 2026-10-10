@@ -1,3 +1,4 @@
+mod fixtures;
 mod hook;
 mod lab;
 mod live;
@@ -111,6 +112,21 @@ enum ShadowAction {
         #[arg(long)]
         with_inputs: bool,
     },
+    /// Convierte decisiones reales del registro en fixtures del laboratorio.
+    Fixtures {
+        /// Registro a leer; por defecto, `shadow.jsonl` del directorio de datos.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Solo desde esta fecha (RFC 3339 o AAAA-MM-DD, en UTC).
+        #[arg(long)]
+        since: Option<String>,
+        /// Banco de fixtures; se crea si no existe, con su `lab.yaml`.
+        #[arg(long, default_value = "lab-fixtures-batch")]
+        lab_dir: PathBuf,
+        /// Solo los N casos de mayor riesgo primero; el resto se cuenta como recortado.
+        #[arg(long)]
+        max: Option<usize>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -189,9 +205,12 @@ fn main() -> ExitCode {
         Cmd::Serve { config } => serve(config),
         Cmd::Hook { client: HookClient::ClaudeCode { mode } } => hook::run(mode),
         Cmd::Lab { action } => lab::run(action),
-        Cmd::Shadow { action: ShadowAction::Report { log, since, out, with_inputs } } => {
-            shadow::run(shadow::Opts { log, since, out, with_inputs })
-        }
+        Cmd::Shadow { action } => match action {
+            ShadowAction::Report { log, since, out, with_inputs } => {
+                shadow::run(shadow::Opts { log, since, out, with_inputs })
+            }
+            ShadowAction::Fixtures { log, since, lab_dir, max } => fixtures::run(log, since, lab_dir, max),
+        },
         Cmd::MockSpecialist { capability, fail, fail_flag } => specialist::run(&capability, fail, fail_flag.as_deref()),
     }
 }

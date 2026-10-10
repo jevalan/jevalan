@@ -8,6 +8,8 @@ rust-version.workspace = true
 jevalon-daemon = { path = "../jevalon-daemon" }
 jevalon-flow = { path = "../jevalon-flow" }
 jevalon-hub = { path = "../jevalon-hub" }
+# Las reglas fijas del flujo local se comprueban con la misma expresión regular que el flujo declara.
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
