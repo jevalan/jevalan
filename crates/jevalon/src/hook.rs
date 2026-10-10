@@ -119,13 +119,15 @@ fn query(addr: &str, token: Option<&str>, input: &Value) -> Result<Decision, Str
     })
 }
 
-/// Nombre con que el daemon (y la TUI) reconocen al cliente: `claude-code/<proyecto>·<sesión>`,
+/// Nombre con que el daemon (y la TUI) reconocen al cliente: `claude-code/<proyecto>:<sesión>`,
 /// siendo el proyecto la última carpeta de `cwd` y la sesión los cuatro primeros caracteres de su id.
+/// Viaja en una cabecera HTTP, que solo admite ASCII visible: todo lo demás se torna `_`.
 pub fn client_name(input: &Value) -> String {
     let field = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
-    let project = field("cwd").rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("?");
-    let session: String = field("session_id").chars().take(4).collect();
-    if session.is_empty() { format!("claude-code/{project}") } else { format!("claude-code/{project}·{session}") }
+    let ascii = |s: &str| s.chars().map(|c| if c.is_ascii_graphic() { c } else { '_' }).collect::<String>();
+    let project = ascii(field("cwd").rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("?"));
+    let session = ascii(&field("session_id").chars().take(4).collect::<String>());
+    if session.is_empty() { format!("claude-code/{project}") } else { format!("claude-code/{project}:{session}") }
 }
 
 /// Respuesta `jev-hub/0.1` a `Decision`.
@@ -252,7 +254,10 @@ mod tests {
     #[test]
     fn names_the_client_by_project_and_session() {
         let input = json!({"cwd": "E:\\workspace\\personal\\jevalon\\", "session_id": "25fe1794-e06b"});
-        assert_eq!(client_name(&input), "claude-code/jevalon·25fe");
+        assert_eq!(client_name(&input), "claude-code/jevalon:25fe");
+        let name = client_name(&json!({"cwd": "/p/año nuevo", "session_id": "ab"}));
+        assert_eq!(name, "claude-code/a_o_nuevo:ab");
+        assert!(reqwest::header::HeaderValue::from_str(&name).unwrap().to_str().is_ok());
         assert_eq!(client_name(&json!({"cwd": "/home/a/web"})), "claude-code/web");
         assert_eq!(client_name(&json!({})), "claude-code/?");
     }
