@@ -5,6 +5,7 @@ pub mod bus;
 pub mod config;
 pub mod decide;
 pub mod discovery;
+pub mod draft;
 pub mod flowrun;
 pub mod flows;
 pub mod hub;
@@ -72,6 +73,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/systemone", post(proxy::default))
         .route("/v1/decide/{flow}", post(decide::decide))
         .route("/v1/flows", get(decide::flows))
+        .route("/v1/flows/validate", post(draft::validate))
         .route("/v1/hub", post(hub::route::hub))
         .route("/v1/hub/capabilities", get(hub::route::capabilities))
         .route("/events", get(ws::events))

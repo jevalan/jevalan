@@ -148,6 +148,7 @@ If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every r
 | `POST /v1/systemone` | Same, against `default_backend` |
 | `POST /v1/decide/{flow}` | Runs a decision flow |
 | `GET /v1/flows` | Loaded flows and the invalid ones, with the reason |
+| `POST /v1/flows/validate` | Validates a flow text without publishing it: `{flow, yaml}` → `{ok, flow?}` or `{ok: false, error}` |
 | `POST /v1/hub` | Asks a typed decision to a capability (see [Decision hub](#decision-hub)) |
 | `GET /v1/hub/capabilities` | Loaded capabilities and the invalid ones, with the reason |
 | `GET /events` | WebSocket, one JSON event per message |

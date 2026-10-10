@@ -187,10 +187,11 @@ pub fn answer(node: &str, ty: &str, value: serde_json::Value, confidence: f64) -
     serde_json::json!({ "answers": { node: { "type": ty, ty: value, "confidence": confidence } } }).to_string()
 }
 
-/// Daemon con los flujos de `dir` cargados y vigilados; ambos backends de los ejemplos apuntan a `backend`.
-pub async fn start_with_flows(backend: &str, dir: &TempDir) -> String {
-    let mut cfg =
-        cfg_with(&[("ollama", backend, None), ("typesafe", backend, None), ("openrouter", backend, None)], None);
+/// Daemon con los flujos de `dir` cargados y vigilados, y el catálogo de backends que se le diga;
+/// todos apuntan a `backend`. El primero de `names` es el backend por defecto.
+pub async fn start_with_flows_and(backend: &str, names: &[&str], dir: &TempDir) -> String {
+    let backends: Vec<(&str, &str, Option<&str>)> = names.iter().map(|n| (*n, backend, None)).collect();
+    let mut cfg = cfg_with(&backends, None);
     cfg.flows_dir = dir.0.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -201,6 +202,11 @@ pub async fn start_with_flows(backend: &str, dir: &TempDir) -> String {
         axum::serve(listener, router(state)).await
     });
     format!("http://{addr}")
+}
+
+/// Daemon con los flujos de `dir` cargados y vigilados; los tres backends de los ejemplos apuntan a `backend`.
+pub async fn start_with_flows(backend: &str, dir: &TempDir) -> String {
+    start_with_flows_and(backend, &["ollama", "typesafe", "openrouter"], dir).await
 }
 
 /// Repite `check` cada 100 ms hasta 3 s; sin sleeps fijos.
