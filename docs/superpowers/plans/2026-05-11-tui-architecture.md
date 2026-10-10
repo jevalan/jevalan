@@ -1,5 +1,8 @@
 # Arquitectura por pantallas de la TUI — Plan de Implementación
 
+> **Estado real (2026-10-10):** este plan quedó **congelado y superado** por la reescritura en Rust por la reescritura en Rust; se conserva por historia.
+> Sus 41 casillas siguen sin marcar y no describen el presente: la arquitectura de la TUI vive hoy en `crates/jevalon-tui/src/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Convertir la TUI de jevalon en una arquitectura por pantallas (router + store de core + contrato `Screen`), de modo que añadir pantallas u opciones sea un cambio local.

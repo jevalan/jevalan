@@ -1,5 +1,8 @@
 # Vista de topología animada — Plan de Implementación
 
+> **Estado real (2026-10-10):** este plan quedó **congelado y superado** por la reescritura en Rust por la reescritura en Rust; se conserva por historia.
+> Sus 41 casillas siguen sin marcar y no describen el presente: la vista de topología vive hoy en `crates/jevalon-tui/src/topology/`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Añadir a la TUI una pantalla de topología con chips (cliente, hub, jev, laya) y paquetes animados por las conexiones, dirigidos por telemetría real de llamadas al motor.

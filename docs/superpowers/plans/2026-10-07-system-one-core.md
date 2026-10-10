@@ -1,5 +1,9 @@
 # Core System One, flujos y TUI conectada — Plan de implementación
 
+> **Estado real (2026-10-10):** las 10 tareas están hechas y verificadas con la suite del workspace. Las casillas de
+> este documento **nunca se marcaron** durante la ejecución (0 de 52), así que no las uses como estado: la evidencia
+> está en el código — `crates/jevalon-flow/`, `crates/jevalon-events/` y el daemon — y en sus tests.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `jevalon serve` actúa como proxy transparente de System One (`/{backend}/v1/systemone`), ejecuta flujos de decisión YAML en `/v1/decide/{flow}` y emite eventos v2 por WebSocket; `jevalon tui` los pinta en vivo (flujos como puertos del switch, backends como chips, pantalla de flujo con el grafo).

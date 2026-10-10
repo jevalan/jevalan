@@ -94,6 +94,23 @@ export their keys. `config.example.yaml` defines all three backends:
 TYPESAFE_API_KEY=your-key OPENROUTER_API_KEY=your-key cargo run -p jevalon -- serve --config config.example.yaml
 ```
 
+#### The local configuration reports three flows as invalid, and that is expected
+
+`lab/config.local.yaml` declares only the local backends (`kev` on `:8009`, `laya` on `:8021`), on purpose: nothing
+leaves the machine. Three of the four bundled flows name a backend that config does not define, so every start logs
+them as `flujo inválido` and `GET /v1/flows` lists them under `invalid`:
+
+| Flow | Backend it needs | With `config.local.yaml` |
+|---|---|---|
+| `tool-risk-local` | `kev` | **loads** — it is the one that serves `tool.risk` locally |
+| `agent-guard` | `ollama`, `typesafe` | invalid: `backend desconocido "ollama"` |
+| `agent-wakeup` | `openrouter` | invalid: `backend desconocido "openrouter"` |
+| `model-route` | `ollama` | invalid: `backend desconocido "ollama"` |
+
+Those three messages are not a fault: to have them too, add the missing backends to the config (and their keys, for the
+remote ones) or run with `lab/config.openrouter.yaml`. See [Modelos System One en
+local](local-models.md) for the local setup.
+
 ### Token authentication
 
 If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every route except
@@ -153,9 +170,31 @@ an unknown flow yields `404`.
 ## Flows
 
 Flows are YAML files in `flows_dir` (see `flows/agent-guard.yaml` and `flows/model-route.yaml`).
-A flow declares `defaults`, a `start` node, `nodes` (`noul`, `choice` or `score`, each with
+A flow declares `defaults`, a `start` node, `nodes` (`noul`, `choice`, `score`, `rule` or `batch`, each with
 `out` ports mapped to the next node or an output) and `outputs` (an `outcome` plus optional
 `data`). The full format is in section 3 of the design spec.
+
+A `batch` node asks **several questions in one backend call** and routes on the answers, which is what
+`flows/tool-risk-local.yaml` uses to get its four risks in a single request to Kev:
+
+```yaml
+risks:
+  type: batch
+  questions:                       # each one has the body of a standalone noul/choice/score node
+    destructive: { type: noul, instructions: "…", criteria: { "true": "…", "false": "…" } }
+    exfiltration: { type: noul, instructions: "…", criteria: { "true": "…", "false": "…" } }
+  route:                           # ordered: the first true `when` wins; the CEL sees `answers` and `input`
+    - { when: "answers.risks.destructive >= 0.85", to: deny }
+    - { when: "answers.risks.destructive >= 0.55", to: ask }
+  else: allow                      # where it goes when no `when` matches
+  out: { error: ask_error }        # optional; with it, a backend failure takes that port
+```
+
+The answers are reachable as `answers.<node>.<question>` from a `route` or a `rule`, and as `$answer/<node>/<question>`
+from an output's `data`; `$answer/<node>` gives the whole answers object. A `batch` carries no `threshold`,
+`min_confidence` or `low-confidence` port: the routing rules decide. Each `batch` node counts as **one** call in the
+lab's budget.
+
 
 `flows_dir` is watched. Saving a valid file replaces the flow without a restart; an invalid
 file keeps the previous version and is listed with its reason by `GET /v1/flows`; deleting

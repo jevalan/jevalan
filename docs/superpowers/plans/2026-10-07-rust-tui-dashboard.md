@@ -1,5 +1,9 @@
 # Dashboard de terminal en Rust — Plan de implementación
 
+> **Estado real (2026-10-10):** las 13 tareas están hechas y verificadas con la suite del workspace. Las casillas de
+> este documento **nunca se marcaron** durante la ejecución (0 de 83), así que no las uses como estado: la evidencia
+> está en el código — `crates/jevalon-tui/` (store, topología, pantallas, efectos) y sus snapshots — y en sus tests.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `jevalon tui --fake` muestra un dashboard de terminal en Rust con la topología animada (clientes → hooks → motores), métricas en vivo, feed de decisiones y la línea de tiempo de cada traza, alimentado por un generador de trazas ficticias.
