@@ -31,4 +31,4 @@ expression: term.backend().to_string()
 "│--:--:-- cron       tool.risk      ok        53ms                                                                     │"
 "│--:--:-- crush      agent-guard    ask-user  0.72                                                                     │"
 "└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘"
-"tab foco topología / feed · enter abrir flujo o capacidad (puerto) · ←↑↓→ hjkl mover la vista (topología) · + - zoom · 0"
+"tab foco topología / feed · H decisiones del hook de Claude Code · enter abrir flujo o capacidad (puerto) · ←↑↓→ hjkl mo"

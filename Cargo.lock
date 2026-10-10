@@ -1453,6 +1453,7 @@ dependencies = [
  "insta",
  "jevalon-events",
  "jevalon-flow",
+ "jevalon-hub",
  "rataflow",
  "ratatui",
  "serde_json",

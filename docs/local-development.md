@@ -313,6 +313,10 @@ rows of suspicious asks and denies. By default the report holds no `tool_input` 
 `--with-inputs` adds each example's redacted input (truncated to 120 characters) for local use only. Malformed lines are
 skipped and counted under "líneas ignoradas". `--since` compares against the UTC timestamps as strings.
 
+### Hook decisions view
+
+In `jevalon tui` (live or `--fake`), press `H` to open a live view of the Claude Code hook decisions: verdict counters with p50/p95 latency and the "ask sospechosos" count, a scrolling list of the latest calls, and, for the selected one, its eight probabilities as bars with ticks at 0.55 and 0.85 plus the reason. It tails `shadow.jsonl` locally (polling every 500 ms and re-reading from the start if the file shrinks) and never shows `tool_input`, so it is safe to screenshot. It works without the daemon; `esc` goes back.
+
 ### In the demo
 
 `jevalon tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary

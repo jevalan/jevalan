@@ -1,5 +1,6 @@
 //! Paleta y estilos: la única fuente de colores de la TUI.
 
+use crate::hook_log::{Kind, Level};
 use crate::topology::PacketStatus;
 use ratatui::style::{Color, Modifier, Style};
 
@@ -45,6 +46,33 @@ pub fn packet(s: &PacketStatus) -> Style {
         PacketStatus::Failed => Style::new().fg(FAILED),
         PacketStatus::Outcome(o) => outcome(o),
         PacketStatus::Hub(s) => hub_status(s),
+    }
+}
+
+/// Color de relleno de la etiqueta de un veredicto del hook.
+pub fn verdict_color(kind: Kind) -> Color {
+    match kind {
+        Kind::Allow => ALLOW,
+        Kind::Ask => ABSTAIN,
+        Kind::Deny => DENY,
+        Kind::Abstain => IDLE,
+        Kind::Error => Color::Magenta,
+        Kind::Other => ACCENT,
+    }
+}
+
+/// Etiqueta con fondo de color, como un chip del rack.
+pub fn chip(kind: Kind) -> Style {
+    let fg = if kind == Kind::Abstain { TEXT } else { BACKDROP };
+    Style::new().fg(fg).bg(verdict_color(kind)).add_modifier(Modifier::BOLD)
+}
+
+/// Color de una barra de probabilidad según su tramo.
+pub fn level_color(level: Level) -> Color {
+    match level {
+        Level::Low => ALLOW,
+        Level::Mid => ABSTAIN,
+        Level::High => DENY,
     }
 }
 

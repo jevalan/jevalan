@@ -10,6 +10,7 @@ rataflow = "0.1"
 tachyonfx = "0.25"
 jevalon-events.workspace = true
 jevalon-flow = { path = "../jevalon-flow" }
+jevalon-hub = { path = "../jevalon-hub" }
 serde_json.workspace = true
 tungstenite = "0.27"
 

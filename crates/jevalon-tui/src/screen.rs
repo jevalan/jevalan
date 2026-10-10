@@ -74,6 +74,8 @@ pub struct Ctx {
     pub toggle: Option<BackendToggle>,
     /// Aviso efímero para la cabecera, con la hora en que nació.
     pub notice: Option<(String, Instant)>,
+    /// Ruta local de `shadow.jsonl`, si se conoce; la vista del hook la sigue.
+    pub shadow_log: Option<std::path::PathBuf>,
 }
 
 impl Ctx {
@@ -92,6 +94,7 @@ impl Ctx {
             cues: Vec::new(),
             toggle: None,
             notice: None,
+            shadow_log: None,
         }
     }
 }

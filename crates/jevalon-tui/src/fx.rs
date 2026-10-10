@@ -115,6 +115,13 @@ impl FxState {
         }
     }
 
+    /// Destello suave de la fila que acaba de llegar a la lista de decisiones del hook.
+    pub fn on_arrival(&mut self, mode: FxMode, area: Rect) {
+        if mode != FxMode::Off {
+            self.manager.add_effect(fx::fade_from_fg(theme::ACCENT, (700, Interpolation::QuadOut)).with_area(area));
+        }
+    }
+
     /// Transición de entrada del dashboard: `coalesce` en `Events` y `Full`.
     pub fn on_start(&mut self, mode: FxMode, area: Rect) {
         if mode != FxMode::Off {

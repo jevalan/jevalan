@@ -196,4 +196,6 @@ Claude Code avisa a jevalon **antes** de cada herramienta. El hook es un subcoma
                                    error/abstain/plazo → ASK, jamás un allow a ciegas
 ```
 
+La TUI (`jevalon tui`, tecla `H`) lee `shadow.jsonl` en local para mostrar estas decisiones en vivo: el bus de eventos nunca transporta la entrada ni la decisión.
+
 El hook solo puede **endurecer** los permisos de Claude Code, nunca relajarlos: en el peor caso pregunta de más.

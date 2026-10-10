@@ -4,6 +4,7 @@ use crate::fx::FxState;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen, SourceStatus};
 use crate::screens::capability::CapabilityScreen;
 use crate::screens::flow::FlowScreen;
+use crate::screens::hook::HookScreen;
 use crate::screens::trace::TraceScreen;
 use crate::theme;
 use crate::topology::{NodeId, PASSTHROUGH};
@@ -23,6 +24,7 @@ const KEYS: &[KeyHint] = &[
     KeyHint { key: "0", desc: "ajustar a la vista" },
     KeyHint { key: "n N", desc: "nodo siguiente / anterior" },
     KeyHint { key: "↑↓ enter", desc: "elegir decisión y abrir su traza (feed)" },
+    KeyHint { key: "H", desc: "decisiones del hook de Claude Code" },
 ];
 
 const KEY_TOGGLE: KeyHint = KeyHint { key: "x", desc: "apagar / encender backend" };
@@ -127,6 +129,9 @@ fn panel(title: &str, focused: bool) -> Block<'static> {
 impl Screen for Dashboard {
     fn update(&mut self, ctx: &mut Ctx, msg: &Msg) -> Option<Nav> {
         match msg {
+            Msg::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('H') => {
+                return Some(Nav::Push(Box::new(HookScreen::new(ctx.shadow_log.clone()))));
+            }
             Msg::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Tab => {
                 self.focus = match self.focus {
                     Focus::Topology => Focus::Feed,
@@ -237,9 +242,9 @@ impl Screen for Dashboard {
         // Footer: tab key + keys for the focused panel.
         let panel_keys = match self.focus {
             Focus::Topology => &KEYS[1..6],
-            Focus::Feed => &KEYS[6..],
+            Focus::Feed => &KEYS[6..7],
         };
-        let mut footer_keys = vec![KEYS[0]];
+        let mut footer_keys = vec![KEYS[0], KEYS[7]];
         if ctx.toggle.is_some() && self.focus == Focus::Topology {
             footer_keys.push(KEY_TOGGLE);
         }

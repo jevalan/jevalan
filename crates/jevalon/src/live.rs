@@ -70,7 +70,13 @@ pub fn run(opts: Opts) -> ExitCode {
     // Solo el daemon propio de la demo tiene mocks que derribar.
     let toggle: Option<BackendToggle> = (!switches.is_empty())
         .then(|| Box::new(move |name: &str| switches.get(name).map(|switch| switch.toggle())) as BackendToggle);
-    finish(jevalon_tui::run::run(jevalon_tui::live::spawn(opts.url, token), opts.fx, "live", toggle))
+    finish(jevalon_tui::run::run(
+        jevalon_tui::live::spawn(opts.url, token),
+        opts.fx,
+        "live",
+        toggle,
+        crate::shadow::default_log(),
+    ))
 }
 
 fn fail(msg: &str) -> ExitCode {
