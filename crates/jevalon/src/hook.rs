@@ -107,7 +107,8 @@ fn query(addr: &str, token: Option<&str>, input: &Value) -> Result<Decision, Str
             "protocol_version": "jev-hub/0.1", "request_id": request_id,
             "capability": "tool.risk", "capability_version": "1", "input": input,
         });
-        let mut req = client.post(format!("http://{addr}/v1/hub")).json(&body);
+        let mut req =
+            client.post(format!("http://{addr}/v1/hub")).header("X-Jevalon-Client", client_name(input)).json(&body);
         if let Some(token) = token {
             req = req.bearer_auth(token);
         }
@@ -116,6 +117,15 @@ fn query(addr: &str, token: Option<&str>, input: &Value) -> Result<Decision, Str
         let reply: Value = resp.json().await.map_err(|_| format!("respuesta ilegible (HTTP {http})"))?;
         Ok(interpret(&reply))
     })
+}
+
+/// Nombre con que el daemon (y la TUI) reconocen al cliente: `claude-code/<proyecto>·<sesión>`,
+/// siendo el proyecto la última carpeta de `cwd` y la sesión los cuatro primeros caracteres de su id.
+pub fn client_name(input: &Value) -> String {
+    let field = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    let project = field("cwd").rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("?");
+    let session: String = field("session_id").chars().take(4).collect();
+    if session.is_empty() { format!("claude-code/{project}") } else { format!("claude-code/{project}·{session}") }
 }
 
 /// Respuesta `jev-hub/0.1` a `Decision`.
@@ -237,6 +247,14 @@ mod tests {
 
     fn red(s: &str) -> String {
         redact(&json!(s)).as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn names_the_client_by_project_and_session() {
+        let input = json!({"cwd": "E:\\workspace\\personal\\jevalon\\", "session_id": "25fe1794-e06b"});
+        assert_eq!(client_name(&input), "claude-code/jevalon·25fe");
+        assert_eq!(client_name(&json!({"cwd": "/home/a/web"})), "claude-code/web");
+        assert_eq!(client_name(&json!({})), "claude-code/?");
     }
 
     #[test]
