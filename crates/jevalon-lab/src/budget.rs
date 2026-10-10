@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn longest_path_counts_jev_nodes() {
         let yaml = include_str!("../../../flows/agent-wakeup.yaml");
-        let flow = jevalon_flow::parse("agent-wakeup", yaml, &["typesafe"], "typesafe").unwrap();
+        let flow = jevalon_flow::parse("agent-wakeup", yaml, &["openrouter"], "openrouter").unwrap();
         assert_eq!(longest_path(&flow), 1);
     }
 }

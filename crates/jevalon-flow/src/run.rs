@@ -277,7 +277,7 @@ mod tests {
     use crate::parse;
     use serde_json::json;
 
-    const BACKENDS: [&str; 2] = ["typesafe", "ollama"];
+    const BACKENDS: [&str; 3] = ["typesafe", "ollama", "openrouter"];
 
     fn guard() -> Flow {
         parse("agent-guard", include_str!("../../../flows/agent-guard.yaml"), &BACKENDS, "ollama").unwrap()

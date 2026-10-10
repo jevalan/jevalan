@@ -61,7 +61,14 @@ async fn start(caps: &[(&str, String)]) -> Daemon {
     for (name, yaml) in caps {
         std::fs::write(caps_dir.0.join(name), yaml).unwrap();
     }
-    let mut cfg = cfg_with(&[("ollama", "http://127.0.0.1:1", None), ("typesafe", "http://127.0.0.1:1", None)], None);
+    let mut cfg = cfg_with(
+        &[
+            ("ollama", "http://127.0.0.1:1", None),
+            ("typesafe", "http://127.0.0.1:1", None),
+            ("openrouter", "http://127.0.0.1:1", None),
+        ],
+        None,
+    );
     cfg.flows_dir = flows.0.clone();
     cfg.hub.capabilities_dir = caps_dir.0.clone();
     let state = AppState::new(cfg);

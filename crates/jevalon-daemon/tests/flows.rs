@@ -49,7 +49,7 @@ async fn ws_replays_loaded_flows_on_connect() {
     let mut ws = connect(&daemon).await;
     let first = next_json(&mut ws).await;
     assert_eq!(first["type"], "BACKENDS");
-    assert_eq!(first["payload"]["backends"], json!(["ollama", "typesafe"]));
+    assert_eq!(first["payload"]["backends"], json!(["ollama", "openrouter", "typesafe"]));
     assert_eq!(first["seq"], 1);
     assert!(first["trace_id"].as_str().unwrap().starts_with("backends:"));
     assert!(!first.to_string().contains("http"), "ni urls ni claves");

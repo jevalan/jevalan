@@ -134,7 +134,8 @@ pub fn answer(node: &str, ty: &str, value: serde_json::Value, confidence: f64) -
 
 /// Daemon con los flujos de `dir` cargados y vigilados; ambos backends de los ejemplos apuntan a `backend`.
 pub async fn start_with_flows(backend: &str, dir: &TempDir) -> String {
-    let mut cfg = cfg_with(&[("ollama", backend, None), ("typesafe", backend, None)], None);
+    let mut cfg =
+        cfg_with(&[("ollama", backend, None), ("typesafe", backend, None), ("openrouter", backend, None)], None);
     cfg.flows_dir = dir.0.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

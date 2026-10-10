@@ -3,6 +3,8 @@
 # `api_key_env: TYPESAFE_API_KEY` al backend typesafe y pásalo con --config.
 backends:
   typesafe: { url: "https://api.typesafe.ai", timeout_ms: 2000 }
+  # Sin clave: offline no lo llama; para live usa config.openrouter.yaml.
+  openrouter: { url: "https://openrouter.ai", path: "/api/alpha/decisions", timeout_ms: 8000 }
   ollama: { url: "http://localhost:11434", timeout_ms: 5000 }
 default_backend: ollama
 flows_dir: ./flows

@@ -123,6 +123,21 @@ async fn demo_serves_both_capabilities() {
     }
 }
 
+/// Sin `from_user`, `agent.wakeup` pregunta al backend `openrouter` de la demo (su mock) y decide, no falla.
+#[tokio::test]
+async fn demo_wakeup_asks_its_openrouter_mock() {
+    let daemon = demo_hub_daemon().await;
+    let body = json!({
+        "protocol_version": "jev-hub/0.1", "request_id": "r", "capability": "agent.wakeup",
+        "capability_version": "1", "input": { "waiting_for": "CI", "event": "build failed", "skipped": 0 },
+    });
+    let resp = reqwest::Client::new().post(format!("{daemon}/v1/hub")).json(&body).send().await.unwrap();
+    let reply: Value = resp.json().await.unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let path = reply["trace"]["path"].as_array().unwrap();
+    assert!(path.iter().any(|n| n["node"] == "worth" && n["backend"] == "openrouter"), "{reply}");
+}
+
 #[tokio::test]
 async fn simulator_reaches_the_hub() {
     let daemon = demo_hub_daemon().await;

@@ -15,6 +15,8 @@ pub const FLOWS: [(&str, &str); 2] = [
 ];
 pub const BACKENDS: [&str; 2] = ["typesafe", "ollama"];
 const DEFAULT_BACKEND: &str = "ollama";
+/// Los de la topología más `openrouter`, que `agent-wakeup` pide y el tablero simulado no dibuja.
+const FLOW_BACKENDS: [&str; 3] = ["typesafe", "ollama", "openrouter"];
 /// El flujo que sirve a `agent.wakeup`; no se invoca por `/v1/decide`, así que no entra en `FLOWS`.
 const WAKEUP_FLOW: (&str, &str) = ("agent-wakeup", include_str!("../../../flows/agent-wakeup.yaml"));
 /// (capacidad, versión, id del proveedor, tipo del proveedor) de las capacidades de ejemplo.
@@ -85,12 +87,15 @@ impl Rng {
 
 /// Los flujos embebidos, ya validados. Son del repositorio: si no validan, es un defecto de compilación.
 pub fn flows() -> Vec<Flow> {
-    FLOWS.iter().map(|(name, yaml)| parse(name, yaml, &BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")).collect()
+    FLOWS
+        .iter()
+        .map(|(name, yaml)| parse(name, yaml, &FLOW_BACKENDS, DEFAULT_BACKEND).expect("flujo embebido"))
+        .collect()
 }
 
 /// El flujo de `agent.wakeup`, ya validado.
 pub fn wakeup_flow() -> Flow {
-    parse(WAKEUP_FLOW.0, WAKEUP_FLOW.1, &BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")
+    parse(WAKEUP_FLOW.0, WAKEUP_FLOW.1, &FLOW_BACKENDS, DEFAULT_BACKEND).expect("flujo embebido")
 }
 
 /// Un `CAPABILITY_LOADED` por capacidad, como los que el daemon reenvía tras los flujos.

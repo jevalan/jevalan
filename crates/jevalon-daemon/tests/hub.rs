@@ -67,7 +67,8 @@ async fn start(backend: &str, allow_exec: bool, caps: &[(&str, String)]) -> Daem
 
 async fn start_with(backend: &str, allow_exec: bool, dotenv: &[(&str, &str)], caps: &[(&str, String)]) -> Daemon {
     let dir = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
-    let mut cfg = cfg_with(&[("ollama", backend, None), ("typesafe", backend, None)], None);
+    let mut cfg =
+        cfg_with(&[("ollama", backend, None), ("typesafe", backend, None), ("openrouter", backend, None)], None);
     cfg.flows_dir = dir.0.clone();
     cfg.hub.allow_exec = allow_exec;
     cfg.hub.dotenv = dotenv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

@@ -28,7 +28,8 @@ struct Lab {
 
 fn lab(typesafe: &str, ollama: &str, allow_exec: bool, name: &str, yaml: String) -> Lab {
     let dir = TempDir::with(&[("agent-wakeup.yaml", WAKE_FLOW)]);
-    let mut cfg = cfg_with(&[("ollama", ollama, None), ("typesafe", typesafe, None)], None);
+    let mut cfg =
+        cfg_with(&[("ollama", ollama, None), ("typesafe", typesafe, None), ("openrouter", typesafe, None)], None);
     cfg.flows_dir = dir.0.clone();
     cfg.hub.allow_exec = allow_exec;
     let state = AppState::new(cfg);
@@ -132,8 +133,10 @@ async fn flow_override_switches_backend() {
     let default = run(&lab, event(), None, &Transport::Live).await;
     assert_eq!(default.response["decision"]["wake"], false, "{}", default.response);
 
-    let text = WAKE_FLOW.replace("backend: typesafe", "backend: ollama");
-    let flow = Arc::new(jevalon_flow::parse("agent-wakeup", &text, &["ollama", "typesafe"], "typesafe").unwrap());
+    let text = WAKE_FLOW.replace("backend: openrouter", "backend: ollama");
+    let flow = Arc::new(
+        jevalon_flow::parse("agent-wakeup", &text, &["ollama", "typesafe", "openrouter"], "openrouter").unwrap(),
+    );
     let switched = run(&lab, event(), Some(flow), &Transport::Live).await;
     assert_eq!(switched.response["decision"]["wake"], true, "{}", switched.response);
 }

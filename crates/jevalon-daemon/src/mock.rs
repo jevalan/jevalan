@@ -60,12 +60,13 @@ pub async fn spawn_mock(seed: u64, latency_ms: (u64, u64), fail_rate: f64) -> st
     Ok(MockHandle { url, down })
 }
 
-/// Configuración de demostración: `typesafe` (con clave ficticia) y `ollama` apuntan a sendos mocks, y el hub
+/// Configuración de demostración: `typesafe` (con clave ficticia), `ollama` y `openrouter` (el de `agent-wakeup`)
+/// apuntan a sendos mocks, cada uno con su interruptor, y el hub
 /// registra `agent.wakeup` y `tool.risk` (este con `specialist` como comando `exec`) en un directorio temporal.
 pub async fn demo_config(addr: SocketAddr, seed: u64, specialist: Vec<String>) -> std::io::Result<(Config, Switches)> {
     let mut backends = BTreeMap::new();
     let mut switches = Switches::new();
-    for (i, name) in ["typesafe", "ollama"].into_iter().enumerate() {
+    for (i, name) in ["typesafe", "ollama", "openrouter"].into_iter().enumerate() {
         let MockHandle { url, down } = spawn_mock(seed.wrapping_add(i as u64), (30, 400), 0.05).await?;
         switches.insert(name.to_string(), Switch::Mock(down));
         let api_key = (name == "typesafe").then(|| "demo-key".to_string());

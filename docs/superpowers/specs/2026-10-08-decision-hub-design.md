@@ -153,7 +153,7 @@ Opcionales; los flujos existentes no cambian.
 
 ```yaml
 description: "Wakegate como flujo: ¿despertar al agente?"
-defaults: { backend: typesafe, model: jev-latest }
+defaults: { backend: openrouter, model: "typesafe/jev-1.13" }
 start: user
 nodes:
   user:  { type: rule, when: "has(input.from_user) && input.from_user", out: { "true": wake_user, "false": empty } }
@@ -172,6 +172,8 @@ outputs:
   wake_nothing: { outcome: ok, data: { wake: true,  reason: nothing-to-judge } }
   wake_limit:   { outcome: ok, data: { wake: true,  reason: skip-limit } }
 ```
+
+> Nota (2026-10-10): el backend por defecto del flujo pasa a ser `openrouter` (`typesafe/jev-1.13`). Todo config que cargue `flows/` debe definirlo; la pregunta `noul` lleva además `criteria`, que la Decisions API exige (el fragmento de arriba las omite).
 
 ### 6.2 `tool.risk` (Toolgate por `exec`)
 

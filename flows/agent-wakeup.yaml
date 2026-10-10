@@ -1,5 +1,5 @@
 description: "Wakegate como flujo: ¿despertar al agente?"
-defaults: { backend: typesafe, model: jev-latest }
+defaults: { backend: openrouter, model: "typesafe/jev-1.13" }
 start: user
 nodes:
   user:  { type: rule, when: "has(input.from_user) && input.from_user", out: { "true": wake_user, "false": empty } }

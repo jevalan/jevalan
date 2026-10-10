@@ -41,7 +41,7 @@ fn repo() -> PathBuf {
 
 fn cfg() -> Config {
     let mut cfg = load(None, &|_| None).unwrap();
-    for name in ["typesafe", "ollama"] {
+    for name in ["typesafe", "ollama", "openrouter"] {
         let backend = Backend {
             url: "http://127.0.0.1:1".into(),
             path: "/v1/systemone".into(),
@@ -295,7 +295,7 @@ expect:
 /// Config con `typesafe` (clave ficticia) y `ollama` apuntando a sendos mocks.
 async fn live_cfg() -> Config {
     let mut cfg = cfg();
-    for (name, api_key) in [("typesafe", Some(SECRET.to_string())), ("ollama", None)] {
+    for (name, api_key) in [("typesafe", Some(SECRET.to_string())), ("ollama", None), ("openrouter", None)] {
         let mock = spawn_mock(7, (0, 1), 0.0).await.unwrap();
         let timeout = std::time::Duration::from_secs(2);
         cfg.backends.insert(name.into(), Backend { url: mock.url, path: "/v1/systemone".into(), api_key, timeout });
@@ -545,7 +545,7 @@ fn worth(usage: Option<(u64, u64)>) -> String {
 
 async fn cfg_at(url: &str) -> Config {
     let mut cfg = cfg();
-    for name in ["typesafe", "ollama"] {
+    for name in ["typesafe", "ollama", "openrouter"] {
         let backend = Backend {
             url: url.into(),
             path: "/v1/systemone".into(),
@@ -648,8 +648,7 @@ async fn force_overwrites() {
 
 #[tokio::test]
 async fn live_refuses_a_target_whose_backend_is_not_configured() {
-    let t =
-        live_base(&LIVE_YAML.replace("targets:", "targets:\n  or: { backend: openrouter, model: typesafe/jev-1.13 }"));
+    let t = live_base(&LIVE_YAML.replace("targets:", "targets:\n  or: { backend: ghost, model: typesafe/jev-1.13 }"));
     let lab = live_lab(&t, &live_cfg().await).await;
     assert_eq!(lab.notes(), ["target or: backend no configurado en esta config"]);
     assert!(lab.check().is_empty());

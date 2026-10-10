@@ -12,8 +12,8 @@ cargo run -p jevalon -- tui --demo
 ```
 
 If a daemon is already listening at `--url`, the dashboard uses it. Otherwise it starts an
-embedded daemon in the same process (no output on stdout) with two mock System One backends
-(`typesafe` and `ollama`) and the flows in `./flows`. Either way, `--demo` adds simulated
+embedded daemon in the same process (no output on stdout) with three mock System One backends
+(`typesafe`, `ollama` and `openrouter`, the one `agent-wakeup` uses) and the flows in `./flows`. Either way, `--demo` adds simulated
 traffic (`--rate` requests per second) so every panel has something to show. Everything dies
 when the TUI exits.
 
@@ -81,15 +81,17 @@ The daemon fails fast if `default_backend` is not defined, a `url` is not http(s
 - `openrouter`: OpenRouter's Decisions API, `url: https://openrouter.ai` with `path: /api/alpha/decisions`, needs
   `OPENROUTER_API_KEY`. Same body as System One (`model: typesafe/jev-1.13`). Two differences: a `noul` question
   must carry `criteria` with `"true"` and `"false"` keys (`flows/agent-wakeup.yaml` does), and `noul` answers
-  carry no `confidence` (jevalon derives it). It is not in `config.example.yaml`; see `lab/config.openrouter.yaml`.
+  carry no `confidence` (jevalon derives it). It is the default backend of `flows/agent-wakeup.yaml`, so every config
+  that loads `flows/` must define it (`config.example.yaml` and `lab/config.yaml` do; the latter without a key).
+  `default_backend` stays `ollama` (local, keyless, for unprefixed passthrough); the flow names its backend itself.
 
 With the built-in defaults (no config file) only `ollama` exists. The bundled
-`flows/agent-guard.yaml` uses the `typesafe` backend, so it is reported as invalid (see
-`GET /v1/flows`) until you run with a config that defines `typesafe` and export its key.
-`config.example.yaml` defines both backends:
+`flows/agent-guard.yaml` uses the `typesafe` backend and `flows/agent-wakeup.yaml` the `openrouter` one, so both are
+reported as invalid (see `GET /v1/flows`, and the startup log) until you run with a config that defines them and
+export their keys. `config.example.yaml` defines all three backends:
 
 ```bash
-TYPESAFE_API_KEY=your-key cargo run -p jevalon -- serve --config config.example.yaml
+TYPESAFE_API_KEY=your-key OPENROUTER_API_KEY=your-key cargo run -p jevalon -- serve --config config.example.yaml
 ```
 
 ### Token authentication
@@ -225,7 +227,7 @@ curl -s http://127.0.0.1:8080/v1/hub   -H 'Content-Type: application/json'   -d 
 {"capability":"agent.wakeup","capability_version":"1","decision":{"reason":"user-message","wake":true},"protocol_version":"jev-hub/0.1","provider":{"id":"jevalon-flow","version":"0.1.0"},"request_id":"r1","status":"ok","trace":{"cost":"not_measured","elapsed_ms":0,"path":[{"answer":true,"backend":"-","confidence":1.0,"duration_ms":0,"model":"-","node":"user","port":"true"}],"trace_id":"18dc8a7fc5ebc55c0001"}}
 ```
 
-Without `from_user` the flow asks its System One backend (`typesafe` by default) whether the
+Without `from_user` the flow asks its System One backend (`openrouter` by default) whether the
 `event` or `observation` justify waking the agent, so that backend must be reachable:
 
 ```bash
@@ -298,7 +300,7 @@ runs/<run-id>/                          # manifest.json, results.jsonl, report.m
 
 Without `--config` or `JEVALON_CONFIG`, the lab reads `lab/config.yaml` (flows and capabilities as in
 `serve`). Its backends carry no API key, which is enough offline; for `record`/`live` copy it, add
-`api_key_env: TYPESAFE_API_KEY` to the `typesafe` backend and pass `--config`. Use `--lab-dir` for
+`api_key_env: TYPESAFE_API_KEY` to the `typesafe` backend (and `OPENROUTER_API_KEY` to `openrouter`) and pass `--config`. Use `--lab-dir` for
 another directory.
 
 To run against OpenRouter, put `OPENROUTER_API_KEY=...` in `.env` (the lab reads it) and run:
@@ -360,6 +362,7 @@ being protected.
 
 ```yaml
 targets:
+  openrouter: { backend: openrouter, model: typesafe/jev-1.13 }  # first: offline uses the first target whose backend exists
   jev:    { backend: typesafe, model: jev-latest }
   nimble: { backend: ollama,   model: nimble, local: true }   # local: true -> cost 0
 budget: { max_calls: 200, max_cost_usd: 1.0 }                 # mandatory for record and live
