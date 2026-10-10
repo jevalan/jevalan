@@ -1,6 +1,7 @@
 mod hook;
 mod lab;
 mod live;
+mod shadow;
 mod specialist;
 
 use clap::{Parser, Subcommand};
@@ -65,6 +66,11 @@ enum Cmd {
         #[command(subcommand)]
         action: LabAction,
     },
+    /// Registro sombra del hook: informes sobre `shadow.jsonl`.
+    Shadow {
+        #[command(subcommand)]
+        action: ShadowAction,
+    },
     /// Especialista simulado (lo usa la demo como proveedor `exec`).
     #[command(hide = true)]
     MockSpecialist {
@@ -85,6 +91,25 @@ enum HookClient {
         /// shadow: solo registra y calla; enforce: puede responder deny o ask.
         #[arg(long, value_enum, default_value_t = hook::Mode::Shadow)]
         mode: hook::Mode,
+    },
+}
+
+#[derive(Subcommand)]
+enum ShadowAction {
+    /// Informe Markdown del registro: veredictos, anatomía del ask, probabilidades y latencias.
+    Report {
+        /// Registro a leer; por defecto, `shadow.jsonl` del directorio de datos.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Solo desde esta fecha (RFC 3339 o AAAA-MM-DD, en UTC).
+        #[arg(long)]
+        since: Option<String>,
+        /// Fichero de salida; sin él, la salida estándar.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Incluye la entrada (redactada, truncada) de los ejemplos; solo para uso local.
+        #[arg(long)]
+        with_inputs: bool,
     },
 }
 
@@ -164,6 +189,9 @@ fn main() -> ExitCode {
         Cmd::Serve { config } => serve(config),
         Cmd::Hook { client: HookClient::ClaudeCode { mode } } => hook::run(mode),
         Cmd::Lab { action } => lab::run(action),
+        Cmd::Shadow { action: ShadowAction::Report { log, since, out, with_inputs } } => {
+            shadow::run(shadow::Opts { log, since, out, with_inputs })
+        }
         Cmd::MockSpecialist { capability, fail, fail_flag } => specialist::run(&capability, fail, fail_flag.as_deref()),
     }
 }

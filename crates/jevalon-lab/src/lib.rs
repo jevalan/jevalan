@@ -55,6 +55,9 @@ pub struct ResultLine {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Texto del error cuando la ejecución termina en `error` (p. ej. «node not found»).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_message: Option<String>,
     pub passed: bool,
     pub failed_asserts: Vec<FailedAssert>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +98,7 @@ impl ResultLine {
             source: source.into(),
             status: "skipped".into(),
             code: None,
+            error_message: None,
             passed: false,
             failed_asserts: Vec::new(),
             skipped: None,

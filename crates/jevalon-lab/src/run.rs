@@ -121,6 +121,7 @@ pub(crate) fn finish_line(line: &mut ResultLine, fx: &Fixture, done: &Executed) 
     let failures = assert(fx, &done.response);
     line.status = done.response["status"].as_str().unwrap_or("error").to_string();
     line.code = done.response["error"]["code"].as_str().map(String::from);
+    line.error_message = error_message(&done.response);
     line.passed = failures.is_empty();
     line.failed_asserts = failures.into_iter().map(|f| FailedAssert { why: f.why, reason: f.reason }).collect();
     line.elapsed_ms = done.measure.elapsed_ms;
@@ -128,4 +129,26 @@ pub(crate) fn finish_line(line: &mut ResultLine, fx: &Fixture, done: &Executed) 
     line.confidence = done.measure.confidence;
     line.input_tokens = done.measure.input_tokens;
     line.output_tokens = done.measure.output_tokens;
+}
+
+/// Texto del error de una respuesta cuyo estado es `error`; en cualquier otro caso, nada.
+fn error_message(response: &serde_json::Value) -> Option<String> {
+    if response["status"].as_str() != Some("error") {
+        return None;
+    }
+    response["error"]["message"].as_str().map(String::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_message;
+    use serde_json::json;
+
+    #[test]
+    fn records_the_message_only_for_errors() {
+        let failed = json!({ "status": "error", "error": { "code": "internal", "message": "node not found" } });
+        assert_eq!(error_message(&failed).as_deref(), Some("node not found"));
+        assert_eq!(error_message(&json!({ "status": "ok", "error": { "message": "x" } })), None);
+        assert_eq!(error_message(&json!({ "status": "error" })), None);
+    }
 }
