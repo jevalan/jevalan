@@ -38,6 +38,8 @@ está en la placa; lo que está fuera se dibuja dentro de una nube.
   El registro no se usa aquí a propósito: dice «no lo arranco yo», no «está fuera».
 - **Enseñar la url o el host** en la TUI: ni en la nube, ni en las métricas, ni en el detalle del nodo.
 - **Que la demo tenga nubes**: sus mocks son loopback y el daemon los clasificará locales (ver §7).
+- **Animar la recolocación de los nodos**: que un nodo se deslice hasta su sitio nuevo cuando el layout
+  cambia es un cambio del layout, no del icono. Queda apuntado en §9, con por qué hay que hacerlo a mano.
 
 ## 3. La regla: local o remoto
 
@@ -90,22 +92,37 @@ Backends {
 `pub fn is_remote(&self, name: &str) -> bool`. Un nombre remoto que no esté entre los backends se ignora:
 la verdad de qué backends hay la sigue teniendo `backends`.
 
-**Dibujo.** `NodeKind::Cloud` y su `NodeBox::cloud(...)`, en el mismo hueco que el chip (20×5):
+**Dibujo.** `NodeKind::Cloud` y su `NodeBox::cloud(...)`, en el mismo hueco que el chip (20×5), trazada con
+el [`Canvas`](https://docs.rs/ratatui/latest/ratatui/widgets/canvas/index.html) que ya trae ratatui y
+marcador **braille** —el mismo que usan las aristas del grafo—, así que no entra ninguna dependencia nueva.
+Pintada de verdad, con la etiqueta dentro:
 
 ```
-    ╭───╮ ╭────╮
-╭───╯   ╰─╯    ╰───╮
-│ openrouter ● up  │
-╰───╮   ╭─╮    ╭───╯
-    ╰───╯ ╰────╯
+   ⣠⠖⠉⠉⠓⢦ ⡴⠋   ⠙⢦
+ ⢀⡠⠇    ⠈⠉⠁     ⠸⢄⡀
+⢸⠁openrouter ● up ⠈⡇
+⠈⠑⢲    ⣀⡀  ⢀⣀    ⡖⠊⠁
+  ⠈⠓⠦⠤⠖⠃⠉⠉⠉⠉⠈⠲⠤⠴⠚⠁
 ```
 
-El arte se compone de cinco filas fijas —los bultos de arriba, la línea que los une, el cuerpo con la
-etiqueta centrada, y los bultos de abajo como espejo de los de arriba— ajustadas al ancho real del hueco;
-la etiqueta se recorta igual que hoy si no cabe. **Los bultos son lo que la hace leer como una nube**: un
-solo bulto centrado sobre filas que se ensanchan hacia abajo dibuja el icono de otra cosa, y con los de
-abajo el contorno se cierra entero, sin la caja recta que quedaba antes. El `● up` / `✖ down` y el color
-son los mismos que en el chip.
+**Cómo se traza.** La nube es la **unión de cinco elipses** —dos bultos arriba, dos abajo y un cuerpo
+ancho— y se pinta solo su **borde**: el punto del lienzo que está dentro pero tiene un vecino fuera. Así no
+salen los arcos internos donde las elipses se solapan, que es lo que aparecería dibujando cinco `Circle`
+seguidos. Es un `Shape` propio de unas veinte líneas, con paso de 0,5 unidades del lienzo: unas tres mil
+muestras por nube y fotograma, despreciable. Elipses y no círculos porque en 20×5 un círculo lo bastante
+ancho para la etiqueta sería también altísimo.
+
+**La etiqueta.** Va en la fila central, y el `Canvas` la coloca en **celdas** —`(x - left) * (ancho - 1) /
+rango`—, no en puntos: la x se calcula desde la celda que se quiere, y ese cálculo merece una prueba,
+porque el `-1` es justo el detalle que se rompe al cambiar el ancho del hueco. La fila más ancha de la nube
+tiene que dar el ancho de la etiqueta más una celda de aire por lado; si no cabe, se recorta como hoy. El
+`● up` / `✖ down` y el color son los mismos que en el chip.
+
+**Marcadores descartados.** Se probaron los cuatro. `HalfBlock` y `Quadrant` son los más sólidos, pero su
+borde ocupa dos celdas y la etiqueta queda pegada a él (`██openrouter ● up ██`). `Octant` y `Sextant`, que
+darían el trazo más limpio, viven en el bloque *Symbols for Legacy Computing Supplement* y salieron como
+símbolos que no corresponden: lo avisa la propia documentación de ratatui y se comprobó en esta máquina.
+Braille es más tenue, pero es el único bloque que este proyecto ya usa y el que deja aire para la etiqueta.
 
 **Precedencia.** Remoto gana a especialista: una nube no lleva la muesca `◗` de los proveedores `exec`/`http`
 ([`topology.rs:379`](../../../crates/jevalon-tui/src/widgets/topology.rs#L379)). Que un backend remoto sea
@@ -132,7 +149,8 @@ contención y de no-solape siguen valiendo. La crónica de latencia bajo el back
   - Eventos: las dos fixtures nuevas hacen *round trip*.
   - Reducer: `BACKENDS` con `remote` marca a los suyos y solo a los suyos.
   - Widget: la nube se dibuja con su nombre y su `● up` dentro; un backend local conserva sus patillas
-    (`┴`/`┬`); y un snapshot de topología con una nube y un chip a la vez.
+    (`┴`/`┬`); el cálculo de la x de la etiqueta da la celda que se pretende; y un snapshot de topología
+    con una nube y un chip a la vez.
 - **Puertas**: `cargo test -p jevalon-events -p jevalon-daemon -p jevalon-tui -p jevalon-edit` y
   `cargo fmt --all -- --check`. La suite del workspace entera sigue rota por la migración a manifiesto v2
   (ver `AGENTS.md` §8); no es de este cambio.
@@ -157,3 +175,10 @@ contención y de no-solape siguen valiendo. La crónica de latencia bajo el back
 - **El especialista remoto pierde la muesca.** Se acepta: «está fuera» informa más que «es un `exec`/`http`»,
   y la ficha de la capacidad no cambia.
 - **La demo no enseña nubes.** Consecuencia de que sus mocks sean locales; el escaparate es `--fake`.
+- **El trazo braille es fino.** Es el precio de que deje aire para la etiqueta: se lee mejor que el de
+  medio bloque en silueta, pero peor que un contorno de una celda. Si algún día molesta, el dibujo está
+  aislado en `NodeBox::cloud` y cambiar de marcador es una línea.
+- **Moverse, se mueve, pero no se anima.** La nube se rasteriza en cada fotograma dentro del rect del nodo,
+  así que si el nodo cambia de sitio, la nube se va con él sin trabajo extra; lo que **no** hay es
+  transición: `rataflow` coloca los nodos donde se le dice y la vista los salta de golpe cuando el layout
+  cambia. Animar esa recolocación es otro cambio (ver §2).
