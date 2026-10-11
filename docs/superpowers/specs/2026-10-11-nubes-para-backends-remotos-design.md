@@ -93,16 +93,18 @@ la verdad de qué backends hay la sigue teniendo `backends`.
 **Dibujo.** `NodeKind::Cloud` y su `NodeBox::cloud(...)`, en el mismo hueco que el chip (20×5):
 
 ```
-    ╭─────╮
-  ╭─╯     ╰──╮
- ╭╯          ╰╮
-│openrouter ● up│
- ╰──────────────╯
+    ╭───╮ ╭────╮
+  ╭─╯   ╰─╯    ╰─╮
+╭╯                ╰╮
+│ openrouter ● up  │
+╰──────────────────╯
 ```
 
-El arte se compone de cinco filas fijas —bulto de arriba, dos filas de hombros, cuerpo con la etiqueta
-centrada y base— ajustadas al ancho real del hueco; la etiqueta se recorta igual que hoy si no cabe. El
-`● up` / `✖ down` y el color son los mismos que en el chip.
+El arte se compone de cinco filas fijas —dos bultos arriba, una fila de hombros y un cuerpo de tres filas
+con la etiqueta centrada— ajustadas al ancho real del hueco; la etiqueta se recorta igual que hoy si no
+cabe. **Los dos bultos son lo que la hace leer como una nube**: un solo bulto centrado sobre filas que se
+ensanchan hacia abajo dibuja el icono de otra cosa. El `● up` / `✖ down` y el color son los mismos que en
+el chip.
 
 **Precedencia.** Remoto gana a especialista: una nube no lleva la muesca `◗` de los proveedores `exec`/`http`
 ([`topology.rs:379`](../../../crates/jevalon-tui/src/widgets/topology.rs#L379)). Que un backend remoto sea
