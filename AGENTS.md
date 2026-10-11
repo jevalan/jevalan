@@ -25,6 +25,20 @@ child process starts at all.
 2. **Restart the harness.** It caches the environment it started with, so fixing the
    variable alone does not repair the running session.
 
+**Measured on 2026-10-11**, in a session where every command failed this way: the *user*-level
+`TEMP`/`TMP` were already correct and the harness process still carried `TEMP=G:\dev\tmp`,
+inherited from the shell it was started from. So check what the **harness process** sees
+(`$env:TEMP` from inside a command), not what the registry says. A per-command override does
+reach child processes, and pointing it inside the repo is what makes the test suite pass:
+
+```powershell
+$env:TEMP = Join-Path (Get-Location) '.tmp-tests'; $env:TMP = $env:TEMP
+```
+
+Without that, every test that writes through `std::env::temp_dir()` fails with
+`Os code 5, PermissionDenied`: the binaries under `target/` cannot create directories on `G:`.
+That single cause accounted for 108 failures across five crates. See §8.
+
 **Do not go chasing ACLs.** This looks like a permissions problem on the workspace, and it
 is not. The workspace root is normally fine — owned by you, with full control and both
 rights the harness needs. Running an ACL repair against it returns `NOT_THIS_CLASS` and
@@ -73,7 +87,7 @@ it as the reference provider's SDK. Do not delete it.
 - The Rust workspace serves **no** web UI: `crates/` contains no static-file serving at
   all. The Go daemon's 19-line event log went with the tree.
 - If someone asks "can I see it in the browser?", the answer is no. The TUI is the live
-  view — but see §8 before you promise anyone a working demo.
+  view.
 
 ## 5. Windows: the Git Bash linker trap
 
@@ -99,45 +113,39 @@ cargo run -p jevalan -- tui --fake
 ```
 
 `--fake` drives the TUI from a deterministic in-process generator — no daemon, no
-capabilities — so it is unaffected by the v2 migration in §8. `--demo` is the richer path
-(embedded daemon, three mock backends, simulated traffic) but it is currently degraded;
-see §8 before relying on it.
+capabilities. `--demo` is the richer path (embedded daemon, three mock backends, simulated
+traffic), and its manifests are v2 like everyone else's (§8).
 
 ## 7. Language
 
 Code comments and CLI strings are Spanish; the development guides are English; the specs
 are Spanish. Match the file you are editing rather than converting it.
 
-## 8. The tree is mid-migration to manifest v2 — tests fail, and the demo is degraded
+## 8. Manifest v2: the migration landed — and the red suite was `TEMP`, not the code
 
-Before you trust any test run or demo, know this: the capability loader **rejects any
-manifest that is not `manifest_version: "2"` with a non-empty `namespace`**, and that check
-is unconditional — it does not depend on the `strict` flag
-([`capability.rs:229-237`](crates/jevalan-hub/src/capability.rs#L229-L237)).
+What this section used to say is no longer true. All four v1 producers are migrated and their
+tests pass. Measured on 2026-10-11 with `cargo test --workspace --no-fail-fast` and a `TEMP`
+the binaries under `target/` can write to (see §1):
 
-Four producers still emit v1 and were never migrated:
-
-| Site | What breaks |
+| Target | Result |
 |---|---|
-| [`crates/jevalan-hub/src/capability.rs:363`](crates/jevalan-hub/src/capability.rs#L363) — the `EXEC` test const | 14 of that module's 16 unit tests fail on `.unwrap()` |
-| [`crates/jevalan-daemon/tests/hub.rs:30-56`](crates/jevalan-daemon/tests/hub.rs#L30-L56) — `exec_yaml`/`http_yaml` | 16 call sites; the whole hub integration suite panics while parsing |
-| [`capabilities-local/tool.risk.yaml`](capabilities-local/tool.risk.yaml) | the local `tool.risk` resolves to `unknown_capability` |
-| [`crates/jevalan-daemon/src/mock.rs:99-127`](crates/jevalan-daemon/src/mock.rs#L99-L127) — the demo manifests | `jevalan tui --demo` loads **no** valid capability |
+| `jevalan` (main + `cli`) | 23 + 15 green |
+| `jevalan-daemon` (lib, plus `batch`, `capabilities`, `decide`, `demo`, `draft`, `execute`, `flows`, `hub`, `mock`, `proxy`) | all green, including `capabilities` 15/15 and `hub` 21/21 |
+| `jevalan-hub` | 58 green |
+| `jevalan-edit` | 61 green |
+| `jevalan-tui` | 190 green |
+| `jevalan-lab` (lib + `lab`) | 13 + 27 green |
+| `jevalan-servers` (lib) | **42 pass, 11 fail** — the `proceso` module (`arrancar`, `parar`, `esperar`, `estado`), the one that launches and supervises real processes |
 
-So `cargo test --workspace` does not pass right now, and `--demo` starts up with nothing to
-serve. Both are pre-existing, and neither is caused by whatever you are about to change —
-compare a baseline before and after rather than assuming you broke it.
+So the only red target is `jevalan-servers`, and those tests are about spawning processes and
+ports. `jevalan tui --demo` now loads valid capabilities: the demo manifests
+([`crates/jevalan-daemon/src/mock.rs:99-127`](crates/jevalan-daemon/src/mock.rs#L99-L127)) are v2.
 
-The fix is mechanical: add `manifest_version: "2"` and a `namespace` to each of the four.
-Use `io.github.prueba` in tests (the convention the already-migrated fixture at
-[`crates/jevalan-daemon/tests/capabilities.rs:235`](crates/jevalan-daemon/tests/capabilities.rs#L235)
-uses) and `local.jev` for the local and demo ones, matching
-[`capabilities/agent.wakeup.yaml`](capabilities/agent.wakeup.yaml), which is served by the
-hub's own flow and is deliberately not publishable.
-
-This is uncommitted work in flight. The ledger is
-`.superpowers/sdd/2026-10-10-hub-profile-and-manifest-v2/progress.md`; note that it
-understates the blast radius (it says two tests, not thirty).
+**Check `$env:TEMP` before blaming your change for a test failure** (§1). That day, 108 failures
+across five crates were *one* problem: the test helpers call `std::env::temp_dir()` and the
+binary, living under `target/`, could not create the directory. With `TEMP` inside the repo they
+all went away at once. A failure that repeats on the same line of a test file across dozens of
+tests is almost always the helper, not the product.
 
 ## 9. Editing a flow: `jevalan edit`, and never on the flow that serves
 
