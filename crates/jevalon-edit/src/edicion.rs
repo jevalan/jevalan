@@ -2,7 +2,11 @@
 
 use crate::documento::Documento;
 use crate::inspector::Campo;
-use jevalon_flow::{Criteria, FlowError, parse};
+use jevalon_flow::{Criteria, FlowError, NodeDef, NodeType, RouteDef, parse};
+use std::collections::BTreeMap;
+
+/// Los tipos que el motor ya soporta, y por tanto los que el editor puede añadir.
+pub const TIPOS: [NodeType; 5] = [NodeType::Rule, NodeType::Noul, NodeType::Choice, NodeType::Score, NodeType::Batch];
 
 /// El veredicto de la validación en curso.
 #[derive(Debug, Clone, PartialEq)]
@@ -170,6 +174,85 @@ impl Borrador {
         Ok(())
     }
 
+    /// Añade un nodo del tipo pedido con un nombre libre (`nuevo-1`, `nuevo-2`…) y lo devuelve.
+    pub fn anadir(&mut self, tipo: NodeType) -> Result<String, String> {
+        if let Some(razon) = self.doc.solo_lectura() {
+            return Err(format!("el YAML no se pudo leer: {razon}"));
+        }
+        let def = self.doc.def_mut();
+        let nombre = (1..)
+            .map(|n| format!("nuevo-{n}"))
+            .find(|n| !def.nodes.contains_key(n) && !def.outputs.contains_key(n))
+            .ok_or("no hay nombre libre para el nodo nuevo")?;
+        def.nodes.insert(nombre.clone(), nodo_nuevo(tipo));
+        self.revisar();
+        Ok(nombre)
+    }
+
+    /// Borra un nodo. Se niega si algún puerto, regla `route`, `else` o el `start` lo referencia, y
+    /// los lista: borrar a ciegas dejaría el flujo con un destino que no existe. Las referencias se
+    /// miran **antes** de exigir que el nombre sea un nodo: borrar una salida es igual de peligroso, y
+    /// quien lo intenta merece la lista de quien la cita, no un «desconocido» que no explica nada.
+    pub fn borrar(&mut self, nodo: &str) -> Result<(), String> {
+        let referencias = self.referencias(nodo);
+        if !referencias.is_empty() {
+            return Err(format!("no se puede borrar {nodo}: lo referencian {}", referencias.join(", ")));
+        }
+        if self.doc.def_mut().nodes.remove(nodo).is_none() {
+            return Err(format!("nodo desconocido: {nodo}"));
+        }
+        self.revisar();
+        Ok(())
+    }
+
+    /// Puertos, reglas `route`, `else` y `start` que apuntan a `nodo`. **No** mira las referencias
+    /// `$answer/<nodo>` de las salidas: no son un destino del grafo, y quien las deja colgando se
+    /// entera por el parser, no por aquí (ver la prueba que lo deja escrito más abajo).
+    pub fn referencias(&self, nodo: &str) -> Vec<String> {
+        let def = self.doc.def();
+        let mut referencias = Vec::new();
+        if def.start == nodo {
+            referencias.push("start".to_string());
+        }
+        for (nombre, d) in &def.nodes {
+            for (puerto, destino) in &d.out {
+                if destino == nodo {
+                    referencias.push(format!("{nombre}.{puerto}"));
+                }
+            }
+            for (i, regla) in d.route.iter().enumerate() {
+                if regla.to == nodo {
+                    referencias.push(format!("{nombre}.route[{i}]"));
+                }
+            }
+            if d.else_branch.as_deref() == Some(nodo) {
+                referencias.push(format!("{nombre}.else"));
+            }
+        }
+        referencias
+    }
+
+    /// Cablea `puerto` de `nodo` al destino pedido; el destino ha de existir en el borrador.
+    pub fn cablear(&mut self, nodo: &str, puerto: &str, destino: &str) -> Result<(), String> {
+        if !self.destinos().iter().any(|d| d == destino) {
+            return Err(format!("destino desconocido: {destino}"));
+        }
+        let destino = destino.to_string();
+        let puerto = puerto.to_string();
+        let d = self.doc.def_mut().nodes.get_mut(nodo).ok_or_else(|| format!("nodo desconocido: {nodo}"))?;
+        d.out.insert(puerto, destino);
+        self.revisar();
+        Ok(())
+    }
+
+    /// Los destinos posibles: los nodos y, después, las salidas, cada grupo por orden de nombre.
+    pub fn destinos(&self) -> Vec<String> {
+        let def = self.doc.def();
+        let mut destinos: Vec<String> = def.nodes.keys().cloned().collect();
+        destinos.extend(def.outputs.keys().cloned());
+        destinos
+    }
+
     /// Guarda el borrador por parches. Se niega mientras haya un error de validación (D5).
     pub fn guardar(&mut self) -> Result<usize, String> {
         if let Some(razon) = self.doc.solo_lectura() {
@@ -228,6 +311,41 @@ fn numero(valor: &str) -> Result<Option<f64>, String> {
 /// Un número como texto; vacío si no lo hay.
 fn numero_texto(valor: Option<f64>) -> String {
     valor.map_or(String::new(), |v| v.to_string())
+}
+
+/// Un nodo nuevo del tipo pedido, con lo mínimo para que el parser lo juzgue. Nace **sin cablear** a
+/// propósito: sus puertos se ven en el grafo y el parser pide que se cableen. Un `batch` nace con una
+/// pregunta y una regla, vacías, porque sin ellas no habría nada que editar en el inspector.
+pub fn nodo_nuevo(tipo: NodeType) -> NodeDef {
+    NodeDef {
+        ty: tipo,
+        instructions: String::new(),
+        // Un `rule` sin `when` no vale, y el parser lo dice; se deja vacío para que se escriba.
+        when: (tipo == NodeType::Rule).then(String::new),
+        criteria: match tipo {
+            NodeType::Choice => Some(Criteria::Options(BTreeMap::from([
+                ("opcion-1".to_string(), None),
+                ("opcion-2".to_string(), None),
+            ]))),
+            NodeType::Score => Some(Criteria::Levels(vec!["bajo".to_string(), "alto".to_string()])),
+            _ => None,
+        },
+        threshold: None,
+        backend: None,
+        model: None,
+        min_confidence: None,
+        questions: match tipo {
+            // Una pregunta no puede ser `rule` ni `batch`: es un `noul`, que es la forma más simple.
+            NodeType::Batch => BTreeMap::from([("pregunta_1".to_string(), nodo_nuevo(NodeType::Noul))]),
+            _ => BTreeMap::new(),
+        },
+        route: match tipo {
+            NodeType::Batch => vec![RouteDef { when: "true".to_string(), to: String::new() }],
+            _ => Vec::new(),
+        },
+        else_branch: None,
+        out: BTreeMap::new(),
+    }
 }
 
 // crates/jevalon-edit/src/edicion.rs — al final del fichero
@@ -353,5 +471,106 @@ outputs:
         // Los errores del flujo entero no señalan a nadie.
         assert_eq!(nodo_de(&FlowError::UnknownStart("nadie".into())), None);
         assert_eq!(nodo_de(&FlowError::Yaml("basura".into())), None);
+    }
+
+    /// Un flujo con un nodo que nadie cita: ni un puerto, ni una regla `route`, ni una salida con
+    /// `$answer/...`. Es el único que se puede borrar y guardar, y lleva un comentario a propósito.
+    /// El nodo que se borra va **antes** en el fichero que el que se recablea: al revés, el desfase de
+    /// índices de `patch::aplicar` —los `cambios` y los `borrados` se aplican en dos pasadas, con las
+    /// medidas del texto viejo— rompe el texto y `guardar` se niega a escribirlo.
+    const SIN_CITAS: &str = r#"# tool.risk servido en local: el comentario que ha de sobrevivir
+defaults: { backend: kev, model: "kev-latest" }
+start: puerta
+nodes:
+  sobra:
+    type: noul
+    instructions: "¿Sobra algo?"
+    out: { "true": allow, "false": allow }
+  puerta:
+    type: rule
+    when: 'has(input.command)'
+    out: { "true": allow, "false": sobra }
+outputs:
+  allow: { outcome: ok }
+"#;
+
+    #[test]
+    fn un_nodo_nuevo_nace_sin_cablear_y_el_parser_lo_dice() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        let nombre = borrador.anadir(NodeType::Noul).unwrap();
+        assert_eq!(nombre, "nuevo-1");
+        assert!(!borrador.validez.ok, "un nodo sin cablear no vale, y eso es lo que se quiere saber");
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("nuevo-1"));
+        assert_eq!(borrador.validez.error.as_deref(), Some("nuevo-1 no cablea el puerto \"true\""));
+
+        // Se le cablean sus puertos y ya solo le falta que alguien lo alcance.
+        for puerto in ["true", "false"] {
+            borrador.cablear(&nombre, puerto, "allow").unwrap();
+        }
+        assert_eq!(borrador.validez.error.as_deref(), Some("el nodo nuevo-1 no es alcanzable desde start"));
+
+        // Un `batch` nace con una pregunta y una regla, vacías, para poder llenarlas desde el inspector.
+        let batch = borrador.anadir(NodeType::Batch).unwrap();
+        let d = &borrador.doc.def().nodes[&batch];
+        assert_eq!(d.questions.keys().collect::<Vec<_>>(), ["pregunta_1"]);
+        assert_eq!(d.route.len(), 1);
+        assert_eq!(d.route[0].when, "true");
+    }
+
+    #[test]
+    fn borrar_un_nodo_referenciado_se_rechaza_y_lista_los_puertos() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        let error = borrador.borrar("risks").unwrap_err();
+        assert_eq!(error, "no se puede borrar risks: lo referencian pipe_sh.false");
+
+        // `rm_root` es el `start`: tampoco se va sin más.
+        let error = borrador.borrar("rm_root").unwrap_err();
+        assert!(error.contains("start"), "{error}");
+
+        // Una salida no es un nodo, y sus referencias se listan igual.
+        let error = borrador.borrar("allow").unwrap_err();
+        assert!(error.contains("risks.else"), "{error}");
+    }
+
+    #[test]
+    fn cablear_exige_un_destino_que_exista_y_deja_el_borrador_valido() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        assert_eq!(borrador.destinos().len(), 9, "tres nodos y seis salidas");
+        assert!(borrador.cablear("rm_root", "true", "ninguno").is_err());
+
+        borrador.cablear("rm_root", "true", "allow").unwrap();
+        assert_eq!(borrador.doc.def().nodes["rm_root"].out["true"], "allow");
+        assert!(borrador.validez.ok, "{:?}", borrador.validez);
+    }
+
+    #[test]
+    fn borrar_un_nodo_sin_referencias_reescribe_solo_lo_tocado() {
+        let (_tmp, mut borrador) = borrador(SIN_CITAS, "sin-citas.yaml");
+        // Se recablea el puerto que lo referenciaba, y entonces sí se puede borrar.
+        borrador.cablear("puerta", "false", "allow").unwrap();
+        borrador.borrar("sobra").unwrap();
+        assert!(borrador.validez.ok, "{:?}", borrador.validez);
+        assert_eq!(borrador.guardar().unwrap(), 2, "el puerto recableado y el nodo borrado");
+
+        let texto = std::fs::read_to_string(borrador.doc.ruta()).unwrap();
+        let leido: jevalon_flow::FlowDef = serde_yaml::from_str(&texto).unwrap();
+        assert!(!leido.nodes.contains_key("sobra"), "el borrado se llevó su tramo: {texto}");
+        assert_eq!(leido.nodes["puerta"].out["false"], "allow", "y el puerto recableado quedó escrito");
+        assert!(texto.contains("# tool.risk servido en local"), "y los comentarios siguen: {texto}");
+    }
+
+    /// El límite que el plan no vio: `risks` no se puede borrar del flujo local ni recableando su
+    /// puerto, porque las salidas citan sus respuestas con `$answer/risks` y el parser lo denuncia.
+    /// Se deja escrito para que la trampa —un borrador que ya no se puede guardar— no se descubra
+    /// en producción. Cuando las salidas se puedan editar o podar, esta prueba cambiará.
+    #[test]
+    fn borrar_un_nodo_que_una_salida_cita_deja_el_borrador_sin_poder_guardarse() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        borrador.cablear("pipe_sh", "false", "allow").unwrap();
+        borrador.borrar("risks").unwrap();
+        assert!(!borrador.validez.ok, "las salidas siguen citando $answer/risks");
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("allow"), "la primera salida que lo cita");
+        assert!(borrador.validez.error.as_deref().unwrap().contains("$answer/risks"), "{:?}", borrador.validez);
+        assert!(borrador.guardar().is_err(), "y sin validez no se guarda (D5)");
     }
 }
