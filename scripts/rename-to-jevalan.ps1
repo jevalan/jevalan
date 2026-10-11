@@ -277,6 +277,18 @@ foreach ($f in $externos) {
 }
 Write-Host "reescritos: $($contenido.Count + $externos.Count) ficheros ($total sustituciones)" -ForegroundColor Green
 
+# Ficheros cuyo NOMBRE lleva el nombre del proyecto. El caso que obliga: las instantáneas de
+# insta se llaman como la ruta del módulo del test (`jevalon_tui__screens__…snap`), así que si
+# no se renombran, el test busca `jevalan_tui__…snap` y falla.
+foreach ($raiz in $Raices) {
+    foreach ($f in (Get-Hijos $raiz $raiz | Where-Object { $_.Name -like '*jevalon*' })) {
+        $nuevo = Convertir-Texto $f.Name
+        if ($nuevo -eq $f.Name) { continue }
+        Rename-Item -LiteralPath $f.FullName -NewName $nuevo
+        Write-Host "renombrado: $($f.FullName) -> $nuevo" -ForegroundColor Green
+    }
+}
+
 # De más profundo a menos: así ningún padre renombrado invalida la ruta de un hijo pendiente.
 foreach ($d in $dirs | Sort-Object { $_.FullName.Length } -Descending) {
     if (-not (Test-Path -LiteralPath $d.FullName)) { continue }   # ya se fue con su padre

@@ -9,6 +9,30 @@ identificadores libres.
 Este documento y [`scripts/rename-to-jevalan.ps1`](../scripts/rename-to-jevalan.ps1) son
 **artefactos de la transición**: bórralos cuando el rename aterrice.
 
+## Estado de la ejecución (2026-10-11)
+
+Hecho, en la rama `rename/jevalan`:
+
+| Paso | Resultado |
+|---|---|
+| Commit de punto de control | `WIP: retirada del arbol Go, migracion a manifest v2…` — 102 ficheros, 5.828 borrados (el árbol Go entero) |
+| Rename | 144 ficheros reescritos, 1.973 sustituciones, y los 9 directorios de crate renombrados |
+| Instantáneas de insta | hubo que renombrarlas aparte: se llaman como la ruta del módulo del test (`jevalon_tui__…snap`), así que sin eso los tests fallarían por el rename y no por el código |
+| Gate en vivo | verificado **después** del cambio: `/healthz` responde `ok` y `POST /v1/hub` resuelve `tool.risk` con `provider.id = jevalan-flow`. El namespace nuevo no rompe la resolución porque la clave del registro es el nombre del fichero (`tool.risk`), no el identificador global |
+| Carpeta raíz | **sin tocar**: `E:\workspace\personal\jevalon` sigue llamándose así |
+
+Dos avisos que salieron al ejecutarlo:
+
+- El veredicto del gate fue `ask` con `source: fail-mode` y motivo «el modelo local no respondió»:
+  **kev está caído**, y es preexistente, no efecto del rename. En modo sombra no bloquea nada.
+- `jevalan.com` ya está reservado, así que el namespace `dev.jevalan` deja de corresponder a un
+  dominio propio. Si importa, lo correcto sería `com.jevalan`; el namespace es una etiqueta, no
+  una URL, así que funcionalmente da igual.
+
+Queda pendiente: **proyectos hermanos y configs de hooks** (fases 2 y 2b) y la publicación
+(fase 3). Los enlaces de este documento a `crates/jevalon-*` quedaron obsoletos a propósito
+—el runbook es un artefacto de la transición y se borra al final—.
+
 ## Qué se renombra y qué no
 
 | Se renombra | No se toca |

@@ -32,3 +32,6 @@ config.local.yaml
 
 # Laboratorio
 /runs
+
+# Artefactos de insta: la salida de un test de instantanea que falla. No se commitean.
+*.snap.new
