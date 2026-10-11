@@ -1,5 +1,6 @@
 //! Borrador: las operaciones de edición sobre el `FlowDef` en curso y su validación con el parser real.
 
+use crate::daemon::Cliente;
 use crate::documento::Documento;
 use crate::inspector::Campo;
 use jevalon_flow::{Criteria, FlowError, NodeDef, NodeType, RouteDef, parse};
@@ -35,12 +36,23 @@ pub struct Borrador {
     /// juzgar los backends y lo dirá.
     backends: Vec<String>,
     backend_por_defecto: String,
+    /// Cliente del daemon; sin él, la validación es la del parser local.
+    cliente: Option<Cliente>,
     pub validez: Validez,
+    /// Aviso de la banda cuando el daemon no responde y se validó en local.
+    pub aviso_validacion: Option<String>,
 }
 
 impl Borrador {
     pub fn nuevo(doc: Documento) -> Self {
-        Self { doc, backends: Vec::new(), backend_por_defecto: String::new(), validez: Validez::valido() }
+        Self {
+            doc,
+            backends: Vec::new(),
+            backend_por_defecto: String::new(),
+            cliente: None,
+            validez: Validez::valido(),
+            aviso_validacion: None,
+        }
     }
 
     /// El catálogo de backends que el daemon declaró por el bus.
@@ -54,9 +66,37 @@ impl Borrador {
         self.doc.nombre()
     }
 
-    /// Revalida el borrador con el parser real (D6). El nodo culpable sale señalado.
+    /// El cliente del daemon: con él, el veredicto es el suyo; sin él, el del parser local.
+    pub fn con_daemon(&mut self, cliente: Option<Cliente>) {
+        self.cliente = cliente;
+    }
+
+    /// Revalida el borrador: el veredicto del daemon si responde, y si no el del parser local (D6).
     pub fn revisar(&mut self) {
-        self.validez = self.juzgar();
+        // Un documento ilegible no se le manda a nadie: ya se sabe que no vale.
+        if let Some(razon) = self.doc.solo_lectura() {
+            self.validez = Validez::invalido(format!("el YAML no se pudo leer: {razon}"), None);
+            return;
+        }
+        let yaml = self.doc.yaml();
+        let local = self.juzgar();
+        match self.cliente.as_ref().map(|c| c.validar(&self.nombre(), &yaml)) {
+            // El daemon es la autoridad: su mensaje manda. El nodo culpable lo sigue señalando el
+            // parser local, que es exactamente el que él usa.
+            Some(Ok(veredicto)) => {
+                self.aviso_validacion = None;
+                self.validez = match (veredicto.ok, veredicto.error) {
+                    (true, _) => Validez::valido(),
+                    (false, error) => Validez::invalido(error.unwrap_or_default(), local.nodo),
+                };
+            }
+            // El daemon no responde: se sigue con el parser local, y se avisa en la banda inferior.
+            Some(Err(aviso)) => {
+                self.aviso_validacion = Some(format!("{aviso}; validación local"));
+                self.validez = local;
+            }
+            None => self.validez = local,
+        }
     }
 
     /// El veredicto del parser real sobre el YAML en curso.
@@ -352,6 +392,7 @@ pub fn nodo_nuevo(tipo: NodeType) -> NodeDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::pruebas::{puerto_muerto, servidor};
     use std::path::PathBuf;
 
     const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
@@ -572,5 +613,39 @@ outputs:
         assert_eq!(borrador.validez.nodo.as_deref(), Some("allow"), "la primera salida que lo cita");
         assert!(borrador.validez.error.as_deref().unwrap().contains("$answer/risks"), "{:?}", borrador.validez);
         assert!(borrador.guardar().is_err(), "y sin validez no se guarda (D5)");
+    }
+
+    #[test]
+    fn con_daemon_manda_el_veredicto_del_daemon_y_el_nodo_lo_señala_el_parser() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        assert!(borrador.validez.ok);
+        assert!(borrador.aviso_validacion.is_none());
+
+        // Un daemon que dice que no, sobre un borrador que el parser local también rechaza.
+        borrador.campo("risks", &Campo::RouteWhen(1), "answers.risks.destructive >=").unwrap();
+        borrador
+            .con_daemon(Some(Cliente::nuevo(&servidor(r#"{"ok":false,"error":"lo dice el daemon"}"#), None).unwrap()));
+        borrador.revisar();
+        assert!(!borrador.validez.ok);
+        assert_eq!(borrador.validez.error.as_deref(), Some("lo dice el daemon"), "manda el daemon");
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("risks.route"), "y el nodo, el parser local");
+    }
+
+    #[test]
+    fn sin_daemon_la_validacion_cae_al_parser_local_y_lo_avisa() {
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        borrador.con_daemon(Some(Cliente::nuevo(&puerto_muerto(), None).unwrap()));
+        borrador.revisar();
+        assert!(borrador.validez.ok, "el parser local aprueba el flujo: {:?}", borrador.validez);
+        assert!(
+            borrador.aviso_validacion.as_deref().unwrap().contains("validación local"),
+            "{:?}",
+            borrador.aviso_validacion
+        );
+
+        // Y con el daemon caído, un error del flujo se sigue viendo.
+        borrador.campo("risks", &Campo::RouteWhen(1), "answers.risks.destructive >=").unwrap();
+        assert!(!borrador.validez.ok);
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("risks.route"));
     }
 }
