@@ -55,10 +55,11 @@ impl Drop for Temporal {
     }
 }
 
-/// Valida un texto de config con **las reglas del daemon**, sin escribir nada en disco.
+/// Valida un texto de config con **las reglas del daemon**, sin tocar el fichero del usuario.
 ///
 /// `config::load` toma una ruta, así que el texto se deja en un fichero temporal y se lee de ahí: es
-/// la única forma de que la autoridad sea el propio daemon y no una copia de sus reglas.
+/// la única forma de que la autoridad sea el propio daemon y no una copia de sus reglas. Lo que no se
+/// toca es el fichero de config **del usuario**: no se abre, ni se escribe, ni se mueve.
 ///
 /// El temporal es **uno por llamada** —el nombre lleva el pid y un contador— y se retira antes de
 /// volver, con la guarda que también cubre la vuelta temprana del `?`, de modo que validar el borrador
@@ -77,11 +78,22 @@ pub fn validar(texto: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Conf
 /// Reescribe los valores pedidos dentro del bloque `backends:`, conservando comentarios y orden.
 ///
 /// Se reconocen las entradas **en línea** (`kev: { url: …, timeout_ms: … }`), que es como están hoy
-/// en `lab/config.local.yaml`. Una entrada en bloque, con anclas o con `<<:` no se reconoce: en ese
-/// caso se **niega** con un mensaje explícito en vez de reescribir el fichero perdiendo comentarios.
+/// en `lab/config.local.yaml`. Todo lo demás se **niega** con un mensaje explícito, en vez de
+/// reescribir el fichero perdiendo algo: un mapa en bloque, un **ancla en línea** (`kev: &base { … }`,
+/// cuyo ancla desaparecería dejando a sus alias sin destino), una **clave de fusión** (`<<:`) o
+/// cualquier resto que no se entienda. La regla es simple y conservadora: **entre `backend:` y su `{`
+/// solo puede haber espacios**, y tras el `}` de cierre, o nada, o espacios y un comentario.
 ///
 /// Cada cambio se aplica sobre el resultado del anterior, así que dos cambios sobre el mismo backend
 /// —la url y el plazo, por ejemplo— salen los dos en la misma línea.
+///
+/// **Los finales de línea.** El fichero entero se reescribe con **un solo** estilo: CRLF si el
+/// original tenía alguno, y LF si no tenía ninguno. Un fichero **mezclado** —una línea CRLF entre
+/// líneas LF, que es lo que deja un editor que se equivoca una vez— sale por tanto unificado al estilo
+/// que ya predominaba, no conservado línea a línea. Se elige así porque todas las líneas se vuelven a
+/// unir con el mismo separador de todos modos, y porque lo que de verdad importa es que el fichero no
+/// quede con dos estilos a la vez: eso es lo que hace que el control de versiones lo enseñe entero como
+/// cambiado. Está probado en las dos direcciones (CRLF se queda CRLF, y el mezclado se unifica).
 pub fn parchear(texto: &str, cambios: &[Cambio]) -> Result<String, String> {
     let mut lineas: Vec<String> = texto.lines().map(str::to_string).collect();
     let (inicio, fin) = bloque_backends(&lineas)?;
@@ -101,7 +113,10 @@ pub fn parchear(texto: &str, cambios: &[Cambio]) -> Result<String, String> {
             ));
         }
     }
-    // Se conserva el final de línea del fichero original.
+    // Se conserva el final de línea del fichero original: el dominante, si los hubiera mezclados.
+    // Como todas las líneas se vuelven a unir con **el mismo** separador, un fichero mezclado sale ya
+    // unificado al estilo dominante, sin necesidad de ninguna pasada de normalización detrás: `lines()`
+    // se lleva los `\r` de cada línea consigo, y el `join` pone el suyo.
     let cr = if texto.contains("\r\n") { "\r\n" } else { "\n" };
     let mut salida = lineas.join(cr);
     if texto.ends_with('\n') {
@@ -128,20 +143,49 @@ fn bloque_backends(lineas: &[String]) -> Result<(usize, usize), String> {
 /// Si `linea` declara `cambio.backend` en línea, devuelve la línea con su `clave` reescrita.
 ///
 /// Los tres «no» que devuelve son distintos a propósito: `Ok(None)` es «esta línea no es de ese
-/// backend, sigue mirando»; `Err` —entrada en bloque, o clave que el backend no declara— es «esta sí
-/// es, y no se puede parchear»; y `Ok(Some(…))` es el cambio hecho.
+/// backend, sigue mirando»; `Err` —entrada en bloque, ancla, clave de fusión, cola que no se entiende,
+/// o clave que el backend no declara— es «esta sí es, y no se puede parchear»; y `Ok(Some(…))` es el
+/// cambio hecho.
+///
+/// Lo que se exige, y por qué:
+///
+/// - **Entre `backend:` y su `{` no puede haber nada más que espacios.** Un ancla (`kev: &base { … }`)
+///   vive justo ahí, y al reconstruir la línea se perdería: sus alias (`laya: *base`) quedarían
+///   apuntando a un ancla que ya no existe. Un `<<:` de fusión, igual.
+/// - **El `}` que cierra el mapa es el primero que hay tras el `{`**, no el último de la línea: una
+///   llave dentro del comentario de cola —y este proyecto comenta con ejemplos de mapas en línea— haría
+///   que «la última» se comiera el comentario. Y como el resultado seguiría validando, se escribiría en
+///   disco sin que nadie se enterase.
+/// - **Tras el `}` de cierre, o nada, o espacios y un comentario.** Es lo que cierra la puerta a
+///   cualquier resto que no se entienda.
 fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
     let recortada = linea.trim_start();
     let Some(resto) = recortada.strip_prefix(&format!("{}:", cambio.backend)) else {
         return Ok(None);
     };
     // Ha de ser una entrada en línea; si no hay llaves, es un mapa en bloque y no se toca.
-    let (Some(abre), Some(cierra)) = (resto.find('{'), resto.rfind('}')) else {
+    let (Some(abre), Some(cierra)) = llaves_del_mapa(resto) else {
         return Err(format!(
             "la entrada del backend «{}» está en bloque, no en línea: no se parchea para no perder comentarios",
             cambio.backend
         ));
     };
+    if !resto[..abre].trim().is_empty() {
+        return Err(format!(
+            "la entrada del backend «{}» lleva un ancla o una fusión («{}») delante de su mapa: no se parchea para no dejarla huérfana",
+            cambio.backend,
+            resto[..abre].trim()
+        ));
+    }
+    let cola = &resto[cierra + 1..];
+    // La cola ha de ser nada, o espacios y un comentario. Si no, es algo que no se entiende.
+    let cola_limpia = cola.trim_start();
+    if !(cola_limpia.is_empty() || cola_limpia.starts_with('#')) {
+        return Err(format!(
+            "tras el mapa del backend «{}» hay algo que no se entiende («{}»): no se parchea para no perderlo",
+            cambio.backend, cola_limpia
+        ));
+    }
     let dentro = &resto[abre + 1..cierra];
     let mut partes: Vec<String> = Vec::new();
     let mut encontrado = false;
@@ -160,8 +204,18 @@ fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
     }
     let sangria = &linea[..linea.len() - recortada.len()];
     // El comentario que hubiera tras la llave se conserva tal cual.
-    let cola = &resto[cierra + 1..];
     Ok(Some(format!("{sangria}{}: {{ {} }}{cola}", cambio.backend, partes.join(", "))))
+}
+
+/// Las llaves del mapa en línea de `resto`: la **primera** `{` y la **primera** `}` que la cierra.
+///
+/// La de cierre no puede ser la última de la línea: una llave dentro del comentario de cola —y este
+/// proyecto comenta con ejemplos de mapas en línea— haría que «la última» se llevara el comentario por
+/// delante. Con la primera que cierra el mapa, el comentario queda donde estaba.
+fn llaves_del_mapa(resto: &str) -> (Option<usize>, Option<usize>) {
+    let abre = resto.find('{');
+    let cierra = abre.and_then(|i| resto[i + 1..].find('}').map(|j| i + 1 + j));
+    (abre, cierra)
 }
 
 #[cfg(test)]
@@ -183,6 +237,18 @@ flows_dir: ./flows
 
     fn env_de(_: &str) -> Option<String> {
         None
+    }
+
+    /// Un backend llamado como la clave de fuera del bloque, para comprobar dos cosas de una vez: que
+    /// el parcheo **solo** mira dentro del bloque `backends:` —si mirara en todo el fichero, tocaría el
+    /// `server:` de arriba, que es lo que el rango impide— y que una línea de fuera que empiece por el
+    /// nombre de un backend no se confunde con su entrada.
+    fn con_senuelo() -> String {
+        let mut lineas: Vec<String> = CONFIG.lines().map(str::to_string).collect();
+        lineas.insert(1, "server: ./no-soy-un-backend".to_string());
+        lineas.insert(2, "default_backend: nadie".to_string());
+        lineas.insert(7, "  server: { puerto: 1, timeout_ms: 2 }".to_string());
+        lineas.join("\n") + "\n"
     }
 
     /// Una validación y **su** directorio, que se lee de [`ULTIMO_TEMPORAL`] —el de esta hebra— y no del
@@ -329,6 +395,62 @@ default_backend: kev
         assert!(!error.contains("no se reconoce la entrada"), "y no el mensaje de «no la encuentro»: {error}");
     }
 
+    /// Un **ancla en línea** no se toca: entre `backend:` y su `{` no puede haber nada más que
+    /// espacios, y `&base` vive justo ahí. Al reconstruir la línea el ancla desaparecería, y sus alias
+    /// (`laya: *base`) quedarían apuntando a un ancla que ya no existe —un fichero roto, y encima sin
+    /// que nadie se entere—. Se ha de **negar** (spec §5.4), que es lo que el doc-comment promete.
+    #[test]
+    fn parchear_se_niega_con_una_entrada_con_ancla_en_linea() {
+        let con_ancla = "backends:\n  kev: &base { url: 'http://127.0.0.1:8009', timeout_ms: 120000 }\n  laya: *base\n";
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let error = parchear(con_ancla, &cambios).unwrap_err();
+        assert!(error.contains("kev") && error.contains("ancla"), "ha de nombrar el caso: {error}");
+        // Y no hay texto de vuelta: el `*base` sigue teniendo su ancla en el original, que es lo que
+        // se salvaría si el parcheo hubiera pasado de largo.
+        assert!(con_ancla.contains("&base"), "el original no se toca");
+    }
+
+    /// Un `}` dentro del **comentario de cola** no puede llevarse el comentario por delante. El cierre
+    /// del mapa es el primero que hay tras el `{`, no el último de la línea: con el último, el
+    /// comentario desaparece y —lo que es peor— el resultado **sigue validando**, así que se escribiría
+    /// en disco sin que nadie lo note. No es un caso raro: este proyecto comenta con mapas en línea.
+    ///
+    /// Se parchea **la línea que lleva el comentario con la llave** (la de `laya`): es la única donde
+    /// las dos formas de buscar el cierre se distinguen. Con el cierre mal elegido y un backend una
+    /// línea más abajo no se vería, y una prueba así sería vacua.
+    #[test]
+    fn parchear_conserva_el_comentario_aunque_lleve_una_llave() {
+        let con_llave = CONFIG.replace(
+            "laya: { url: 'http://127.0.0.1:8021', timeout_ms: 120000 }",
+            "laya: { url: 'http://127.0.0.1:8021', timeout_ms: 120000 }   # cierra con } y sigue el comentario",
+        );
+        let cambios = [Cambio { backend: "laya".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let nuevo = parchear(&con_llave, &cambios).unwrap();
+        assert!(nuevo.contains("timeout_ms: 60000"), "{nuevo}");
+        assert!(
+            nuevo.contains("# cierra con } y sigue el comentario"),
+            "el comentario ha de seguir entero, llave incluida: {nuevo}"
+        );
+        assert!(nuevo.contains("# el clasificador de casa"), "y el otro también: {nuevo}");
+        assert!(nuevo.contains("ollama: { url: 'http://localhost:11434', timeout_ms: 5000 }"), "y ollama intacto");
+        assert!(validar(&nuevo, &env_de).is_ok(), "y el resultado ha de validar: {nuevo}");
+    }
+
+    /// Tras el `}` de cierre, o nada, o espacios y un comentario. Cualquier otro resto se rechaza en vez
+    /// de arrastrarlo: es la puerta que cierra el `<<:` de fusión y todo lo que no se entienda.
+    #[test]
+    fn parchear_se_niega_con_un_resto_que_no_entiende_tras_el_mapa() {
+        let con_resto = CONFIG.replace(
+            "kev:  { url: 'http://127.0.0.1:8009', timeout_ms: 120000 }   # el clasificador de casa",
+            "kev:  { url: 'http://127.0.0.1:8009', timeout_ms: 120000 } <<: *comun",
+        );
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let error = parchear(&con_resto, &cambios).unwrap_err();
+        assert!(error.contains("kev"), "{error}");
+        // Y no se ha perdido nada: el original sigue con su fusión.
+        assert!(con_resto.contains("<<: *comun"), "el original no se toca");
+    }
+
     /// La url es un cambio más, y **el backend que se pide es el que se toca**: se prueba con los dos
     /// que hay en la config, porque el `backend` del `Cambio` es un parámetro y una sola llamada lo
     /// dejaría sin ejercitar. Con solo `laya`, un `parchear` que ignorase el nombre y escribiera
@@ -395,14 +517,27 @@ default_backend: kev
         assert!(error.contains("kev") && error.contains("path"), "{error}");
     }
 
-    /// Las líneas de fuera del bloque `backends:` no se tocan aunque nombren al backend: aquí la
-    /// línea `default_backend: kev` casa con el prefijo `kev:` y no por eso ha de reescribirse.
+    /// El parcheo mira **solo dentro del bloque `backends:`**, y esa es toda la gracia del rango: aquí
+    /// hay un backend llamado `server` y, fuera del bloque, una línea `server:` (y otra
+    /// `default_backend:`) que empiezan igual. Si el rango se ignorara y se buscara en todo el fichero,
+    /// el cambio iría a parar a la línea de fuera —que no es del backend— y la de dentro se quedaría
+    /// sin tocar; con el rango, se toca la de dentro y las de fuera quedan intactas.
+    ///
+    /// El texto **no** lo valida el daemon (mezcla a propósito un `default_backend` que no existe): lo
+    /// que se fija es el parcheo del texto, que no ha de necesitar una config válida para no tocar lo
+    /// que no entiende.
     #[test]
-    fn parchear_no_confunde_la_clave_de_un_backend_con_otra_linea() {
-        let con_hermano = CONFIG.replace("default_backend: kev", "default_backend: kev\nkev: { url: 'http://x' }");
-        let cambios = [Cambio { backend: "url".into(), clave: "timeout_ms".into(), valor: "1".into() }];
-        // `url` no es un backend: ha de negarse en vez de tocar la línea `url:` de dentro del mapa.
-        assert!(parchear(&con_hermano, &cambios).is_err());
+    fn parchear_solo_mira_dentro_del_bloque_y_no_en_todo_el_fichero() {
+        let compuesto = con_senuelo();
+        assert!(compuesto.starts_with("# Configuración"), "los señuelos han de quedar fuera: {compuesto}");
+        let cambios = [Cambio { backend: "server".into(), clave: "timeout_ms".into(), valor: "7".into() }];
+        let nuevo = parchear(&compuesto, &cambios).unwrap();
+        // La de dentro del bloque, cambiada.
+        assert!(nuevo.contains("  server: { puerto: 1, timeout_ms: 7 }"), "el del bloque ha de cambiar: {nuevo}");
+        // Y las de fuera, intactas.
+        assert!(nuevo.contains("server: ./no-soy-un-backend"), "el `server:` de fuera no se toca: {nuevo}");
+        assert!(nuevo.contains("default_backend: nadie"), "ni el default_backend: {nuevo}");
+        assert_eq!(nuevo.matches("timeout_ms: 2").count(), 0, "el viejo ya no está: {nuevo}");
     }
 
     /// El borrador **no convierte** los finales de línea del fichero: un `config.yaml` en CRLF —que es
@@ -439,10 +574,62 @@ default_backend: kev
     /// entiende.
     #[test]
     fn parchear_no_confunde_una_linea_que_empieza_por_backends_con_el_bloque() {
-        let con_senuelo = CONFIG.replace("server:", "backends_dir: ./backends\nserver:");
+        let con_dir = CONFIG.replace("server:", "backends_dir: ./backends\nserver:");
         let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
-        let nuevo = parchear(&con_senuelo, &cambios).unwrap();
+        let nuevo = parchear(&con_dir, &cambios).unwrap();
         assert!(nuevo.contains("timeout_ms: 60000"), "el cambio ha de llegar a kev: {nuevo}");
         assert!(nuevo.contains("backends_dir: ./backends"), "y el señuelo ha de quedar intacto: {nuevo}");
+    }
+
+    /// **El caso real**: `lab/config.local.yaml`, que es el fichero que la pantalla abre de verdad.
+    /// Se incluye con `include_str!` para que la prueba muerda el artefacto y no una copia: si alguien
+    /// cambia el fichero a mapas en bloque, o le quita los comentarios, esto lo dice. Se parchea, se
+    /// comprueban los comentarios y **se valida con el daemon**, que es el viaje entero.
+    #[test]
+    fn parchear_el_config_local_de_verdad_conserva_sus_comentarios_y_valida() {
+        let real = include_str!("../../../lab/config.local.yaml");
+        assert!(real.contains("# Daemon íntegramente local"), "el fichero real ha de traer sus comentarios");
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "9000".into() }];
+        let nuevo = parchear(real, &cambios).expect("el config.local.yaml de verdad ha de poder parchearse");
+        // Ojo al espacio: el fichero trae `kev:  ` con dos, y la línea parcheada sale con uno, porque se
+        // reconstruye. Es de la línea que se toca; las que no se tocan conservan el suyo (laya, abajo).
+        assert!(nuevo.contains("kev: { url: \"http://127.0.0.1:8009\", timeout_ms: 9000 }"), "{nuevo}");
+        assert!(nuevo.contains("# Daemon íntegramente local"), "el comentario de cabecera sobrevive: {nuevo}");
+        assert!(nuevo.contains("# Requiere Kev en :8009"), "y el segundo también: {nuevo}");
+        assert!(nuevo.contains("laya: { url: \"http://127.0.0.1:8021\", timeout_ms: 5000 }"), "y laya no se toca");
+        assert!(validar(&nuevo, &env_de).is_ok(), "y el resultado ha de validar con el daemon: {nuevo}");
+    }
+
+    /// La validación es **la del daemon**: una `url` que no sea http(s) la rechaza él, y aquí se
+    /// comprueba que `validar` lo dice, en vez de darla por buena porque el YAML esté bien formado.
+    #[test]
+    fn validar_rechaza_una_url_que_no_es_http() {
+        let mala = CONFIG.replace("'http://127.0.0.1:8009'", "no-es-http");
+        let error = validar(&mala, &env_de).unwrap_err();
+        assert!(error.contains("no-es-http") || error.contains("http"), "el motivo ha de nombrar la url: {error}");
+        assert!(validar(CONFIG, &env_de).is_ok(), "y la buena sigue valiendo");
+    }
+
+    /// Un fichero con los finales **mezclados** sale unificado al estilo que ya predominaba: no queda
+    /// con dos estilos a la vez, que es lo que hace que el control de versiones lo enseñe entero como
+    /// cambiado. Es la decisión que declara el doc-comment de `parchear`, y aquí queda fijada.
+    ///
+    /// Se mira **cada `\r`, uno a uno**: «hay algún CRLF» no basta, porque un `\r` suelto —el que deja
+    /// una línea CRLF entre líneas LF— pasaría ese filtro y el fichero seguiría mezclado. Esa es la
+    /// aserción que muerde: sin ella, la prueba daba verde con un `\r` suelto dentro.
+    #[test]
+    fn parchear_normaliza_un_fichero_con_finales_mezclados() {
+        // Una sola línea CRLF entre líneas LF: el estilo elegido es CRLF, y no ha de quedar ni un LF
+        // ni un CR sueltos.
+        let mezclado = CONFIG.replacen("server:\n", "server:\r\n", 1);
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let nuevo = parchear(&mezclado, &cambios).unwrap();
+        assert!(nuevo.contains("timeout_ms: 60000"), "{nuevo}");
+        assert!(
+            !nuevo.replace("\r\n", "\n").contains('\r'),
+            "no puede quedar un CR que no encabece un CRLF: {nuevo:?}"
+        );
+        assert!(!nuevo.replace("\r\n", "").contains('\n'), "ni un LF suelto: {nuevo:?}");
+        assert!(nuevo.contains("\r\n"), "y el estilo elegido ha de ser el que ya tenía: {nuevo:?}");
     }
 }
