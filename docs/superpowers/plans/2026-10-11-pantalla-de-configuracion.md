@@ -17,7 +17,7 @@
 - **Nada de `deny_unknown_fields`**: la config del daemon y sus backends lo llevan. No se le añaden campos: el registro vive en su propio fichero (`servers.yaml`).
 - **Edición del texto, no reserialización**: `serde_yaml` no conserva comentarios y `lab/config.local.yaml` está comentado. El borrador parchea el texto.
 - **El registro no guarda secretos**: ni claves ni valores de `api_key_env`.
-- **Calidad por tarea**: `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings` y `cargo test -p <crate>` en verde antes de commitear.
+- **Calidad por tarea**: `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo test -p <crate>` **y `cargo doc -p <crate> --no-deps`** en verde antes de commitear. La cuarta no es adorno: `clippy --all-targets` no mira la documentación, y en la tarea 1 un enlace intra-doc a un elemento privado solo lo delató `cargo doc`.
 - **Compilación**: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalon-servers-target"` (el `target/` del repo y `G:` dan problemas de permisos; véase `AGENTS.md` §2).
 - **El árbol está a medio migrar a manifest v2** (`AGENTS.md` §8): `cargo test --workspace` **no** pasa por causas ajenas. La puerta de cada tarea es **su** crate, no el workspace.
 
@@ -155,7 +155,8 @@ servers:
         let sin_puerto = tmp.put("a.yaml", "servers: { kev: { command: x, cwd: 'C:\\', ready_ms: 1, log: l } }\n");
         assert!(leer(&sin_puerto).unwrap_err().contains("port"), "{}", leer(&sin_puerto).unwrap_err());
         // Puerto cero o fuera de rango.
-        let puerto_malo = tmp.put("b.yaml", "servers: { kev: { port: 0, command: x, cwd: 'C:\\', ready_ms: 1, log: l } }\n");
+        let yaml = "servers: { kev: { port: 0, command: x, cwd: 'C:\\', ready_ms: 1, log: l } }\n";
+        let puerto_malo = tmp.put("b.yaml", yaml);
         assert!(leer(&puerto_malo).is_err());
         // Sin `command` no hay nada que arrancar.
         let sin_orden = tmp.put("c.yaml", "servers: { kev: { port: 8009, cwd: 'C:\\', ready_ms: 1, log: l } }\n");
@@ -183,7 +184,7 @@ servers:
 **Declara antes el módulo** (`pub mod registro;` en `lib.rs`), y corre:
 
 Run: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalon-servers-target"; cargo test -p jevalon-servers`
-Expected: FAIL de compilación, con **17 errores** del estilo `error[E0433]: failed to resolve: use of undeclared crate or module 'registro'` no —el módulo ya está declarado— sino `cannot find function 'leer'`, `cannot find type 'Servidor'`, `cannot find function 'dir_pids'` y `cannot find function 'ruta_por_defecto'`, porque el módulo está vacío.
+Expected: FAIL de compilación con **17 errores**. No esperes `error[E0433]` sobre el módulo —ya está declarado—: lo que falta es su contenido, así que saldrán `cannot find function 'leer'`, `cannot find type 'Servidor'`, `cannot find function 'dir_pids'` y `cannot find function 'ruta_por_defecto'`.
 
 **Trampa, y es la razón de declarar el módulo primero**: un `.rs` que ningún módulo declara **no da error**. Rust lo ignora, la suite dice `test result: ok. 0 passed; 0 failed` y **devuelve 0** — un verde falso que hace creer que los tests corrieron. Comprobado. Si al correr esto ves `0 passed`, no has visto el rojo: revisa que `lib.rs` declare el módulo.
 
@@ -318,6 +319,22 @@ git commit -m "feat(servers): el crate y el registro de servidores locales"
 ---
 
 ### Task 2: La sonda de puerto y el estado de un servidor
+
+> **NOTA (2026-10-11, tras ejecutar y revisar la tarea 2).** El código de esta tarea **ya está en el
+> árbol** y difiere del bloque de abajo en dos cosas que su revisión obligó, así que **no copies el
+> `estado` que sigue: léelo del fichero** (`crates/jevalon-servers/src/proceso.rs`).
+>
+> 1. **`estado` es una función pura: lee y no escribe.** No borra el `.pid` caduco. Dos llamadas
+>    seguidas dan lo mismo, que es lo que permite a `arrancar` y a la pantalla decidir con un solo
+>    resultado. **La limpieza del `.pid` se muda a la tarea 3** (`parar`, y `arrancar` al
+>    sobrescribirlo).
+> 2. **`Listo` exige `.pid` nuestro y vivo.** Un puerto que contesta sin `.pid` nuestro es
+>    `PuertoAjeno` **con el pid de quien lo ocupa**, que la tarea 2 averigua con `proceso_de_puerto`
+>    (`netstat -ano -p TCP`). La spec §7 manda informar del ajeno, por encima del comentario de este
+>    plan que justificaba lo contrario.
+>
+> Consecuencia para la tarea 3: `arrancar` no puede tratar «el puerto contesta» como «ya está
+> arrancado» sin mirar de quién es, y es suya la responsabilidad de retirar un `.pid` caduco.
 
 **Files:**
 - Create: `crates/jevalon-servers/src/proceso.rs`
@@ -742,16 +759,35 @@ pub fn parar(s: &Servidor) -> Result<bool, String> {
         return Ok(false);
     };
     if !pid_vivo(pid) {
+        // Caduco: se retira aquí, porque `estado` es puro y no escribe (tarea 2). Y si el puerto lo
+        // ocupa otro, se dice: es más útil que un «ok» sobre un fichero que ya no vale.
+        ajeno_si_contesta(s)?;
         borrar_pid(&s.nombre);
         return Ok(false);
     }
-    // Un `.pid` que no es nuestro y un puerto que contesta: el puerto manda, y no se mata a ciegas.
-    if puerto_contesta(s.port) && pid != pid_de(&s.nombre).unwrap_or(pid) {
-        return Err(format!("el puerto {} lo ocupa un proceso ajeno: no se toca", s.port));
-    }
+    // Vivo, pero puede que el puerto no sea suyo (o que el sistema le haya reasignado el pid): el
+    // `.pid` es justo lo que está en duda, así que se pregunta **quién escucha de verdad**.
+    ajeno_si_contesta(s)?;
     matar(pid)?;
     borrar_pid(&s.nombre);
     Ok(true)
+}
+
+/// Si el puerto lo ocupa un proceso que **no** es el nuestro, lo dice y no deja seguir.
+///
+/// Se pregunta a `proceso_de_puerto` —quien escucha de verdad— y no al `.pid`, que es lo que está en
+/// duda. Un guardián que comparase `pid` con `pid_de(...).unwrap_or(pid)` no podría ser nunca
+/// verdadero: cuando no hay `.pid` devolvería el mismo `pid`. Ese fue un defecto de este plan.
+fn ajeno_si_contesta(s: &Servidor) -> Result<(), String> {
+    if !puerto_contesta(s.port) {
+        return Ok(());
+    }
+    let nuestro = pid_de(&s.nombre);
+    let dueno = proceso_de_puerto(s.port);
+    if dueno.is_some() && dueno != nuestro {
+        return Err(format!("el puerto {} lo ocupa un proceso ajeno: no se toca", s.port));
+    }
+    Ok(())
 }
 
 /// Mata un proceso por su pid, con `taskkill` en Windows y `kill` en el resto.
@@ -780,9 +816,13 @@ pub fn cola_log(s: &Servidor, lineas: usize) -> Vec<String> {
 
 ```rust
 pub use proceso::{
-    Estado, arrancar, borrar_pid, cola_log, escribir_pid, esperar, estado, parar, pid_de, pid_vivo, puerto_contesta,
+    Estado, arrancar, borrar_pid, cola_log, escribir_pid, esperar, estado, parar, pid_de, pid_vivo,
+    proceso_de_puerto, puerto_contesta,
 };
 ```
+
+`proceso_de_puerto` lo añadió la tarea 2 al arreglar su revisión: sin él, `ajeno_si_contesta` no tiene
+con qué saber quién escucha.
 
 - [ ] **Step 5: Run tests to verify they pass**
 
@@ -1290,6 +1330,19 @@ pub fn status(servers: &Option<std::path::PathBuf>) -> Result<String, String> {
 }
 ```
 
+**Y `status` limpia el `.pid` caduco que encuentra**, que es lo que pide la spec §7 («`status` lo detecta
+y lo limpia»). `estado` es una función pura y no escribe (tarea 2), así que la limpieza es de quien
+mira: aquí, al informar.
+
+```rust
+// crates/jevalon/src/servers.rs — en `lineas`, o justo después de calcular cada estado
+// Un `.pid` que apunta a un proceso muerto no sirve para nada y confunde al siguiente `arrancar`:
+// se retira al informarlo. Solo el caduco: el de un proceso vivo se respeta.
+if matches!(estado, Estado::Caido) {
+    jevalon_servers::borrar_pid(nombre);
+}
+```
+
 - [ ] **Step 4: Wire the subcommand in `main.rs`**
 
 ```rust
@@ -1360,7 +1413,10 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
                 Ok(r) => r,
                 Err(c) => return c,
             };
-            let Some(s) = reg.servers.get(&nombre) else { return fallo(&format!("no hay servidor «{nombre}» en el registro")) };
+            let Some(s) = reg.servers.get(&nombre)
+            else {
+                return fallo(&format!("no hay servidor «{nombre}» en el registro"));
+            };
             if let Err(e) = jevalon_servers::arrancar(s) {
                 return fallo(&e);
             }
@@ -1385,7 +1441,10 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
                 Ok(r) => r,
                 Err(c) => return c,
             };
-            let Some(s) = reg.servers.get(&nombre) else { return fallo(&format!("no hay servidor «{nombre}» en el registro")) };
+            let Some(s) = reg.servers.get(&nombre)
+            else {
+                return fallo(&format!("no hay servidor «{nombre}» en el registro"));
+            };
             match jevalon_servers::parar(s) {
                 Ok(true) => {
                     println!("{nombre}: parado");
@@ -1925,7 +1984,10 @@ Y la cabecera de la TUI (dashboard) muestra `daemon: <addr> (pid <pid>, config <
             config: Some(std::path::PathBuf::from("lab/config.local.yaml")),
         });
         let texto = crate::screens::config::rotulo_daemon(&ctx);
-        assert!(texto.contains("127.0.0.1:8080") && texto.contains("4321") && texto.contains("config.local.yaml"), "{texto}");
+        assert!(
+            texto.contains("127.0.0.1:8080") && texto.contains("4321") && texto.contains("config.local.yaml"),
+            "{texto}"
+        );
         // Y sin config, ha de decir que son los valores por defecto, no callarse.
         ctx.daemon = Some(jevalon_daemon::discovery::DaemonInfo {
             addr: "127.0.0.1:8080".into(),
@@ -1968,7 +2030,51 @@ ctx.daemon = jevalon_daemon::discovery::read_info();
 Run: `cargo test -p jevalon-tui && cargo test -p jevalon`
 Expected: PASS — los cuatro de `config` y los cinco de la TUI, y `jevalon` entero. **Cuidado**: si la TUI tenía *snapshots* de `insta` del dashboard y la cabecera cambia, hay que revisarlos con `cargo insta review` y aceptar solo lo que diga la verdad nueva.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 7: Recordar el fichero de config elegido (spec §5.4)**
+
+La spec exige que el fichero de config de la pantalla **se recuerde entre arranques, en el propio `servers.yaml` bajo `config:`**. Sin este paso, `Registro::escribir` no lo llama nadie y la elección se pierde al cerrar.
+
+```rust
+// crates/jevalon-tui/src/screens/config.rs — en `ConfigScreen`
+    /// Fija el fichero de config que edita la pantalla y lo recuerda en el registro: la elección
+    /// ha de sobrevivir al cierre (spec §5.4).
+    pub fn elegir_config(&mut self, ruta: PathBuf) -> Result<(), String> {
+        self.reg.config = Some(ruta);
+        // Se relee el texto del fichero nuevo: el anterior ya no es la fuente de verdad.
+        self.texto = std::fs::read_to_string(self.reg.config.as_ref().unwrap()).unwrap_or_default();
+        self.cambios.clear();
+        jevalon_servers::escribir(&self.ruta, &self.reg)
+    }
+```
+
+```rust
+// crates/jevalon-tui/src/screens/config.rs — dentro de `mod tests`
+    #[test]
+    fn la_config_elegida_se_recuerda_en_el_registro() {
+        let dir = std::env::temp_dir().join(format!("jevalon-config-screen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registro = dir.join("servers.yaml");
+        let config = dir.join("local.yaml");
+        let yaml = "server: { addr: '127.0.0.1:8080' }\n\
+                    backends: { kev: { url: 'http://127.0.0.1:8009' } }\n\
+                    default_backend: kev\n";
+        std::fs::write(&config, yaml).unwrap();
+        std::fs::write(&registro, "servers: {}\n").unwrap();
+
+        let mut p = ConfigScreen::nuevo(registro.clone()).unwrap();
+        p.elegir_config(config.clone()).unwrap();
+        // Y lo que importa: sobrevive a volver a leer el registro, que es lo que pasa al reabrir.
+        let releido = jevalon_servers::leer(&registro).unwrap();
+        assert_eq!(releido.config.as_deref(), Some(config.as_path()));
+        assert!(p.texto.contains("default_backend"), "y el texto es el del fichero nuevo");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+```
+
+Y la tecla que lo elige: `t` (de «toma este fichero») pide la ruta por la banda inferior, con el mismo patrón de edición que el inspector.
+
+- [ ] **Step 8: Commit**
 
 ```bash
 cargo fmt --all && cargo clippy -p jevalon-tui -p jevalon --all-targets -- -D warnings
@@ -2127,7 +2233,8 @@ pub fn orden_de_relanzado(info: &jevalon_daemon::discovery::DaemonInfo, config: 
     let ejecutable = info
         .pid
         .and_then(imagen_de)
-        .unwrap_or_else(|| std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "jevalon".into()));
+        .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "jevalon".into());
     format!("{} serve --config {}", ejecutable, config.display())
 }
 
@@ -2214,7 +2321,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
                 Ok(()) => {
                     println!("daemon relanzado con {}", cfg.display());
                     // Si lo había lanzado la tarea programada, el relanzado queda fuera de ella: se dice.
-                    println!("aviso: si lo lanzó la tarea programada «jevalon-daemon», el relanzado ya no está bajo ella.");
+                    println!("aviso: si lo lanzó la tarea «jevalon-daemon», ya no está bajo ella.");
                     std::process::ExitCode::SUCCESS
                 }
                 Err(e) => fallo(&e),
