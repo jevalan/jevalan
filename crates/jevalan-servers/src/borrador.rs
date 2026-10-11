@@ -151,11 +151,14 @@ fn bloque_backends(lineas: &[String]) -> Result<(usize, usize), String> {
 ///
 /// - **Entre `backend:` y su `{` no puede haber nada más que espacios.** Un ancla (`kev: &base { … }`)
 ///   vive justo ahí, y al reconstruir la línea se perdería: sus alias (`laya: *base`) quedarían
-///   apuntando a un ancla que ya no existe. Un `<<:` de fusión, igual.
-/// - **El `}` que cierra el mapa es el primero que hay tras el `{`**, no el último de la línea: una
-///   llave dentro del comentario de cola —y este proyecto comenta con ejemplos de mapas en línea— haría
-///   que «la última» se comiera el comentario. Y como el resultado seguiría validando, se escribiría en
-///   disco sin que nadie se enterase.
+///   apuntando a un ancla que ya no existe. Delante del mapa, una clave de fusión (`kev: <<: { … }`)
+///   se niega por el mismo motivo. **Dentro** del mapa, en cambio, un `<<:` u otra clave se conserva
+///   tal cual: es un valor más, se copia sin tocarlo, y negarse por él sería inventarse un problema.
+/// - **El `}` que cierra el mapa es el primero que hay tras el `{`, y no cuenta el que esté dentro de
+///   comillas**, ni el de un comentario de cola —y este proyecto comenta con ejemplos de mapas en
+///   línea—: con la última llave de la línea, el comentario desaparecería, y como el resultado seguiría
+///   validando se escribiría en disco sin que nadie se enterase. Con la primera de fuera de comillas,
+///   el comentario y los valores con llaves quedan donde estaban.
 /// - **Tras el `}` de cierre, o nada, o espacios y un comentario.** Es lo que cierra la puerta a
 ///   cualquier resto que no se entienda.
 fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
@@ -163,18 +166,25 @@ fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
     let Some(resto) = recortada.strip_prefix(&format!("{}:", cambio.backend)) else {
         return Ok(None);
     };
-    // Ha de ser una entrada en línea; si no hay llaves, es un mapa en bloque y no se toca.
+    // Ha de ser una entrada con su mapa en línea; si no hay llaves, no hay mapa que reescribir: puede
+    // ser un mapa en bloque, un alias (`laya: *base`) o algo que no se reconoce. Se niega sin decir
+    // cuál —el texto no basta para distinguirlos sin un parser de YAML— y se enseña lo que hay.
     let (Some(abre), Some(cierra)) = llaves_del_mapa(resto) else {
         return Err(format!(
-            "la entrada del backend «{}» está en bloque, no en línea: no se parchea para no perder comentarios",
-            cambio.backend
+            "la entrada del backend «{}» no declara su mapa en línea (¿un bloque, un alias?): «{}» no se parchea, para no perder lo que hubiera",
+            cambio.backend,
+            resto.trim()
         ));
     };
-    if !resto[..abre].trim().is_empty() {
+    let delante = resto[..abre].trim();
+    if !delante.is_empty() {
+        // Lo que va delante del mapa es un ancla (`&base`) o una clave de fusión (`<<`); en los dos
+        // casos, reconstruir la línea lo borraría: el ancla dejaría huérfanos a sus alias, y la fusión
+        // perdería lo que aporta. Se nombra el caso para que el mensaje sirva de algo.
+        let caso = if delante.starts_with('&') { "un ancla" } else { "una clave de fusión" };
         return Err(format!(
-            "la entrada del backend «{}» lleva un ancla o una fusión («{}») delante de su mapa: no se parchea para no dejarla huérfana",
-            cambio.backend,
-            resto[..abre].trim()
+            "la entrada del backend «{}» lleva {caso} («{delante}») delante de su mapa: no se parchea para no dejarlo huérfano",
+            cambio.backend
         ));
     }
     let cola = &resto[cierra + 1..];
@@ -187,6 +197,15 @@ fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
         ));
     }
     let dentro = &resto[abre + 1..cierra];
+    // Si dentro del mapa hay un `{` fuera de comillas, lo que se ha tomado por cierre no lo es: sería
+    // una entrada anidada, que este parcheo por líneas no sabe reescribir. Se niega en vez de escribir
+    // una línea a medias.
+    if dentro.contains('{') {
+        return Err(format!(
+            "el mapa del backend «{}» lleva otro mapa dentro: no se parchea, que este borrador solo reconoce valores sueltos",
+            cambio.backend
+        ));
+    }
     let mut partes: Vec<String> = Vec::new();
     let mut encontrado = false;
     for trozo in dentro.split(',') {
@@ -212,10 +231,33 @@ fn reescribir(linea: &str, cambio: &Cambio) -> Result<Option<String>, String> {
 /// La de cierre no puede ser la última de la línea: una llave dentro del comentario de cola —y este
 /// proyecto comenta con ejemplos de mapas en línea— haría que «la última» se llevara el comentario por
 /// delante. Con la primera que cierra el mapa, el comentario queda donde estaba.
+///
+/// No cuentan ni la llave que esté **dentro de unas comillas** —`{ url: '…/a}b' }` es un valor con una
+/// llave, no el final del mapa— ni nada de lo que haya **tras un `#`**, que ya es comentario: un
+/// comentario que diga «cierra con }» no cierra nada, y si la única llave estuviera ahí el mapa se
+/// queda sin cierre y `parchear` se niega, que es lo correcto. Se sigue el entrecomillado a mano, que
+/// es lo que basta para un mapa en una línea.
 fn llaves_del_mapa(resto: &str) -> (Option<usize>, Option<usize>) {
-    let abre = resto.find('{');
-    let cierra = abre.and_then(|i| resto[i + 1..].find('}').map(|j| i + 1 + j));
-    (abre, cierra)
+    let Some(abre) = resto.find('{') else {
+        return (None, None);
+    };
+    let mut comilla: Option<char> = None;
+    for (desplazamiento, c) in resto[abre + 1..].char_indices() {
+        match comilla {
+            Some(abierta) => {
+                if c == abierta {
+                    comilla = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => comilla = Some(c),
+                '#' => return (Some(abre), None),
+                '}' => return (Some(abre), Some(abre + 1 + desplazamiento)),
+                _ => {}
+            },
+        }
+    }
+    (Some(abre), None)
 }
 
 #[cfg(test)]
@@ -581,16 +623,38 @@ default_backend: kev
         assert!(nuevo.contains("backends_dir: ./backends"), "y el señuelo ha de quedar intacto: {nuevo}");
     }
 
+    /// Ruta del `lab/config.local.yaml` de verdad, o `None` si no está.
+    ///
+    /// Se resuelve desde `CARGO_MANIFEST_DIR` y **se lee en tiempo de ejecución**, no con `include_str!`:
+    /// ese fichero está en `.gitignore` y **no viaja con el repositorio**, así que un `include_str!`
+    /// haría que un clon limpio **no compilara** —ni las pruebas ni `clippy --all-targets`—. Aquí, si
+    /// falta, la prueba lo dice y se salta: en una máquina con el fichero muerde el artefacto real, y en
+    /// un clon limpio las demás puertas siguen en pie.
+    fn config_local_de_verdad() -> Option<String> {
+        let ruta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lab/config.local.yaml");
+        match std::fs::read_to_string(&ruta) {
+            Ok(texto) => Some(texto),
+            Err(e) => {
+                eprintln!(
+                    "AVISO: se salta la prueba del fichero real: no se puede leer {} ({e}). Ese fichero está en .gitignore y no viaja con el repositorio, así que su ausencia en un clon limpio es lo esperado.",
+                    ruta.display()
+                );
+                None
+            }
+        }
+    }
+
     /// **El caso real**: `lab/config.local.yaml`, que es el fichero que la pantalla abre de verdad.
-    /// Se incluye con `include_str!` para que la prueba muerda el artefacto y no una copia: si alguien
-    /// cambia el fichero a mapas en bloque, o le quita los comentarios, esto lo dice. Se parchea, se
-    /// comprueban los comentarios y **se valida con el daemon**, que es el viaje entero.
+    /// Se lee el artefacto y no una copia —si alguien lo cambia a mapas en bloque, o le quita los
+    /// comentarios, esto lo dice—, se parchea, se comprueban los comentarios y **se valida con el
+    /// daemon**, que es el viaje entero. Si el fichero no está (clon limpio: está ignorado por git), la
+    /// prueba se salta diciéndolo, en vez de impedir que el crate compile.
     #[test]
     fn parchear_el_config_local_de_verdad_conserva_sus_comentarios_y_valida() {
-        let real = include_str!("../../../lab/config.local.yaml");
+        let Some(real) = config_local_de_verdad() else { return };
         assert!(real.contains("# Daemon íntegramente local"), "el fichero real ha de traer sus comentarios");
         let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "9000".into() }];
-        let nuevo = parchear(real, &cambios).expect("el config.local.yaml de verdad ha de poder parchearse");
+        let nuevo = parchear(&real, &cambios).expect("el config.local.yaml de verdad ha de poder parchearse");
         // Ojo al espacio: el fichero trae `kev:  ` con dos, y la línea parcheada sale con uno, porque se
         // reconstruye. Es de la línea que se toca; las que no se tocan conservan el suyo (laya, abajo).
         assert!(nuevo.contains("kev: { url: \"http://127.0.0.1:8009\", timeout_ms: 9000 }"), "{nuevo}");
@@ -631,5 +695,94 @@ default_backend: kev
         );
         assert!(!nuevo.replace("\r\n", "").contains('\n'), "ni un LF suelto: {nuevo:?}");
         assert!(nuevo.contains("\r\n"), "y el estilo elegido ha de ser el que ya tenía: {nuevo:?}");
+    }
+
+    // --- Ronda de arreglo 2 ---
+
+    /// Una `}` **dentro de un valor entrecomillado** no es el final del mapa. Tomarla por el cierre hace
+    /// que el resto del valor se lea como «algo que no se entiende» y que una entrada perfectamente en
+    /// línea se rechace: una negativa falsa, que impide guardar algo bueno. Se prueba el valor, y una
+    /// llave justo al final del valor, que es el borde.
+    #[test]
+    fn parchear_acepta_una_llave_dentro_de_un_valor_entrecomillado() {
+        let con_llave_en_valor = CONFIG.replace("'http://127.0.0.1:8009'", "'http://127.0.0.1:8009/a}b'");
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let nuevo = parchear(&con_llave_en_valor, &cambios).unwrap();
+        assert!(nuevo.contains("timeout_ms: 60000"), "el cambio ha de hacerse: {nuevo}");
+        assert!(nuevo.contains("'http://127.0.0.1:8009/a}b'"), "y el valor con su llave ha de quedar igual: {nuevo}");
+        assert!(nuevo.contains("# el clasificador de casa"), "y el comentario sobrevivir: {nuevo}");
+        // La llave al final del valor: la primera `}` de fuera de comillas sigue siendo la del mapa.
+        let al_final = CONFIG.replace("'http://127.0.0.1:8009'", "'http://127.0.0.1:8009/a}'");
+        let nuevo = parchear(&al_final, &cambios).unwrap();
+        assert!(nuevo.contains("timeout_ms: 60000"), "{nuevo}");
+        assert!(nuevo.contains("'http://127.0.0.1:8009/a}'"), "{nuevo}");
+    }
+
+    /// La ayuda que decide dónde acaba el mapa, con sus cuatro casos: una llave en un valor, una llave
+    /// en el comentario de cola (que no ha de contar como cierre), y las comillas de los dos estilos.
+    #[test]
+    fn las_llaves_del_mapa_no_cuentan_las_que_van_dentro_de_comillas() {
+        // Sin llaves de más: el cierre es el de verdad, y la cola empieza donde debe.
+        let simple = "{ url: 'x', timeout_ms: 1 }   # fin";
+        let (abre, cierra) = llaves_del_mapa(simple);
+        assert_eq!((abre, cierra), (Some(0), Some(simple.find('}').unwrap())));
+        // Una llave en el valor entrecomillado: el cierre sigue siendo el de fuera.
+        let en_valor = "{ url: 'a}b', timeout_ms: 1 }   # fin";
+        let (_, cierra) = llaves_del_mapa(en_valor);
+        let cierre_esperado = en_valor.rfind('}').unwrap();
+        assert_eq!(cierra, Some(cierre_esperado), "el de fuera, no el de dentro de las comillas");
+        assert!(en_valor[cierre_esperado + 1..].trim_start().starts_with('#'), "y la cola es el comentario");
+        // Comillas dobles, el otro estilo que aparece en el fichero real.
+        let dobles = "{ url: \"a}b\", timeout_ms: 1 }";
+        assert_eq!(llaves_del_mapa(dobles).1, Some(dobles.rfind('}').unwrap()));
+        // Y el comentario no aporta cierre: si la llave estuviera solo en el comentario, el mapa se
+        // queda sin cerrar y esto ha de decirlo —así `parchear` se niega en vez de comerse el comentario,
+        // y no se lía con el apóstrofo del propio comentario—.
+        assert_eq!(llaves_del_mapa("{ url: 'x'   # cierra con }").1, None);
+    }
+
+    /// Un mapa **dentro** del mapa no se sabe reescribir: se niega, en vez de escribir una línea a
+    /// medias con lo que se creyera el cierre.
+    #[test]
+    fn parchear_se_niega_con_un_mapa_anidado_dentro_del_mapa() {
+        let anidado = CONFIG.replace("'http://127.0.0.1:8009'", "{ interno: 1 }");
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let error = parchear(&anidado, &cambios).unwrap_err();
+        assert!(error.contains("kev") && error.contains("mapa"), "ha de nombrar el caso: {error}");
+        assert!(anidado.contains("{ interno: 1 }"), "y el original no se toca");
+    }
+
+    /// Un **alias** (`laya: *base`) no declara un mapa en línea y no se parchea, pero el motivo ha de
+    /// nombrar lo que hay: decir «está en bloque» de un alias manda a mirar donde no es.
+    #[test]
+    fn parchear_se_niega_con_un_alias_y_lo_dice() {
+        let con_alias = CONFIG.replace("laya: { url: 'http://127.0.0.1:8021', timeout_ms: 120000 }", "laya: *base");
+        let cambios = [Cambio { backend: "laya".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let error = parchear(&con_alias, &cambios).unwrap_err();
+        assert!(error.contains("laya"), "ha de decir de qué entrada habla: {error}");
+        assert!(error.contains("*base"), "y ha de enseñar lo que se ha encontrado: {error}");
+        assert!(error.contains("alias"), "nombrando el caso, no «en bloque»: {error}");
+    }
+
+    /// Una **clave de fusión delante** del mapa sí se niega —reconstruir la línea la borraría—, mientras
+    /// que **dentro** del mapa se conserva tal cual, porque es un valor más. Las dos mitades, para que
+    /// el doc-comment no diga más de lo que el código hace.
+    #[test]
+    fn parchear_distingue_una_fusion_delante_del_mapa_de_una_dentro() {
+        let delante = CONFIG.replace(
+            "kev:  { url: 'http://127.0.0.1:8009', timeout_ms: 120000 }",
+            "kev:  <<: { url: 'http://127.0.0.1:8009', timeout_ms: 120000 }",
+        );
+        let cambios = [Cambio { backend: "kev".into(), clave: "timeout_ms".into(), valor: "60000".into() }];
+        let error = parchear(&delante, &cambios).unwrap_err();
+        assert!(error.contains("fusión"), "ha de nombrar la fusión: {error}");
+
+        let dentro = CONFIG.replace(
+            "kev:  { url: 'http://127.0.0.1:8009', timeout_ms: 120000 }",
+            "kev:  { url: 'http://127.0.0.1:8009', timeout_ms: 120000, <<: *comun }",
+        );
+        let nuevo = parchear(&dentro, &cambios).expect("una fusión dentro es un valor más, y no se rechaza");
+        assert!(nuevo.contains("timeout_ms: 60000"), "{nuevo}");
+        assert!(nuevo.contains("<<: *comun"), "y la fusión se conserva tal cual: {nuevo}");
     }
 }
