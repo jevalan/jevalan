@@ -466,7 +466,7 @@ async fn exec_capability_uses_its_provider_as_single_target() {
     let caps = t.0.join("caps");
     std::fs::create_dir_all(&caps).unwrap();
     let cap = format!(
-        "version: \"1\"\ndescription: x\ninput_schema: {{ type: object }}\ndecision_schema: {{ type: object }}\nprovider: {{ id: spec, http: {{ url: \"{}\" }} }}\ndefaults: {{ deadline_ms: 3000 }}\n",
+        "manifest_version: \"2\"\nnamespace: io.github.prueba\nversion: \"1\"\ndescription: x\ninput_schema: {{ type: object }}\ndecision_schema: {{ type: object }}\nprovider: {{ id: spec, http: {{ url: \"{}\" }} }}\ndefaults: {{ deadline_ms: 3000 }}\n",
         http_specialist()
     );
     std::fs::write(caps.join("tool.risk.yaml"), cap).unwrap();
