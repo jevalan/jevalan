@@ -320,11 +320,13 @@ mod tests {
     //! servidor —corren en paralelo y comparten el directorio—, y por eso un pánico a mitad puede
     //! dejar un `.pid` huérfano y un hijo vivo: es el precio de probar lo que se toca.
     //!
-    //! Y son **Windows de hecho**, aunque el crate compile en cualquier parte: el andamio llama a
-    //! `cmd`, a `ping -n`, a `tasklist` y a `netstat`, y la prueba del árbol lanza un `powershell` y
-    //! un `.bat`. En Linux o macOS compilarían —el `cfg` de [`Hijo`] y el de `matar` existen—, pero
-    //! no pasarían: allí `proceso_de_puerto` devuelve `None` por diseño y no hay `cmd /c` que valga.
-    //! Soportar esos sistemas es un trabajo aparte, no un descuido que estas pruebas puedan tapar.
+    //! Y son **Windows de hecho**, aunque el crate compile en cualquier parte: el andamio lanza un
+    //! `ping -n` y un `.bat` que abre un `powershell`, y llama a `tasklist`, a `netstat` y a
+    //! `taskkill`; todo servidor de prueba pasa, además, por el `cmd /c` que pone [`arrancar`] —el
+    //! `ping` del andamio es el único hijo que no va por ahí—. En Linux o macOS compilarían —el
+    //! `cfg` de [`Hijo`] y el de `matar` existen—, pero no pasarían: allí `proceso_de_puerto`
+    //! devuelve `None` por diseño y no hay `cmd /c` que valga. Soportar esos sistemas es un trabajo
+    //! aparte, no un descuido que estas pruebas puedan tapar.
 
     use super::*;
     use std::net::TcpListener;
@@ -370,17 +372,28 @@ mod tests {
     /// propio está vivo por definición, así que una implementación que se saltara el fichero y
     /// asumiera el pid del test pasaría igual. Un hijo ajeno, al que además se puede matar, sí
     /// distingue. Y muere en `Drop` para que un pánico no deje un `ping` huérfano.
+    ///
+    /// Se lanza **sin consola** (`CREATE_NO_WINDOW`), que es lo mismo que hace [`arrancar`] con los
+    /// servidores de verdad: un hijo de consola lanzado desde un proceso que no tiene la suya —el
+    /// caso de esta casa— se lleva una ventana nueva, y la suite abre y cierra media docena por
+    /// corrida. La bandera no cambia nada de lo que aquí se prueba: el hijo sigue vivo, y `pid_vivo`
+    /// y `kill` lo ven igual.
     struct Hijo(std::process::Child);
 
     impl Hijo {
         fn new() -> Self {
             #[cfg(windows)]
-            let hijo = std::process::Command::new("ping")
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let hijo = {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                std::process::Command::new("ping")
+                    .args(["-n", "30", "127.0.0.1"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .unwrap()
+            };
             #[cfg(not(windows))]
             let hijo = std::process::Command::new("sleep").arg("30").spawn().unwrap();
             Self(hijo)
@@ -405,13 +418,16 @@ mod tests {
     /// Un servidor de verdad y efímero: un `cmd` que se queda vivo hasta que lo matan.
     ///
     /// Su `command` es un `ping`, que **no abre puertos**: así la prueba decide con su propio
-    /// `TcpListener` si el puerto contesta, sin depender de lo que haga el hijo.
+    /// `TcpListener` si el puerto contesta, sin depender de lo que haga el hijo. Va **sin** `cmd /c`
+    /// delante —que es quien lo pone, [`arrancar`]— porque es como lo declara `servers.yaml` de
+    /// verdad: llevarlo aquí dejaba `cmd /c cmd /c ping`, un `cmd` de más por cada servidor de las
+    /// pruebas. El `.pid` que se anota es el mismo en los dos casos: el del `cmd` exterior.
     fn servidor_que_escucha(nombre: &str, port: u16) -> Servidor {
         // `ping` mantiene el proceso vivo sin abrir puertos; la sonda se prueba con un listener aparte.
         Servidor {
             nombre: nombre.into(),
             port,
-            command: "cmd /c ping -n 30 127.0.0.1".into(),
+            command: "ping -n 30 127.0.0.1".into(),
             cwd: std::env::temp_dir(),
             env: Default::default(),
             ready_ms: 5_000,
