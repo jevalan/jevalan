@@ -43,7 +43,7 @@ Queda pendiente: **proyectos hermanos y configs de hooks** (fases 2 y 2b) y la p
 | Gate | `/healthz` → `ok`; la capacidad carga: `capacidad cargada: tool.risk v1 (flow: jevalan-flow)` |
 | Hooks | `~/.claude/settings.json` y `~/.config/crush/crushrc` apuntan al binario nuevo; cero `jevalon` en las tres configs |
 | Plugin de DSH | Directorio `dsh-plugin-jevalan`, enlace del perfil rehecho con `pnpm install`, enlace viejo (`dsh-plugin-jevalon-gate`, un *junction* colgante) borrado |
-| Scout | Contenido renombrado **pero el directorio no**: está bloqueado por otro proceso. Hay dos `crush` vivos desde esta mañana y el scout tiene `.crush/`, así que lo más probable es una sesión de Crush sentada dentro. Su test afirma `jevalan-hub-scout`, así que ahora mismo falla |
+| Scout | Contenido renombrado **pero el directorio no**: escribir y borrar dentro funciona y renombrar el directorio no, así que lo retiene un proceso que lo tiene como cwd. Descartado Crush —su base de datos ahí no está abierta y no se toca desde las 7:42—: lo más probable es una terminal o el Explorador. Su test afirma `jevalan-hub-scout`, así que ahora mismo falla. Se acaba con [`scripts/finish-rename.ps1`](../scripts/finish-rename.ps1), que hace en un paso los dos renombrados que quedan: el scout y la carpeta raíz |
 
 Lo que sigue con el nombre viejo, y **por qué es correcto** que siga: `crush.db` y `crush.db-wal`
 (SQLite: una sustitución ciega lo corrompería, y son registros de sesiones pasadas),

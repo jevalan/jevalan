@@ -18,6 +18,9 @@
       3. recrear la tarea con el `WorkingDirectory` nuevo,
       4. arrancarla y comprobar `/healthz`.
 
+    Es idempotente: si la carpeta ya está renombrada, no falla; se limita a comprobar que la
+    tarea apunte a la ruta nueva y que el daemon conteste.
+
     Lo que NO hace, y queda a mano: el registro de workspaces del harness
     (`~/.dsh/storages/workspace.json`) sigue apuntando a la ruta vieja. Se arregla solo al
     volver a abrir la carpeta nueva desde la interfaz.
@@ -43,12 +46,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# --- Comprobaciones: si el terreno no está claro, no se toca nada -----------------------
+# --- Estado: ¿queda algo por hacer, o ya está? -------------------------------------------
 
-if (-not (Test-Path -LiteralPath $Raiz)) { throw "No existe la carpeta $Raiz" }
-if (Test-Path -LiteralPath $Nueva) { throw "Ya existe ${Nueva}: revísalo a mano antes de seguir" }
-if (-not (Test-Path -LiteralPath (Join-Path $Raiz 'Cargo.toml'))) {
-    throw "$Raiz no parece la raíz del repo: falta Cargo.toml"
+$yaRenombrada = (Test-Path -LiteralPath $Nueva) -and -not (Test-Path -LiteralPath $Raiz)
+
+if (-not $yaRenombrada) {
+    if (-not (Test-Path -LiteralPath $Raiz)) { throw "No existe la carpeta $Raiz ni la nueva $Nueva" }
+    if (Test-Path -LiteralPath $Nueva) { throw "Ya existe ${Nueva}: revísalo a mano antes de seguir" }
+    if (-not (Test-Path -LiteralPath (Join-Path $Raiz 'Cargo.toml'))) {
+        throw "$Raiz no parece la raíz del repo: falta Cargo.toml"
+    }
 }
 
 # Ojo con el nombre: el parámetro NO puede llamarse como la variable que guarda la tarea.
@@ -58,18 +65,33 @@ $tarea = Get-ScheduledTask -TaskName $NombreTarea -ErrorAction SilentlyContinue
 if (-not $tarea) {
     Write-Warning "No encuentro la tarea '$NombreTarea': se renombrará la carpeta y no se tocará ninguna tarea."
 }
+$cwdTarea = if ($tarea) { $tarea.Actions[0].WorkingDirectory } else { $null }
+$tareaDesfasada = $tarea -and ($cwdTarea -ne $Nueva)
 
 Write-Host ''
-Write-Host "Carpeta : $Raiz"
-Write-Host "     ->   $Nueva"
+if ($yaRenombrada) {
+    Write-Host "Carpeta : $Nueva  (ya renombrada)" -ForegroundColor Green
+} else {
+    Write-Host "Carpeta : $Raiz"
+    Write-Host "     ->   $Nueva"
+}
 if ($tarea) {
-    Write-Host "Tarea   : $NombreTarea  (WorkingDirectory actual: $($tarea.Actions[0].WorkingDirectory))"
-    Write-Host "          se recreará con WorkingDirectory = $Nueva"
+    if ($tareaDesfasada) {
+        Write-Host "Tarea   : $NombreTarea  (WorkingDirectory actual: $cwdTarea)"
+        Write-Host "          se recreará con WorkingDirectory = $Nueva"
+    } else {
+        Write-Host "Tarea   : $NombreTarea  (ya apunta a $Nueva)" -ForegroundColor Green
+    }
 }
 Write-Host ''
 
-if (-not $Apply) {
-    Write-Host 'Simulación: no se ha tocado nada. Repite con -Apply, con el harness cerrado.' -ForegroundColor Yellow
+if (-not ($yaRenombrada -and -not $tareaDesfasada)) {
+    if (-not $Apply) {
+        Write-Host 'Simulación: no se ha tocado nada. Repite con -Apply, con el harness cerrado.' -ForegroundColor Yellow
+        return
+    }
+} else {
+    Write-Host 'Nada que hacer aquí.' -ForegroundColor Green
     return
 }
 
@@ -84,27 +106,29 @@ if ($tarea) {
 
 # --- 2. salir de la carpeta y renombrarla -----------------------------------------------
 
-# Si este proceso tiene la carpeta como directorio de trabajo, la retiene y el renombrado
-# falla. Se sale a la carpeta padre antes de intentarlo.
-Set-Location -LiteralPath (Split-Path -Parent $Raiz)
+if (-not $yaRenombrada) {
+    # Si este proceso tiene la carpeta como directorio de trabajo, la retiene y el renombrado
+    # falla. Se sale a la carpeta padre antes de intentarlo.
+    Set-Location -LiteralPath (Split-Path -Parent $Raiz)
 
-try {
-    Rename-Item -LiteralPath $Raiz -NewName (Split-Path $Nueva -Leaf) -ErrorAction Stop
-    "renombrada: $Raiz -> $Nueva"
-}
-catch {
-    throw @"
+    try {
+        Rename-Item -LiteralPath $Raiz -NewName (Split-Path $Nueva -Leaf) -ErrorAction Stop
+        "renombrada: $Raiz -> $Nueva"
+    }
+    catch {
+        throw @"
 No se pudo renombrar la carpeta: $($_.Exception.Message)
 
 Cierra TODAS las ventanas del harness y cualquier terminal que esté dentro de $Raiz,
 y lanza esto desde otra carpeta (por ejemplo, desde C:\). Mientras algo la tenga como
 directorio de trabajo, Windows no cede.
 "@
+    }
 }
 
 # --- 3. recrear la tarea con el WorkingDirectory nuevo -----------------------------------
 
-if ($tarea) {
+if ($tareaDesfasada) {
     $a = $tarea.Actions[0]
     Register-ScheduledTask -TaskName $NombreTarea -Force `
         -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument $a.Arguments -WorkingDirectory $Nueva) `
@@ -112,8 +136,11 @@ if ($tarea) {
         -Principal $tarea.Principal `
         -Settings $tarea.Settings | Out-Null
     'tarea recreada con el WorkingDirectory nuevo'
+}
 
-    # --- 4. arrancar y comprobar ---
+# --- 4. arrancar y comprobar ------------------------------------------------------------
+
+if ($tarea) {
     Start-ScheduledTask -TaskName $NombreTarea
     Start-Sleep -Seconds 6
     try { 'healthz: ' + (Invoke-WebRequest -Uri 'http://127.0.0.1:8080/healthz' -TimeoutSec 8).Content }
