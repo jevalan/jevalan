@@ -727,13 +727,19 @@ Design: [`docs/superpowers/specs/2026-10-10-flow-editor-design.md`](superpowers/
 | `d` | Delete the selected node, with confirmation |
 | `c` | Rewire the selected port: one-line menu with the destinations |
 | `s` | Save by patches, with a `.bak` copy |
-| `g` | Save aside as `<nombre>.editado.yaml`, offered only when the file changed underneath |
+| `g` | Save aside as `<nombre>.editado.yaml`, offered only when the file changed underneath, and only if the draft is valid |
 | `r` | Reload from disk, discarding the draft, with confirmation |
 | `q` | Quit, warning if there are unsaved changes |
 
+The destructive actions —quitting without saving, deleting a node, reloading from disk— are confirmed
+with `enter` alone, which is what the band announces; `s` saves and nothing else.
+
 While the parser reports an error the save is disabled, the guilty node is named in the bottom band,
 and the band goes red. If the daemon does not answer, validation falls back to the local parser —the
-same `jevalon_flow::parse`— and the band says so.
+same `jevalon_flow::parse`— and the band says so. That fallback has one honest limit: without the
+daemon nobody knows which backends exist (the `BACKENDS` event never arrives, and the daemon's default
+backend does not travel in it), so **the backends are not checked** and the band says so. Everything
+else —the CEL, the ports, the cycles, the models— is still checked locally.
 
 ### Guion manual, con la copia y no con el flujo que sirve
 

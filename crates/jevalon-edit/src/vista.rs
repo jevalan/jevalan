@@ -4,7 +4,9 @@ use crate::app::{App, Aviso, Foco};
 use crate::grafo::Parada;
 use crate::telemetria::Estado;
 use jevalon_flow::NodeType;
+use jevalon_tui::flow_layout::FlowNodeId;
 use jevalon_tui::theme;
+use jevalon_tui::widgets::flow_graph;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -88,7 +90,13 @@ fn pinta_grafo(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(Paragraph::new("sin grafo que pintar").style(theme::dim()), interior);
         return;
     }
-    let resaltado = app.grafo.resaltado(app.borrador.doc.def());
+    // Si el validador señala un nodo y el cursor está en otro sitio, manda el culpable: un borrador
+    // inválido ha de verse en el grafo, no solo en la banda (spec §3). `marcado` filtra el nombre,
+    // que a veces nombra una regla (`risks.route`) y no un nodo.
+    let def = app.borrador.doc.def();
+    let culpable = app.borrador.validez.nodo.clone();
+    let resaltado =
+        app.grafo.marcado(def, culpable.as_deref()).map(|nombre| flow_graph::caja(&FlowNodeId::Node(nombre)));
     app.pintor.select(resaltado);
     let flujo = app.grafo.flujo.clone();
     app.pintor.render(&flujo, &app.telemetria.activity, app.ahora, interior, f.buffer_mut());

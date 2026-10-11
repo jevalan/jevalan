@@ -594,9 +594,9 @@ outputs:
 
     /// Un flujo con un nodo que nadie cita: ni un puerto, ni una regla `route`, ni una salida con
     /// `$answer/...`. Es el único que se puede borrar y guardar, y lleva un comentario a propósito.
-    /// El nodo que se borra va **antes** en el fichero que el que se recablea: al revés, el desfase de
-    /// índices de `patch::aplicar` —los `cambios` y los `borrados` se aplican en dos pasadas, con las
-    /// medidas del texto viejo— rompe el texto y `guardar` se niega a escribirlo.
+    /// El orden de las ediciones da igual desde que `patch::aplicar` fusiona sustituciones y borrados
+    /// en una sola pasada de abajo arriba; antes, sustituir un nodo anterior al borrado descolocaba
+    /// los índices del segundo.
     const SIN_CITAS: &str = r#"# tool.risk servido en local: el comentario que ha de sobrevivir
 defaults: { backend: kev, model: "kev-latest" }
 start: puerta

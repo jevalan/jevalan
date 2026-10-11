@@ -106,9 +106,13 @@ impl Grafo {
         self.cursor = self.cursor.saturating_sub(1);
     }
 
-    /// El identificador que el pintor ha de resaltar con la parada de ahora.
-    pub fn resaltado(&self, def: &FlowDef) -> Option<String> {
-        self.parada().and_then(|p| p.resaltado(def))
+    /// Qué nodo ha de quedar marcado: el que el cursor señala, y si el cursor está en otro sitio, el
+    /// nodo culpable del error de validación (spec §3: «el nodo culpable se señala»).
+    pub fn marcado(&self, def: &FlowDef, culpable: Option<&str>) -> Option<String> {
+        match culpable {
+            Some(n) if self.nodo() != Some(n) && def.nodes.contains_key(n) => Some(n.to_string()),
+            _ => self.nodo().map(str::to_string),
+        }
     }
 
     /// Las paradas en el orden del dibujo; el editor las recorre con el cursor.
@@ -251,6 +255,28 @@ mod tests {
             grafo.siguiente();
         }
         assert!(encontrado, "el nodo suelto ha de ser alcanzable");
+    }
+
+    #[test]
+    fn el_nodo_culpable_se_marca_aunque_el_cursor_este_en_otro() {
+        let def = con_suelto();
+        let mut grafo = Grafo::nuevo();
+        grafo.rehacer("tool-risk-local", &def);
+        // El cursor, en el nodo suelto; y el culpable, `rm_root`.
+        while grafo.nodo() != Some("nuevo-1") {
+            grafo.siguiente();
+        }
+        assert_eq!(
+            grafo.marcado(&def, Some("rm_root")),
+            Some("rm_root".to_string()),
+            "el culpable se marca aunque el cursor esté en otro"
+        );
+        assert_eq!(
+            grafo.marcado(&def, Some("nuevo-1")),
+            Some("nuevo-1".to_string()),
+            "y si el cursor ya está en el culpable, manda el cursor"
+        );
+        assert_eq!(grafo.marcado(&def, None), Some("nuevo-1".to_string()), "sin culpable manda el cursor");
     }
 
     #[test]
