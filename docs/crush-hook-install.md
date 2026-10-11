@@ -1,14 +1,14 @@
 # Instalación del hook de Crush en esta máquina (Windows)
 
-Cómo se monta el hook `PreToolUse` para que Crush pase por jevalon, en modo sombra y
+Cómo se monta el hook `PreToolUse` para que Crush pase por jevalan, en modo sombra y
 sin frenar nunca. Es el mismo papel que el hook de Claude Code (`docs/claude-code-hook-install.md`),
-pero por el subcomando propio `jevalon hook crush`: firma cada petición como `crush/<proyecto>:<sesión>`
+pero por el subcomando propio `jevalan hook crush`: firma cada petición como `crush/<proyecto>:<sesión>`
 —para que en la TUI no aparezca como `unknown`— y responde en la envoltura nativa de Crush.
 
 ## Por qué encaja sin puente
 
 Los hooks de Crush son compatibles con los de Claude Code, y su contrato ya coincide con lo
-que jevalon necesita:
+que jevalan necesita:
 
 - **Entrada (stdin JSON):** `{event, session_id, cwd, tool_name, tool_input}` — justo los campos
   que `extract_input` lee.
@@ -21,15 +21,15 @@ que jevalon necesita:
 
 | Pieza | Dónde |
 |---|---|
-| Binario estable (lo usan hook y daemon) | `%LOCALAPPDATA%\jevalon\bin\jevalon.exe` |
+| Binario estable (lo usan hook y daemon) | `%LOCALAPPDATA%\jevalan\bin\jevalan.exe` |
 | Hook global | `%USERPROFILE%\.config\crush\crushrc` → `hook add PreToolUse …` |
-| Daemon | tarea programada `jevalon-daemon` (al iniciar sesión), cwd = repo, `serve --config lab/config.openrouter.yaml` |
-| Salida del daemon | `%LOCALAPPDATA%\jevalon\serve.log` |
-| Descubrimiento (addr + token) | `%LOCALAPPDATA%\jevalon\daemon.json` |
-| Registro sombra | `%LOCALAPPDATA%\jevalon\shadow.jsonl` |
+| Daemon | tarea programada `jevalan-daemon` (al iniciar sesión), cwd = repo, `serve --config lab/config.openrouter.yaml` |
+| Salida del daemon | `%LOCALAPPDATA%\jevalan\serve.log` |
+| Descubrimiento (addr + token) | `%LOCALAPPDATA%\jevalan\daemon.json` |
+| Registro sombra | `%LOCALAPPDATA%\jevalan\shadow.jsonl` |
 
 El hook apunta a una **copia** del binario, nunca a `target/`: un `cargo clean` o una compilación
-a medias no deben romper todas las sesiones de Crush. Para ponerla al día, `cargo build --release -p jevalon`
+a medias no deben romper todas las sesiones de Crush. Para ponerla al día, `cargo build --release -p jevalan`
 y `./scripts/update-installed-binary.ps1`.
 
 ## Configurar el hook
@@ -37,15 +37,15 @@ y `./scripts/update-installed-binary.ps1`.
 En el `crushrc` global (`%USERPROFILE%\.config\crush\crushrc`), una línea:
 
 ```bash
-hook add PreToolUse --name jevalon --matcher '^(bash|edit|write|multiedit)$' --command '"$LOCALAPPDATA/jevalon/bin/jevalon.exe" hook run --client crush --dialect crush --mode shadow' --timeout 8
+hook add PreToolUse --name jevalan --matcher '^(bash|edit|write|multiedit)$' --command '"$LOCALAPPDATA/jevalan/bin/jevalan.exe" hook run --client crush --dialect crush --mode shadow' --timeout 8
 ```
 
 - El subcomando es genérico: `hook run --client <nombre> --dialect <claude|crush>`. Añadir un
-  harness nuevo no añade código a jevalon, solo cambia flags; `hook crush` es un alias de
+  harness nuevo no añade código a jevalan, solo cambia flags; `hook crush` es un alias de
   `hook run --client crush --dialect crush`.
 - El `--matcher` deja fuera las herramientas que no ejecutan nada ni tocan el disco (`view`, `ls`,
   `grep`, `glob`, `question`, `todos`, …): el hook Rust consulta por toda herramienta con `tool_name`,
-  así que el filtro vive aquí, no en jevalon.
+  así que el filtro vive aquí, no en jevalan.
 - `--command` es una línea de shell que Crush ejecuta con su shell embebido; `$LOCALAPPDATA` se
   expande al lanzarla. Si prefieres ruta absoluta o `crush.json`, el equivalente es:
 
@@ -54,9 +54,9 @@ hook add PreToolUse --name jevalon --matcher '^(bash|edit|write|multiedit)$' --c
     "hooks": {
       "PreToolUse": [
         {
-          "name": "jevalon",
+          "name": "jevalan",
           "matcher": "^(bash|edit|write|multiedit)$",
-          "command": "\"%LOCALAPPDATA%\\jevalon\\bin\\jevalon.exe\" hook run --client crush --dialect crush --mode shadow",
+          "command": "\"%LOCALAPPDATA%\\jevalan\\bin\\jevalan.exe\" hook run --client crush --dialect crush --mode shadow",
           "timeout": 8
         }
       ]
@@ -77,7 +77,7 @@ Con el daemon levantado, una herramienta (por ejemplo `bash`) debe aparecer en l
 
 ## Desinstalar
 
-Quita la entrada `jevalon` del `crushrc` (`hook remove PreToolUse --name jevalon`) o del bloque
+Quita la entrada `jevalan` del `crushrc` (`hook remove PreToolUse --name jevalan`) o del bloque
 `hooks.PreToolUse` de `crush.json`.
 
 ## Privacidad: solo modelos locales (regla vigente)
@@ -90,4 +90,4 @@ Por eso rige la misma regla que para el hook de Claude Code (véase `docs/local-
 - **Prohibido** apuntar ese daemon a un backend o especialista en la nube mientras no exista el
   blindaje de salida.
 - `shadow.jsonl` guarda los comandos completos (con lo reconocible tachado): no se sube a ningún
-  repo ni se comparte. Lo publicable es `jevalon shadow report`.
+  repo ni se comparte. Lo publicable es `jevalan shadow report`.

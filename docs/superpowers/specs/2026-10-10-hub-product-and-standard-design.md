@@ -2,7 +2,7 @@
 
 **Estado:** borrador de diseño, pendiente de validación antes de su plan.
 
-**Meta declarada:** jevalon es (b) producto — otros hosts lo consumen — y (c) estándar — otros implementan el contrato. Este documento fija qué significa eso, qué falta y en qué orden, y decide explícitamente **b antes que c**.
+**Meta declarada:** jevalan es (b) producto — otros hosts lo consumen — y (c) estándar — otros implementan el contrato. Este documento fija qué significa eso, qué falta y en qué orden, y decide explícitamente **b antes que c**.
 
 ## 1. De dónde viene
 
@@ -11,7 +11,7 @@ De [`2026-10-08-decision-hub-design.md`](./2026-10-08-decision-hub-design.md), q
 Dos mediciones externas sostienen el diseño:
 
 - **El contrato del clasificador ya es multi-implementación.** Un solo gateway (OpenRouter) sirve **19 modelos de decisión** de una docena de fabricantes, y hay al menos otro servidor que implementa `POST /v1/systemone` en local (Ollama). La parte "clasificador" no hay que estandarizarla: ya lo está.
-- **Fuera hay mucho que decide y poco que se pueda invocar.** El mapa [`jevalon-hub-scout`](../../../../jev/jevalon-hub-scout) midió el ecosistema: 305 entradas `agents`, de las que ~174 tienen una decisión que servir, y solo una está adaptada de verdad (`tool.risk` con Toolgate).
+- **Fuera hay mucho que decide y poco que se pueda invocar.** El mapa [`jevalan-hub-scout`](../../../../jev/jevalan-hub-scout) midió el ecosistema: 305 entradas `agents`, de las que ~174 tienen una decisión que servir, y solo una está adaptada de verdad (`tool.risk` con Toolgate).
 
 ## 2. Por qué (b) es el camino a (c)
 
@@ -29,11 +29,11 @@ El comando, la URL y las variables nunca viajan en el artefacto publicado. Es lo
 
 | Pieza | Dónde | Qué aporta aquí |
 | --- | --- | --- |
-| Envoltura `jev-hub/0.1` (`status` + `decision` opaca + `provider` + `trace`) | `crates/jevalon-hub/src/{envelope.rs,capability.rs}` | Es el contrato de cable que el perfil publica |
+| Envoltura `jev-hub/0.1` (`status` + `decision` opaca + `provider` + `trace`) | `crates/jevalan-hub/src/{envelope.rs,capability.rs}` | Es el contrato de cable que el perfil publica |
 | Cara pública de una capacidad | `Capability::summary()` | Ya es, literalmente, la entrada de un registro: versión, descripción, proveedor (id y tipo), esquemas, plazo. Nunca comando, entorno ni URL |
 | Descubrimiento de instancia | `GET /v1/hub/capabilities` | Base del `/.well-known` |
 | Tres formas de proveedor | `Provider::{Flow, Exec, Http}` | Es el eje de "cómo se adapta cada proyecto" |
-| Laboratorio | `crates/jevalon-lab`: fixtures, cassettes, `record`/`replay`, presupuesto, offline/live | **Es el embrión de la suite de conformidad** |
+| Laboratorio | `crates/jevalan-lab`: fixtures, cassettes, `record`/`replay`, presupuesto, offline/live | **Es el embrión de la suite de conformidad** |
 | SDK de cliente | `sdk-ts/` | Lo que usará el proveedor de referencia |
 | Contrato base | System One `POST /v1/systemone` | El perfil se apoya en él, no compite con él |
 
@@ -45,7 +45,7 @@ Se publica **una página** que dice: el transporte hacia el host es MCP; el cont
 
 **Alternativa rechazada:** definir un protocolo propio de decisión. Sería el tercer formato, perdería la compatibilidad con los 19 modelos ya disponibles y obligaría a TypeSafe a elegir entre su contrato y el nuestro.
 
-**Consecuencia aceptada:** el upstream natural es TypeSafe. Jevalon aporta la capa que falta *encima* del contrato base, no un formato rival.
+**Consecuencia aceptada:** el upstream natural es TypeSafe. Jevalan aporta la capa que falta *encima* del contrato base, no un formato rival.
 
 ### 4.2 El manifiesto sube a v2, y esto es un bump obligatorio
 
@@ -97,9 +97,9 @@ Es la independencia más barata que se puede comprar, y además es la que revela
 
 ### 4.5 El proveedor de referencia en TypeScript, pero **no ahora**
 
-**Fuera de alcance de esta entrega, con disparador explícito.** Se escribirá cuando pase una de dos cosas: (i) un tercero pregunte cómo implementarlo en su lenguaje, o (ii) el enchufe MCP demuestre que la envoltura no encaja fuera de jevalon.
+**Fuera de alcance de esta entrega, con disparador explícito.** Se escribirá cuando pase una de dos cosas: (i) un tercero pregunte cómo implementarlo en su lenguaje, o (ii) el enchufe MCP demuestre que la envoltura no encaja fuera de jevalan.
 
-Cuando llegue, el lenguaje es **TypeScript**, por dos razones medidas: jevalon ya trae `sdk-ts/` (el proveedor haría de paso de prueba del SDK), y 133 de las 305 entradas `agents` del ecosistema son TypeScript, o sea es el lenguaje que copiarían los terceros.
+Cuando llegue, el lenguaje es **TypeScript**, por dos razones medidas: jevalan ya trae `sdk-ts/` (el proveedor haría de paso de prueba del SDK), y 133 de las 305 entradas `agents` del ecosistema son TypeScript, o sea es el lenguaje que copiarían los terceros.
 
 Escribirlo hoy sería construir un segundo implementador para un estándar que nadie ha pedido todavía.
 
@@ -110,7 +110,7 @@ Es el entregable que convierte el perfil en estándar, y no es un documento: son
 - **Qué comprueba:** los criterios del contrato, ya fijados: resolver una capacidad sin invocar a las demás; dos decisiones con esquemas distintos bajo la misma envoltura; versión o esquema incompatibles → `error`; `abstain` y plazo agotado nunca dan `decision`; la respuesta conserva proveedor y duración y no ejecuta efectos; cambiar el proveedor de una capacidad por configuración sin tocar al consumidor; y que ni la envoltura ni los eventos lleven comando, entorno, URL, `input` ni `decision`.
 - **Cómo se ejecuta:** offline determinista (fixtures y replay, idéntico en cada ejecución) y live con presupuesto declarado, distinguiendo *reproducir el procedimiento* de *garantizar la respuesta*.
 - **Por qué es adoptable:** cualquiera puede correr los casos contra su implementación sin hablar con nosotros ni gastar un céntimo.
-- **Lo que ya existe:** el laboratorio trae fixtures, cassettes, `record`/`replay` y tope de coste; y `jevalon-hub-scout` ya demostró el patrón (árboles congelados en `tests/fixtures/` + un test que los reproduce y falla si el resultado cambia).
+- **Lo que ya existe:** el laboratorio trae fixtures, cassettes, `record`/`replay` y tope de coste; y `jevalan-hub-scout` ya demostró el patrón (árboles congelados en `tests/fixtures/` + un test que los reproduce y falla si el resultado cambia).
 
 ## 6. El índice
 
@@ -125,7 +125,7 @@ Es el entregable que convierte el perfil en estándar, y no es un documento: son
 3. El `digest` de un manifiesto es idéntico en dos máquinas distintas y no cambia al cambiar el bloque `provider`.
 4. `GET /.well-known/jev-hub.json` devuelve lo mismo que `/v1/hub/capabilities`, y ninguno de los dos contiene comando, entorno ni URL.
 5. La suite de conformidad corre offline y da el mismo resultado byte a byte en dos ejecuciones.
-6. Un cliente MCP externo (Crush) resuelve al menos una capacidad de punta a punta sin saber que jevalon existe por dentro.
+6. Un cliente MCP externo (Crush) resuelve al menos una capacidad de punta a punta sin saber que jevalan existe por dentro.
 7. `requires.env` declarado y `exec.env` efectivo pueden diferir: el hub inyecta solo lo que el manifiesto pide en `exec.env`.
 
 ## 8. Fuera de alcance

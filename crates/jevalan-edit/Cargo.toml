@@ -1,0 +1,18 @@
+[package]
+name = "jevalan-edit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jevalan-events.workspace = true
+jevalan-flow = { path = "../jevalan-flow" }
+# Los widgets de pintura, el tema, `flow_layout` y la fuente en vivo: se reutilizan, no se copian.
+jevalan-tui = { path = "../jevalan-tui" }
+ratatui = "0.30"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml = "0.9"
+# Para hablar con el daemon con un runtime propio, como hace `crates/jevalan/src/hook.rs`.
+tokio = { version = "1", features = ["rt", "net", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

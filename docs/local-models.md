@@ -1,6 +1,6 @@
 # Modelos System One en local
 
-Cómo levantar en esta máquina los modelos de decisión locales y engancharlos a jevalon como backends. Así se puede probar todo (hook, flujos, laboratorio) **sin que salga nada hacia la nube**.
+Cómo levantar en esta máquina los modelos de decisión locales y engancharlos a jevalan como backends. Así se puede probar todo (hook, flujos, laboratorio) **sin que salga nada hacia la nube**.
 
 Máquina de referencia: RTX 3060 Ti (**8 GB de VRAM**), 47 GB de RAM, Windows 11. Los pesos de Hugging Face se guardan en `C:\Users\<usuario>\.cache\huggingface\hub` (disco C:), y los entornos en `G:\dev\jev` desde la mudanza del 2026-10-10 — antes vivían en `E:\workspace\personal\jev`, ruta de la que solo queda una carpeta con los entornos bloqueados por los servidores que estén en marcha. **Arranca los modelos desde `G:`.**
 
@@ -14,7 +14,7 @@ Máquina de referencia: RTX 3060 Ti (**8 GB de VRAM**), 47 GB de RAM, Windows 11
 | **Laya** | `G:\dev\jev\laya` | 8021 | CPU | 421M | Su venv trae torch solo para CPU; entrada máxima de 8192 tokens |
 | Ollama | instalación global | 11434 | GPU | según modelo | Ya está declarado como backend `ollama` en `config.example.yaml` |
 
-Los tres sirven `POST /v1/systemone`, el mismo contrato que Jev, así que jevalon los trata igual que a cualquier otro backend.
+Los tres sirven `POST /v1/systemone`, el mismo contrato que Jev, así que jevalan los trata igual que a cualquier otro backend.
 
 ## Kev
 
@@ -73,12 +73,12 @@ G:\dev\jev\laya\serve.bat     :: :8021, LAYA_DEVICE=cpu, LAYA_PRELOAD=1
 - **Nombre del modelo:** la respuesta devuelve `"model": "laya-rl-agent"`. El campo `model` de la petición no selecciona nada (probado con `laya-latest` y con `laya-rl-agent`, ambos 200 y la misma respuesta). `GET /v1/models` da 404.
 - Con entradas de más de 8192 tokens avisa (`Token indices sequence length is longer than the specified maximum`): hay que recortar los comandos largos antes de preguntarle.
 
-## Enganchar los modelos a jevalon
+## Enganchar los modelos a jevalan
 
 Se declaran como backends en la configuración del daemon (p. ej. un `lab/config.local.yaml`):
 
 ```yaml
-server: { addr: "127.0.0.1:8080", token_env: JEVALON_TOKEN }
+server: { addr: "127.0.0.1:8080", token_env: JEVALAN_TOKEN }
 backends:
   kev:    { url: "http://127.0.0.1:8009", timeout_ms: 5000 }
   laya:   { url: "http://127.0.0.1:8021", timeout_ms: 5000 }
@@ -102,10 +102,10 @@ Con eso:
 Réplica sobria de Toolgate que decide con Kev, sin salir de la máquina:
 
 - **Flujo:** `flows/tool-risk-local.yaml`. Dos reglas fijas (borrado recursivo de `/`, `~` o `$HOME`; descarga canalizada a un intérprete) y **un nodo `batch`** con cuatro preguntas (`destructive`, `exfiltration`, `privilege`, `secret_exposure`) que viajan en **una sola petición** a Kev; dos reglas `route` aplican los umbrales 0.55 → ask y 0.85 → deny sobre el conjunto de respuestas. Backend `kev`, modelo `kev-latest`.
-- **Capacidad:** `capabilities-local/tool.risk.yaml` (con sus `schemas/`). Apunta a `provider: { id: jevalon-flow, flow: tool-risk-local }`.
+- **Capacidad:** `capabilities-local/tool.risk.yaml` (con sus `schemas/`). Apunta a `provider: { id: jevalan-flow, flow: tool-risk-local }`.
 - **Configuración del daemon:** `lab/config.local.yaml`, con solo los backends `kev` (:8009) y `laya` (:8021), `flows_dir: ./flows` y `hub.capabilities_dir: ./capabilities-local`. Es un fichero ignorado por git (`.gitignore`), así que no viaja con el repositorio.
-- **Tarea programada:** `jevalon-daemon` ejecuta `powershell -NoProfile -WindowStyle Hidden -Command "& '…\jevalon.exe' serve --config lab/config.local.yaml *> '…\serve.log'"`, con directorio de trabajo el repositorio. Para volver a OpenRouter basta cambiar el argumento de vuelta a `lab/config.openrouter.yaml`. Al reiniciar, `Stop-ScheduledTask` no mata el `jevalon.exe` hijo: hay que terminar antes los procesos cuya ruta sea `%LOCALAPPDATA%\jevalon\bin\jevalon.exe`.
-- **Arranque esperado en `serve.log`:** `flujo cargado: tool-risk-local (4 nodos)` y `capacidad cargada: tool.risk v1 (flow: jevalon-flow)`. Los avisos `flujo inválido` de `agent-guard`, `agent-wakeup` y `model-route` son esperados: referencian los backends `ollama` y `openrouter`, que esta configuración no declara.
+- **Tarea programada:** `jevalan-daemon` ejecuta `powershell -NoProfile -WindowStyle Hidden -Command "& '…\jevalan.exe' serve --config lab/config.local.yaml *> '…\serve.log'"`, con directorio de trabajo el repositorio. Para volver a OpenRouter basta cambiar el argumento de vuelta a `lab/config.openrouter.yaml`. Al reiniciar, `Stop-ScheduledTask` no mata el `jevalan.exe` hijo: hay que terminar antes los procesos cuya ruta sea `%LOCALAPPDATA%\jevalan\bin\jevalan.exe`.
+- **Arranque esperado en `serve.log`:** `flujo cargado: tool-risk-local (4 nodos)` y `capacidad cargada: tool.risk v1 (flow: jevalan-flow)`. Los avisos `flujo inválido` de `agent-guard`, `agent-wakeup` y `model-route` son esperados: referencian los backends `ollama` y `openrouter`, que esta configuración no declara.
 
 Latencias observadas (2026-10-10, Kev-0.8B en GPU, Laya en CPU):
 

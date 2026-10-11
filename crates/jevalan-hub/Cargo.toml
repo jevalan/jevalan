@@ -1,0 +1,12 @@
+[package]
+name = "jevalan-hub"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml = "0.9"
+cel = "0.15"
+jsonschema = { version = "0.58", default-features = false }

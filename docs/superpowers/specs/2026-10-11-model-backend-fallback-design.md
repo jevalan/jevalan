@@ -77,7 +77,7 @@ routes:
 
 ## 4. Validación de flujos
 
-`jevalon_flow::parse`/`validate` recibe ahora, además de los nombres de backend,
+`jevalan_flow::parse`/`validate` recibe ahora, además de los nombres de backend,
 los **nombres de ruta** (el daemon pasa backends ∪ rutas; también al editor,
 `flows.rs` y `draft.rs`):
 

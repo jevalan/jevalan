@@ -2,15 +2,15 @@
 
 Fecha: 2026-10-07
 Estado: aprobado en conversación, pendiente de revisión de spec
-Specs previas: `2026-10-07-rust-tui-dashboard-design.md` (dashboard con generador falso, ya implementado en la rama `rust-tui`), `2026-05-10-jevalon-design.md` (Hito 1 en Go, solo referencia)
+Specs previas: `2026-10-07-rust-tui-dashboard-design.md` (dashboard con generador falso, ya implementado en la rama `rust-tui`), `2026-05-10-jevalan-design.md` (Hito 1 en Go, solo referencia)
 
 ## 1. Contexto y propósito
 
-Hasta ahora jevalon ejecutaba un pipeline fijo de hooks (`is-malicious`, `jev-skill-router`, `jev-belay`) que adivinaba con regex y palabras clave sobre texto libre y escalaba a «motores» con un contrato propio. Ese diseño acopla jevalon a una sola funcionalidad (guardrail) y no aprovecha lo que los motores realmente son.
+Hasta ahora jevalan ejecutaba un pipeline fijo de hooks (`is-malicious`, `jev-skill-router`, `jev-belay`) que adivinaba con regex y palabras clave sobre texto libre y escalaba a «motores» con un contrato propio. Ese diseño acopla jevalan a una sola funcionalidad (guardrail) y no aprovecha lo que los motores realmente son.
 
 **System One** (TypeSafe; modelo `jev`) es una API de decisiones rápidas y tipadas: se envía un `state` y hasta 64 `questions` con nombre, de tres tipos —`choice`, `noul` y `score`—, y devuelve respuestas tipadas con `probabilities` y `confidence` calibradas. Ollama implementa el mismo contrato en local (`POST /v1/systemone`, modelos como `nimble`).
 
-Este sub‑proyecto convierte jevalon en:
+Este sub‑proyecto convierte jevalan en:
 
 1. **Core:** un proxy transparente de System One (`/{backend}/v1/systemone`) con telemetría en vivo y custodia de credenciales.
 2. **Capa de flujos:** `/v1/decide/{flow}` ejecuta árboles de decisión declarados en YAML, cuyos nodos son preguntas System One (`choice`, `score`, `noul`) cableadas por sus respuestas, al estilo Node‑RED.
@@ -26,24 +26,24 @@ El patrón es el habitual del ecosistema Jev («Jev juzga, el código actúa»):
 
 | Crate | Responsabilidad | Estado |
 |---|---|---|
-| `jevalon-events` | Contrato de eventos v2 (sección 5) | existe, se reescribe |
-| `jevalon-flow` | Modelo de flujo, parseo YAML, validación, ejecución paso a paso. **Puro**: sin HTTP ni tokio; recibe un `trait Ask` | nuevo |
-| `jevalon-daemon` | Servidor HTTP (axum/tokio), proxy, `/v1/decide`, bus, WebSocket `/events`, recarga de `flows/` | nuevo |
-| `jevalon-tui` | Dashboard, pantalla de flujo, pantalla de traza | existe, se adapta |
-| `jevalon` | Binario: `serve`, `tui`, `tui --fake` | existe, se amplía |
+| `jevalan-events` | Contrato de eventos v2 (sección 5) | existe, se reescribe |
+| `jevalan-flow` | Modelo de flujo, parseo YAML, validación, ejecución paso a paso. **Puro**: sin HTTP ni tokio; recibe un `trait Ask` | nuevo |
+| `jevalan-daemon` | Servidor HTTP (axum/tokio), proxy, `/v1/decide`, bus, WebSocket `/events`, recarga de `flows/` | nuevo |
+| `jevalan-tui` | Dashboard, pantalla de flujo, pantalla de traza | existe, se adapta |
+| `jevalan` | Binario: `serve`, `tui`, `tui --fake` | existe, se amplía |
 
 ```
-cliente ─HTTP─▶ jevalon-daemon ─┬─ /{backend}/v1/systemone ──reenvía──▶ backend
-                                └─ /v1/decide/{flow} ─▶ jevalon-flow ─Ask─▶ backend
+cliente ─HTTP─▶ jevalan-daemon ─┬─ /{backend}/v1/systemone ──reenvía──▶ backend
+                                └─ /v1/decide/{flow} ─▶ jevalan-flow ─Ask─▶ backend
                       │
-                   bus (broadcast) ──WS /events──▶ jevalon-tui
+                   bus (broadcast) ──WS /events──▶ jevalan-tui
 ```
 
 ### 2.2 Decisiones
 
-- `jevalon-flow` no conoce la red. `Ask` recibe `(backend, model, state, question)` y devuelve la respuesta tipada o un error; el daemon lo implementa con `reqwest`, los tests con un fake.
+- `jevalan-flow` no conoce la red. `Ask` recibe `(backend, model, state, question)` y devuelve la respuesta tipada o un error; el daemon lo implementa con `reqwest`, los tests con un fake.
 - La TUI sigue recibiendo eventos por `mpsc::Receiver<Event>`; la fuente es el generador falso o un hilo que lee el WebSocket del daemon (`tungstenite`, síncrono).
-- `jevalon tui` usa el daemon que ya esté levantado; si no responde, lo arranca **dentro del mismo proceso** y lo apaga al salir (sección 4.5).
+- `jevalan tui` usa el daemon que ya esté levantado; si no responde, lo arranca **dentro del mismo proceso** y lo apaga al salir (sección 4.5).
 - Dependencias nuevas permitidas: `tokio`, `axum` (con `ws`), `reqwest` (rustls), `serde_yaml`, `tungstenite`, `notify` (vigilar `flows/`); solo para tests: `tokio-tungstenite`, `futures-util`. Se suman a las del plan anterior (`serde`, `serde_json`, `ratatui`, `rataflow`, `tachyonfx`, `clap`, `insta`).
 
 ## 3. Flujos
@@ -115,7 +115,7 @@ Al cargar, un flujo es **inválido** si:
 10. el flujo se llama `passthrough` (nombre reservado para el puerto fijo de la TUI);
 11. una opción de `choice` se llama `error` o `low-confidence` (chocaría con los puertos comunes).
 
-Un flujo inválido no se carga; se emite `FLOW_INVALID` con el motivo y los demás siguen sirviendo. `jevalon-flow` expone la validación como función pura para usarla también en tests y, más adelante, en el editor.
+Un flujo inválido no se carga; se emite `FLOW_INVALID` con el motivo y los demás siguen sirviendo. `jevalan-flow` expone la validación como función pura para usarla también en tests y, más adelante, en el editor.
 
 ### 3.4 Ejecución
 
@@ -137,7 +137,7 @@ POST /v1/decide/{flow}
 
 `answer` es JSON: número para `noul`/`score`, string para `choice`.
 
-El `trace_id` lo genera **siempre** jevalon (único por petición). Si el cliente envía `client_trace_id` (string de hasta 128 caracteres; si no, `400`), se devuelve tal cual en la respuesta y no viaja en los eventos.
+El `trace_id` lo genera **siempre** jevalan (único por petición). Si el cliente envía `client_trace_id` (string de hasta 128 caracteres; si no, `400`), se devuelve tal cual en la respuesta y no viaja en los eventos.
 
 ### 3.6 Recarga en caliente
 
@@ -147,10 +147,10 @@ Se vigila `flows_dir`. Al crear/modificar un fichero: se valida; si es válido s
 
 ### 4.1 Config
 
-`config.yaml`; precedencia: flags > `JEVALON_*` > fichero > defaults. `.env` se carga al arrancar sin pisar variables ya definidas.
+`config.yaml`; precedencia: flags > `JEVALAN_*` > fichero > defaults. `.env` se carga al arrancar sin pisar variables ya definidas.
 
 ```yaml
-server:  { addr: "127.0.0.1:8080", token_env: JEVALON_TOKEN }
+server:  { addr: "127.0.0.1:8080", token_env: JEVALAN_TOKEN }
 backends:
   typesafe: { url: "https://api.typesafe.ai", api_key_env: TYPESAFE_API_KEY, timeout_ms: 2000 }
   ollama:   { url: "http://localhost:11434", timeout_ms: 5000 }
@@ -167,7 +167,7 @@ Validación al arrancar: falla rápido si `default_backend` no existe, si una `u
 | `POST /{backend}/v1/systemone` | Reenvía el body **byte a byte** a `backends.<backend>.url + /v1/systemone`; añade `Authorization: Bearer <key>` si hay `api_key_env`; devuelve status y body del backend sin tocar. Solo lee `model` del body para telemetría |
 | `POST /v1/systemone` | Igual, contra `default_backend` |
 
-El cliente puede identificarse con la cabecera `X-Jevalon-Client` (en passthrough; en `decide` va en el body); sin ella, `client = "unknown"`. Nombres de backend válidos: `[a-z0-9-]+`, distintos de `v1`.
+El cliente puede identificarse con la cabecera `X-Jevalan-Client` (en passthrough; en `decide` va en el body); sin ella, `client = "unknown"`. Nombres de backend válidos: `[a-z0-9-]+`, distintos de `v1`.
 | `POST /v1/decide/{flow}` | Sección 3.5 |
 | `GET /v1/flows` | Definición completa de cada flujo cargado (nodos, tipos, puertos, backend, modelo, salidas) y lista de inválidos con motivo |
 | `GET /events` | WebSocket; un mensaje JSON por evento |
@@ -178,7 +178,7 @@ TypeSafe: base `https://api.typesafe.ai`, `POST /v1/systemone`, cabecera `Author
 ### 4.3 Seguridad
 
 - Escucha en `127.0.0.1` por defecto; otra interfaz requiere configurarla explícitamente.
-- Con `JEVALON_TOKEN` definido, toda ruta salvo `/healthz` exige `Authorization: Bearer <token>`; el WebSocket acepta además `?token=`.
+- Con `JEVALAN_TOKEN` definido, toda ruta salvo `/healthz` exige `Authorization: Bearer <token>`; el WebSocket acepta además `?token=`.
 - Las claves de backend no aparecen en logs ni eventos. La cabecera `Authorization` del cliente **nunca** se reenvía al backend.
 - `{backend}` desconocido → `404`; jamás se interpreta como URL. Solo hay salidas a las `url` configuradas.
 - Límite de body: 64 KiB (`413`). Imágenes fuera de este hito.
@@ -190,10 +190,10 @@ TypeSafe: base `https://api.typesafe.ai`, `POST /v1/systemone`, cabecera `Author
 
 ### 4.5 CLI
 
-- `jevalon serve [--config <path>]`
-- `jevalon tui [--url ws://127.0.0.1:8080/events] [--token …] [--config <path>]` — si `GET /healthz` del host de `--url` responde `ok`, se conecta a ese daemon; si no hay nada escuchando, arranca el daemon embebido (con `--config` o los valores por defecto) en esa dirección y se conecta a él; si el puerto lo ocupa otra cosa, termina con un error claro. El daemon embebido no escribe en stdout (la TUI ocupa la pantalla) y muere con la TUI. Reconecta con backoff y lo indica en la barra de estado.
-- `jevalon tui --demo [--rate <req/s>]` — como el anterior, pero si arranca el daemon embebido lo hace contra **dos backends System One simulados** dentro del proceso (`typesafe` y `ollama`, en puertos libres, con latencia y un pequeño porcentaje de fallos) y lanza un **simulador de tráfico** (`decide` sobre los flujos cargados y algún passthrough, con clientes rotando). Si el daemon ya estaba levantado, solo añade el simulador contra él.
-- `jevalon tui --fake [--fake-rate] [--fake-seed] [--fx]` — sin daemon, como hoy.
+- `jevalan serve [--config <path>]`
+- `jevalan tui [--url ws://127.0.0.1:8080/events] [--token …] [--config <path>]` — si `GET /healthz` del host de `--url` responde `ok`, se conecta a ese daemon; si no hay nada escuchando, arranca el daemon embebido (con `--config` o los valores por defecto) en esa dirección y se conecta a él; si el puerto lo ocupa otra cosa, termina con un error claro. El daemon embebido no escribe en stdout (la TUI ocupa la pantalla) y muere con la TUI. Reconecta con backoff y lo indica en la barra de estado.
+- `jevalan tui --demo [--rate <req/s>]` — como el anterior, pero si arranca el daemon embebido lo hace contra **dos backends System One simulados** dentro del proceso (`typesafe` y `ollama`, en puertos libres, con latencia y un pequeño porcentaje de fallos) y lanza un **simulador de tráfico** (`decide` sobre los flujos cargados y algún passthrough, con clientes rotando). Si el daemon ya estaba levantado, solo añade el simulador contra él.
+- `jevalan tui --fake [--fake-rate] [--fake-seed] [--fx]` — sin daemon, como hoy.
 
 ## 5. Contrato de eventos v2
 
@@ -270,15 +270,15 @@ Una fila por nodo del `path`: nombre, respuesta, confianza, puerto, duración; a
 
 ## 8. Tests
 
-- **`jevalon-flow`:** un test por regla de validación (3.3); ejecución con `Ask` falso cubriendo cada tipo de puerto, `low-confidence` con y sin cablear, `error` con y sin cablear, extremos de rangos de `score`, herencia de `defaults`.
-- **`jevalon-daemon`** (integración contra un backend falso local): passthrough byte a byte, inyección de clave, no reenvío del `Authorization` del cliente, `{backend}` desconocido, token obligatorio, límite de 64 KiB, `decide` de principio a fin con la secuencia de eventos por WebSocket, recarga en caliente válida e inválida, `LAGGED`.
-- **`jevalon-tui`:** snapshots `insta` del dashboard y de la pantalla de flujo; reducer de topología con eventos v2; generador falso determinista por semilla.
+- **`jevalan-flow`:** un test por regla de validación (3.3); ejecución con `Ask` falso cubriendo cada tipo de puerto, `low-confidence` con y sin cablear, `error` con y sin cablear, extremos de rangos de `score`, herencia de `defaults`.
+- **`jevalan-daemon`** (integración contra un backend falso local): passthrough byte a byte, inyección de clave, no reenvío del `Authorization` del cliente, `{backend}` desconocido, token obligatorio, límite de 64 KiB, `decide` de principio a fin con la secuencia de eventos por WebSocket, recarga en caliente válida e inválida, `LAGGED`.
+- **`jevalan-tui`:** snapshots `insta` del dashboard y de la pantalla de flujo; reducer de topología con eventos v2; generador falso determinista por semilla.
 - Cada tarea termina con `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test` en verde.
 
 ## 9. Fases siguientes (documentadas, no implementadas)
 
 1. **Batching por capas:** nodos independientes del mismo nivel que comparten backend y modelo se agrupan en una sola request System One (hasta 64 preguntas, mismo `state`). El modelo mental (árbol con ramas) no cambia; es una optimización del ejecutor.
-2. **Editor visual de flujos** en la TUI con rataflow, leyendo y escribiendo los mismos YAML y usando la validación de `jevalon-flow`.
+2. **Editor visual de flujos** en la TUI con rataflow, leyendo y escribiendo los mismos YAML y usando la validación de `jevalan-flow`.
 3. **Fallback automático entre backends** fuera de los flujos (passthrough).
 4. **Imágenes** en `state` (límite 32 MiB).
 5. Retirar el código Go; retomar la GUI web.

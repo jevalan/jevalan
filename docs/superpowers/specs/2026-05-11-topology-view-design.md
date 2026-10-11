@@ -2,12 +2,12 @@
 
 Fecha: 2026-05-11
 Estado: aprobado en conversación, pendiente de revisión de spec
-Specs previas: `2026-05-10-jevalon-design.md` (Hito 1), `2026-05-11-tui-architecture-design.md`
+Specs previas: `2026-05-10-jevalan-design.md` (Hito 1), `2026-05-11-tui-architecture-design.md`
 Investigación: `docs/research/charmbracelet-graph-visualization.md`
 
 ## 1. Propósito
 
-Añadir a la TUI una pantalla que muestre la **topología** de jevalon —clientes,
+Añadir a la TUI una pantalla que muestre la **topología** de jevalan —clientes,
 el hub, y los chips `jev`/`laya`— con **paquetes animados** viajando por las
 conexiones: cliente → chip al consultar, chip → cliente al responder. El
 movimiento debe ser **fiel a la telemetría**, no decorativo.
@@ -84,7 +84,7 @@ const ( KindClient NodeKind = iota; KindHub; KindEngine )
 
 type Node struct {
 	ID    string   // "clients", "hub", "jev", "laya"
-	Label string   // "clientes", "jevalon", "jev", "laya"
+	Label string   // "clientes", "jevalan", "jev", "laya"
 	Kind  NodeKind
 }
 
@@ -143,7 +143,7 @@ func DrawTopology(th theme.Theme, g topology.Graph, w, h int) string
 
 ## 7. Pantalla (TUI: `internal/tui/screens/topology`)
 
-- Implementa `screen.Screen`; nueva carpeta + registro en `cmd/jevalon/tui.go`:
+- Implementa `screen.Screen`; nueva carpeta + registro en `cmd/jevalan/tui.go`:
   ```go
   Screens: []screen.Screen{ dashboard.New(), topology.New() }
   ```

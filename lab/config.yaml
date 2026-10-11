@@ -1,4 +1,4 @@
-# Configuración del daemon para el laboratorio (se usa si no se pasa --config ni JEVALON_CONFIG).
+# Configuración del daemon para el laboratorio (se usa si no se pasa --config ni JEVALAN_CONFIG).
 # Sin claves: offline no llama a nadie. Para record/live, copia este fichero, añade
 # `api_key_env: TYPESAFE_API_KEY` al backend typesafe y pásalo con --config.
 backends:

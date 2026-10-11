@@ -8,7 +8,7 @@ Referencia: [`docs/local-models.md`](../../local-models.md) — qué modelos loc
 ## 1. Contexto y propósito
 
 La topología dibuja todo backend como un chip DIP con patillas
-([`widgets/topology.rs:124`](../../../crates/jevalon-tui/src/widgets/topology.rs#L124)). El chip nació para
+([`widgets/topology.rs:124`](../../../crates/jevalan-tui/src/widgets/topology.rs#L124)). El chip nació para
 los motores simulados del esqueleto, donde todos vivían en la misma máquina. Ya no es el caso: la config
 del daemon mezcla procesos locales con servicios de fuera —`lab/config.yaml` declara
 `ollama` en `http://localhost:11434`, y `typesafe`/`openrouter` en `https://api.typesafe.ai` y
@@ -43,7 +43,7 @@ está en la placa; lo que está fuera se dibuja dentro de una nube.
 
 ## 3. La regla: local o remoto
 
-`Backend::is_remote(&self) -> bool` en [`config.rs`](../../../crates/jevalon-daemon/src/config.rs), junto al
+`Backend::is_remote(&self) -> bool` en [`config.rs`](../../../crates/jevalan-daemon/src/config.rs), junto al
 tipo que tiene la url: la regla es suya y no de la TUI.
 
 Cómo se saca el host de `url` (que `build` ya validó como `http://` o `https://`):
@@ -63,7 +63,7 @@ No se resuelve DNS ni se comprueba que la url responda: aquí solo se lee la cad
 ## 4. El dato viaja en el evento
 
 `EventKind::Backends` gana una lista paralela
-([`v2.rs:81`](../../../crates/jevalon-events/src/v2.rs#L81)):
+([`v2.rs:81`](../../../crates/jevalan-events/src/v2.rs#L81)):
 
 ```rust
 /// Nombres de los backends configurados, nunca sus urls ni claves.
@@ -76,7 +76,7 @@ Backends {
 ```
 
 - El daemon lo rellena donde ya tiene las urls delante, al anunciar los backends al abrir la conexión
-  ([`ws.rs:42`](../../../crates/jevalon-daemon/src/ws.rs#L42)).
+  ([`ws.rs:42`](../../../crates/jevalan-daemon/src/ws.rs#L42)).
 - `#[serde(default)]` deja que un producto v2 antiguo se siga leyendo; `skip_serializing_if` deja el cable
   igual que hoy mientras no haya remotos.
 - El comentario del contrato sigue siendo verdad: viaja un hecho por nombre, no una dirección. Es un riesgo
@@ -88,7 +88,7 @@ Backends {
 ## 5. La TUI lo recuerda y lo dibuja
 
 **Modelo.** `Topology` gana `remote: BTreeSet<String>`, que llena el reducer al recibir `BACKENDS`
-([`reducer.rs:154`](../../../crates/jevalon-tui/src/topology/reducer.rs#L154)), y un
+([`reducer.rs:154`](../../../crates/jevalan-tui/src/topology/reducer.rs#L154)), y un
 `pub fn is_remote(&self, name: &str) -> bool`. Un nombre remoto que no esté entre los backends se ignora:
 la verdad de qué backends hay la sigue teniendo `backends`.
 
@@ -125,20 +125,20 @@ símbolos que no corresponden: lo avisa la propia documentación de ratatui y se
 Braille es más tenue, pero es el único bloque que este proyecto ya usa y el que deja aire para la etiqueta.
 
 **Precedencia.** Remoto gana a especialista: una nube no lleva la muesca `◗` de los proveedores `exec`/`http`
-([`topology.rs:379`](../../../crates/jevalon-tui/src/widgets/topology.rs#L379)). Que un backend remoto sea
+([`topology.rs:379`](../../../crates/jevalan-tui/src/widgets/topology.rs#L379)). Que un backend remoto sea
 además el especialista de una capacidad lo sigue diciendo su ficha, y `is_provider` no se toca.
 
 ## 6. El layout no se toca
 
 La nube ocupa el mismo `Placed` que el chip (20 de ancho, 5 de alto), así que
-[`layout.rs`](../../../crates/jevalon-tui/src/topology/layout.rs) se queda como está y los tests de
+[`layout.rs`](../../../crates/jevalan-tui/src/topology/layout.rs) se queda como está y los tests de
 contención y de no-solape siguen valiendo. La crónica de latencia bajo el backend sigue funcionando tal cual:
 `sparkline_row` solo mira que el alto sea `CHIP_H`
-([`layout.rs:135`](../../../crates/jevalon-tui/src/topology/layout.rs#L135)).
+([`layout.rs:135`](../../../crates/jevalan-tui/src/topology/layout.rs#L135)).
 
 ## 7. Demo, pruebas y andamiaje
 
-- **`--fake`**: [`fake.rs`](../../../crates/jevalon-tui/src/fake.rs) declara remotos `typesafe` y `openrouter`
+- **`--fake`**: [`fake.rs`](../../../crates/jevalan-tui/src/fake.rs) declara remotos `typesafe` y `openrouter`
   (los que en la config real están fuera) y local `ollama`, para que se vean las dos formas.
 - **`--demo`**: los mocks son loopback, así que el daemon los clasifica locales y no hay nubes. Es lo
   honesto; para verlas, `--fake`.
@@ -151,7 +151,7 @@ contención y de no-solape siguen valiendo. La crónica de latencia bajo el back
   - Widget: la nube se dibuja con su nombre y su `● up` dentro; un backend local conserva sus patillas
     (`┴`/`┬`); el cálculo de la x de la etiqueta da la celda que se pretende; y un snapshot de topología
     con una nube y un chip a la vez.
-- **Puertas**: `cargo test -p jevalon-events -p jevalon-daemon -p jevalon-tui -p jevalon-edit` y
+- **Puertas**: `cargo test -p jevalan-events -p jevalan-daemon -p jevalan-tui -p jevalan-edit` y
   `cargo fmt --all -- --check`. La suite del workspace entera sigue rota por la migración a manifiesto v2
   (ver `AGENTS.md` §8); no es de este cambio.
 
@@ -159,12 +159,12 @@ contención y de no-solape siguen valiendo. La crónica de latencia bajo el back
 
 | Sitio | Qué hace | Qué no hace |
 |---|---|---|
-| `crates/jevalon-daemon/src/config.rs` | `is_remote()`: saca el host y decide | no resuelve DNS ni llama a nadie |
-| `crates/jevalon-daemon/src/ws.rs` | rellena `remote` al anunciar los backends | no revela urls ni hosts |
-| `crates/jevalon-events/src/v2.rs` + `schema/fixtures/v2/` | el campo, con su default y sus fixtures | no rompe a un productor antiguo |
-| `crates/jevalon-tui/src/topology/{model,reducer}.rs` | recuerda quién es remoto | no decide nada por su cuenta |
-| `crates/jevalon-tui/src/widgets/topology.rs` | dibuja la nube | no cambia medidas ni layout |
-| `crates/jevalon-tui/src/fake.rs` | declara remotos para el escaparate | no afecta al daemon real |
+| `crates/jevalan-daemon/src/config.rs` | `is_remote()`: saca el host y decide | no resuelve DNS ni llama a nadie |
+| `crates/jevalan-daemon/src/ws.rs` | rellena `remote` al anunciar los backends | no revela urls ni hosts |
+| `crates/jevalan-events/src/v2.rs` + `schema/fixtures/v2/` | el campo, con su default y sus fixtures | no rompe a un productor antiguo |
+| `crates/jevalan-tui/src/topology/{model,reducer}.rs` | recuerda quién es remoto | no decide nada por su cuenta |
+| `crates/jevalan-tui/src/widgets/topology.rs` | dibuja la nube | no cambia medidas ni layout |
+| `crates/jevalan-tui/src/fake.rs` | declara remotos para el escaparate | no afecta al daemon real |
 
 ## 9. Riesgos y trampas conocidas
 

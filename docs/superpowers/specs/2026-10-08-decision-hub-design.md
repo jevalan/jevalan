@@ -9,7 +9,7 @@ Contrato de referencia: `E:/workspace/personal/jev/jev-awesome/docs/hub-contract
 
 El análisis de `jev-awesome` muestra que los proyectos del ecosistema Jev comparten una forma: reciben un estado, hacen una pregunta acotada y devuelven una decisión que el anfitrión convierte en efecto. El borrador `hub-contract.md` propone un **hub** que enruta peticiones por **capacidad** (`tool.risk`, `agent.wakeup`…) hacia **especialistas**, con una envoltura común y la semántica de cada decisión intacta.
 
-jevalon ya tiene casi todas las piezas (proxy System One, flujos de decisión, telemetría y TUI en vivo). Este sub‑proyecto lo convierte en ese hub:
+jevalan ya tiene casi todas las piezas (proxy System One, flujos de decisión, telemetría y TUI en vivo). Este sub‑proyecto lo convierte en ese hub:
 
 - `POST /v1/hub` implementa la envoltura `jev-hub/0.1`.
 - Un **registro de capacidades** (`capabilities/*.yaml`) asocia cada capacidad versionada a un proveedor: un **flujo** local, un **proceso** (`exec`) o un servicio **HTTP**.
@@ -40,7 +40,7 @@ description: "¿Merece la pena despertar a un agente dormido?"
 input_schema:    { ...JSON Schema inline... }      # o { $file: "schemas/agent.wakeup.input.json" }
 decision_schema: { ...JSON Schema inline... }
 provider:
-  id: jevalon-flow
+  id: jevalan-flow
   flow: agent-wakeup
 defaults: { deadline_ms: 3000 }
 ```
@@ -90,7 +90,7 @@ Una capacidad es inválida si: el nombre no cumple el patrón; falta `version`, 
   "constraints": { "deadline_ms": 800, "max_cost_usd": 0.01 } }
 ```
 
-Cliente: cabecera `X-Jevalon-Client` (como en passthrough) o `"unknown"`. `request_id`: string de 1 a 128 caracteres. Límite de body 64 KiB.
+Cliente: cabecera `X-Jevalan-Client` (como en passthrough) o `"unknown"`. `request_id`: string de 1 a 128 caracteres. Límite de body 64 KiB.
 
 ### 4.2 Proceso
 
@@ -108,11 +108,11 @@ Cliente: cabecera `X-Jevalon-Client` (como en passthrough) o `"unknown"`. `reque
 { "protocol_version": "jev-hub/0.1", "request_id": "req-123", "status": "ok",
   "capability": "agent.wakeup", "capability_version": "1",
   "decision": { "wake": false, "reason": "judged", "probability": 0.08 },
-  "provider": { "id": "jevalon-flow", "version": "0.1.0" },
+  "provider": { "id": "jevalan-flow", "version": "0.1.0" },
   "trace": { "trace_id": "…", "elapsed_ms": 143, "cost": "not_measured", "path": [ … ] } }
 ```
 
-- `provider.version`: versión de jevalon para `flow`; para `exec`/`http`, el campo `provider.version` de la config o `"unconfigured"`.
+- `provider.version`: versión de jevalan para `flow`; para `exec`/`http`, el campo `provider.version` de la config o `"unconfigured"`.
 - `trace.path`: solo para proveedores `flow` (mismo formato que `/v1/decide`).
 - `abstain` lleva `abstain: { reason? }`; `error` lleva `error: { code, retryable, message }`. Ninguno lleva `decision`.
 - HTTP 200 siempre que la envoltura sea legible; 400 solo si el body no es JSON o la envoltura no es válida; 401/413 como el resto de rutas.
@@ -185,7 +185,7 @@ outputs:
 
 ### 6.3 Especialista simulado (demo y tests)
 
-`jevalon mock-specialist tool.risk`: subcomando oculto que lee un `PreToolUse` por stdin y devuelve una decisión con la forma de Toolgate (reglas tontas sobre `tool_input`: `rm -rf`, `curl | sh` → deny; `Bash` → ask; resto → allow; 5 % `no-opinion`; con `--fail` 100 % `fail-mode`). Permite la demo y los tests sin Node.
+`jevalan mock-specialist tool.risk`: subcomando oculto que lee un `PreToolUse` por stdin y devuelve una decisión con la forma de Toolgate (reglas tontas sobre `tool_input`: `rm -rf`, `curl | sh` → deny; `Bash` → ask; resto → allow; 5 % `no-opinion`; con `--fail` 100 % `fail-mode`). Permite la demo y los tests sin Node.
 
 ## 7. Eventos (contrato v2)
 
@@ -208,7 +208,7 @@ outputs:
 - **Paquetes:** cliente → capacidad → proveedor y vuelta con el color del `status` (`ok` verde, `abstain` amarillo, `error` rojo); LED del puerto con el último `status`.
 - **`enter` en una capacidad:** con proveedor `flow`, la pantalla de flujo existente; con `exec`/`http`, una ficha: versión, descripción, proveedor, campos de los esquemas y los últimos 20 resultados (`status`, `code`, ms).
 - **Feed:** las respuestas del hub aparecen como `hora · cliente · capacidad · status · ms`.
-- **`--demo`:** registra `agent.wakeup` (flujo) y `tool.risk` (con `jevalon mock-specialist`) y el simulador añade peticiones al hub para ambas.
+- **`--demo`:** registra `agent.wakeup` (flujo) y `tool.risk` (con `jevalan mock-specialist`) y el simulador añade peticiones al hub para ambas.
 
 ## 9. Configuración
 
@@ -218,7 +218,7 @@ hub:
   allow_exec: false
 ```
 
-Variables `JEVALON_CAPABILITIES_DIR` y `JEVALON_ALLOW_EXEC`. Se publican `capabilities/agent.wakeup.yaml` y `capabilities/tool.risk.yaml` de ejemplo.
+Variables `JEVALAN_CAPABILITIES_DIR` y `JEVALAN_ALLOW_EXEC`. Se publican `capabilities/agent.wakeup.yaml` y `capabilities/tool.risk.yaml` de ejemplo.
 
 ## 10. Tests
 

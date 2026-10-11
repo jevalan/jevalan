@@ -2,13 +2,13 @@
 
 > **Estado real (2026-10-10):** las 10 tareas están hechas y verificadas con la suite del workspace. Las casillas de
 > este documento **nunca se marcaron** durante la ejecución (0 de 52), así que no las uses como estado: la evidencia
-> está en el código — `crates/jevalon-flow/`, `crates/jevalon-events/` y el daemon — y en sus tests.
+> está en el código — `crates/jevalan-flow/`, `crates/jevalan-events/` y el daemon — y en sus tests.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `jevalon serve` actúa como proxy transparente de System One (`/{backend}/v1/systemone`), ejecuta flujos de decisión YAML en `/v1/decide/{flow}` y emite eventos v2 por WebSocket; `jevalon tui` los pinta en vivo (flujos como puertos del switch, backends como chips, pantalla de flujo con el grafo).
+**Goal:** `jevalan serve` actúa como proxy transparente de System One (`/{backend}/v1/systemone`), ejecuta flujos de decisión YAML en `/v1/decide/{flow}` y emite eventos v2 por WebSocket; `jevalan tui` los pinta en vivo (flujos como puertos del switch, backends como chips, pantalla de flujo con el grafo).
 
-**Architecture:** Dos crates nuevos: `jevalon-flow` (puro: modelo, validación y ejecución paso a paso de flujos; no sabe de red) y `jevalon-daemon` (axum/tokio: proxy, decide, bus, WebSocket, recarga en caliente). `jevalon-events` gana el contrato v2; la TUI migra a él, su generador falso recorre flujos reales con `jevalon-flow`, y una fuente nueva lee el WebSocket del daemon.
+**Architecture:** Dos crates nuevos: `jevalan-flow` (puro: modelo, validación y ejecución paso a paso de flujos; no sabe de red) y `jevalan-daemon` (axum/tokio: proxy, decide, bus, WebSocket, recarga en caliente). `jevalan-events` gana el contrato v2; la TUI migra a él, su generador falso recorre flujos reales con `jevalan-flow`, y una fuente nueva lee el WebSocket del daemon.
 
 **Tech Stack:** Rust 1.89 (edition 2024), serde/serde_json/serde_yaml 0.9, tokio 1, axum 0.8 (`ws`), reqwest (rustls), notify, tungstenite; TUI con ratatui 0.30, rataflow 0.1, tachyonfx 0.25; insta para snapshots.
 
@@ -25,7 +25,7 @@ No hay revisión entre tareas: una sola revisión del branch al final.
 
 ## Antes de empezar
 
-- Se trabaja en el worktree `E:/workspace/personal/jevalon-rust-tui`, rama `rust-tui`. El árbol debe estar limpio.
+- Se trabaja en el worktree `E:/workspace/personal/jevalan-rust-tui`, rama `rust-tui`. El árbol debe estar limpio.
 - **Disco:** `E:` estaba lleno. Antes de compilar, comprueba con `df -h /e` que haya **al menos 3 GB libres**; si no, para y avisa: no borres nada por tu cuenta.
 - **Windows:** el `link.exe` de Git Bash tapa al de MSVC. Desde Git Bash ejecuta cargo así:
   ```bash
@@ -39,7 +39,7 @@ No hay revisión entre tareas: una sola revisión del branch al final.
 - Dependencias permitidas: las ya presentes (`serde`, `serde_json`, `ratatui`, `rataflow`, `tachyonfx`, `clap`, `insta`) más `serde_yaml` 0.9, `tokio` 1, `axum` 0.8 (feature `ws`), `reqwest` (sin default-features, con `rustls-tls` y `json`), `notify`, `tungstenite`; solo en `[dev-dependencies]`: `tokio-tungstenite`, `futures-util`. **Ninguna otra.**
 - `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 - Cada tarea termina con `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test` en verde (en la tarea 1–4, como mínimo los del crate tocado y que el workspace compile).
-- `jevalon-flow` y los módulos puros de la TUI (`topology/`, `store.rs`, `flow_layout.rs`, `flow_activity.rs`, la parte pura de `fake.rs`) no importan `tokio`, `reqwest`, `axum`, `ratatui` ni `rataflow`, ni llaman a `Instant::now()`.
+- `jevalan-flow` y los módulos puros de la TUI (`topology/`, `store.rs`, `flow_layout.rs`, `flow_activity.rs`, la parte pura de `fake.rs`) no importan `tokio`, `reqwest`, `axum`, `ratatui` ni `rataflow`, ni llaman a `Instant::now()`.
 - Colores y estilos de la TUI **solo** desde `theme.rs`.
 - El código Go, `web/` y `sdk-ts/` no se tocan.
 - Identificadores en inglés. Comentarios escasos, en español de registro fino. Commits en español fino y ceremonioso (estilo «Erigir el registro de flujos con la debida compostura»), sin andalucismos, terminados con `Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>` o `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` según el modelo.
@@ -59,12 +59,12 @@ No hay revisión entre tareas: una sola revisión del branch al final.
 ## Task 1: Contrato de eventos v2 — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-events/src/v2.rs`
-- Modify: `crates/jevalon-events/src/lib.rs` (añadir el módulo)
+- Create: `crates/jevalan-events/src/v2.rs`
+- Modify: `crates/jevalan-events/src/lib.rs` (añadir el módulo)
 - Create: `schema/fixtures/v2/*.json` (12 ficheros)
 
 **Interfaces:**
-- Produces: `jevalon_events::v2::{Event, EventKind, Endpoint, SCHEMA_VERSION, rfc3339, new_event}` — usados por las tareas 5–9.
+- Produces: `jevalan_events::v2::{Event, EventKind, Endpoint, SCHEMA_VERSION, rfc3339, new_event}` — usados por las tareas 5–9.
 
 El contrato v1 se queda intacto en esta tarea (la TUI aún lo usa); la Tarea 7 lo retira.
 
@@ -119,7 +119,7 @@ El contrato v1 se queda intacto en esta tarea (la TUI aún lo usa); la Tarea 7 l
 {"v":2,"id":"lagged-1","ts":"2026-10-07T12:00:00Z","trace_id":"lagged","seq":1,"source":"daemon","type":"LAGGED","payload":{"dropped":12}}
 ```
 
-- [ ] **Step 2: Escribe `crates/jevalon-events/src/v2.rs`** (tipos + tests):
+- [ ] **Step 2: Escribe `crates/jevalan-events/src/v2.rs`** (tipos + tests):
 
 ```rust
 //! Contrato de eventos v2: System One, flujos de decisión y passthrough.
@@ -370,18 +370,18 @@ mod tests {
 }
 ```
 
-- [ ] **Step 3: Añade el módulo** en `crates/jevalon-events/src/lib.rs`, justo después del comentario de cabecera y antes de los `use`:
+- [ ] **Step 3: Añade el módulo** en `crates/jevalan-events/src/lib.rs`, justo después del comentario de cabecera y antes de los `use`:
 
 ```rust
 pub mod v2;
 ```
 
-- [ ] **Step 4: Ejecuta** `cargo test -p jevalon-events`. Esperado: todos los tests en verde (los v1 y los v2). Si `rfc3339_formats_a_known_instant` falla, comprueba el número de segundos con `python -c "import datetime;print(int(datetime.datetime(2026,10,7,12,tzinfo=datetime.timezone.utc).timestamp()))"` y corrige **la constante del test**, no la función (la función viene del generador, probada).
+- [ ] **Step 4: Ejecuta** `cargo test -p jevalan-events`. Esperado: todos los tests en verde (los v1 y los v2). Si `rfc3339_formats_a_known_instant` falla, comprueba el número de segundos con `python -c "import datetime;print(int(datetime.datetime(2026,10,7,12,tzinfo=datetime.timezone.utc).timestamp()))"` y corrige **la constante del test**, no la función (la función viene del generador, probada).
 
 - [ ] **Step 5: fmt + clippy** del workspace y commit:
 
 ```bash
-git add crates/jevalon-events schema/fixtures/v2
+git add crates/jevalan-events schema/fixtures/v2
 git commit -m "Incorporar el contrato de eventos v2 con sus fixtures
 
 Cabe señalar que el contrato v1 permanece intacto hasta que la TUI migre.
@@ -391,21 +391,21 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 
 ---
 
-## Task 2: `jevalon-flow` — modelo, parseo y validación — Haiku 4.5
+## Task 2: `jevalan-flow` — modelo, parseo y validación — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-flow/Cargo.toml`, `crates/jevalon-flow/src/lib.rs`, `src/model.rs`, `src/validate.rs`
+- Create: `crates/jevalan-flow/Cargo.toml`, `crates/jevalan-flow/src/lib.rs`, `src/model.rs`, `src/validate.rs`
 
 **Interfaces:**
-- Produces: `jevalon_flow::{FlowDef, Defaults, NodeDef, NodeType, Criteria, OutputDef, Flow, Node, FlowError, parse, validate, DEFAULT_THRESHOLD, DEFAULT_MIN_CONFIDENCE, ERROR, LOW_CONFIDENCE}`.
+- Produces: `jevalan_flow::{FlowDef, Defaults, NodeDef, NodeType, Criteria, OutputDef, Flow, Node, FlowError, parse, validate, DEFAULT_THRESHOLD, DEFAULT_MIN_CONFIDENCE, ERROR, LOW_CONFIDENCE}`.
 - `parse(name: &str, yaml: &str, backends: &[&str], default_backend: &str) -> Result<Flow, FlowError>`.
 - `Flow` y `Node` son `Serialize + Deserialize` (viajan en `FLOW_LOADED.definition`).
 
-- [ ] **Step 1: `crates/jevalon-flow/Cargo.toml`**
+- [ ] **Step 1: `crates/jevalan-flow/Cargo.toml`**
 
 ```toml
 [package]
-name = "jevalon-flow"
+name = "jevalan-flow"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -707,7 +707,7 @@ outputs:
 }
 ```
 
-- [ ] **Step 5: Ejecuta** `cargo test -p jevalon-flow`. Esperado: FAIL de compilación (faltan `parse`, `Flow`…).
+- [ ] **Step 5: Ejecuta** `cargo test -p jevalan-flow`. Esperado: FAIL de compilación (faltan `parse`, `Flow`…).
 
 - [ ] **Step 6: Implementa `src/validate.rs`** (por encima del módulo de tests):
 
@@ -932,12 +932,12 @@ fn check_graph(start: &str, nodes: &BTreeMap<String, Node>) -> Result<(), FlowEr
 }
 ```
 
-- [ ] **Step 7: Ejecuta** `cargo test -p jevalon-flow`. Esperado: todos en verde. Si `missing_answer_port` falla porque el `replace` deja el YAML sin esa opción también en `criteria` (no debería: solo toca `out`), revisa que `with` sustituye la cadena de `out`. Si `unknown_fields_are_rejected` no devuelve `Yaml`, comprueba que `NodeDef` tiene `deny_unknown_fields`.
+- [ ] **Step 7: Ejecuta** `cargo test -p jevalan-flow`. Esperado: todos en verde. Si `missing_answer_port` falla porque el `replace` deja el YAML sin esa opción también en `criteria` (no debería: solo toca `out`), revisa que `with` sustituye la cadena de `out`. Si `unknown_fields_are_rejected` no devuelve `Yaml`, comprueba que `NodeDef` tiene `deny_unknown_fields`.
 
 - [ ] **Step 8: fmt + clippy** y commit:
 
 ```bash
-git add crates/jevalon-flow Cargo.lock
+git add crates/jevalan-flow Cargo.lock
 git commit -m "Modelar y validar los flujos de decisión con exquisito rigor
 
 Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
@@ -945,11 +945,11 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 
 ---
 
-## Task 3: `jevalon-flow` — ejecución paso a paso y flujos de ejemplo — Haiku 4.5
+## Task 3: `jevalan-flow` — ejecución paso a paso y flujos de ejemplo — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-flow/src/run.rs`, `flows/agent-guard.yaml`, `flows/model-route.yaml`
-- Modify: `crates/jevalon-flow/src/lib.rs`
+- Create: `crates/jevalan-flow/src/run.rs`, `flows/agent-guard.yaml`, `flows/model-route.yaml`
+- Modify: `crates/jevalan-flow/src/lib.rs`
 
 **Interfaces:**
 - Consumes: `Flow`, `Node`, `NodeType`, `Criteria`, `ERROR`, `LOW_CONFIDENCE` (Tarea 2).
@@ -1198,7 +1198,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 4: Ejecuta** `cargo test -p jevalon-flow`. Esperado: FAIL de compilación.
+- [ ] **Step 4: Ejecuta** `cargo test -p jevalan-flow`. Esperado: FAIL de compilación.
 
 - [ ] **Step 5: Implementa** por encima de los tests en `src/run.rs`:
 
@@ -1380,12 +1380,12 @@ pub fn binary_confidence(p: f64) -> f64 {
 }
 ```
 
-- [ ] **Step 6: Ejecuta** `cargo test -p jevalon-flow`. Esperado: todo en verde.
+- [ ] **Step 6: Ejecuta** `cargo test -p jevalan-flow`. Esperado: todo en verde.
 
 - [ ] **Step 7: fmt + clippy** y commit:
 
 ```bash
-git add crates/jevalon-flow flows
+git add crates/jevalan-flow flows
 git commit -m "Conducir los flujos paso a paso y ofrecer dos ejemplos de buena cuna
 
 Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
@@ -1396,11 +1396,11 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ## Task 4: Disposición pura del grafo de un flujo — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/flow_layout.rs`
-- Modify: `crates/jevalon-tui/Cargo.toml` (dependencia `jevalon-flow = { path = "../jevalon-flow" }`), `crates/jevalon-tui/src/lib.rs` (`pub mod flow_layout;`)
+- Create: `crates/jevalan-tui/src/flow_layout.rs`
+- Modify: `crates/jevalan-tui/Cargo.toml` (dependencia `jevalan-flow = { path = "../jevalan-flow" }`), `crates/jevalan-tui/src/lib.rs` (`pub mod flow_layout;`)
 
 **Interfaces:**
-- Consumes: `jevalon_flow::Flow`.
+- Consumes: `jevalan_flow::Flow`.
 - Produces (los usa la Tarea 9):
   - `enum FlowNodeId { Node(String), Output(String) }`
   - `struct Slot { col: u16, row: u16 }`
@@ -1412,7 +1412,7 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```rust
 //! Disposición en columnas del grafo de un flujo: una columna por profundidad. Lógica pura.
 
-use jevalon_flow::Flow;
+use jevalan_flow::Flow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1487,7 +1487,7 @@ mod tests {
     use super::*;
 
     fn guard() -> Flow {
-        jevalon_flow::parse("agent-guard", include_str!("../../../flows/agent-guard.yaml"), &["typesafe", "ollama"], "ollama")
+        jevalan_flow::parse("agent-guard", include_str!("../../../flows/agent-guard.yaml"), &["typesafe", "ollama"], "ollama")
             .unwrap()
     }
 
@@ -1534,12 +1534,12 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: Ejecuta** `cargo test -p jevalon-tui flow_layout`. Esperado: verde. (Si algún test falla, el error está en el código de esta tarea; no toques `jevalon-flow`.)
+- [ ] **Step 2: Ejecuta** `cargo test -p jevalan-tui flow_layout`. Esperado: verde. (Si algún test falla, el error está en el código de esta tarea; no toques `jevalan-flow`.)
 
 - [ ] **Step 3: fmt + clippy** y commit:
 
 ```bash
-git add crates/jevalon-tui Cargo.lock
+git add crates/jevalan-tui Cargo.lock
 git commit -m "Disponer el grafo de cada flujo en columnas con orden y compostura
 
 Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
@@ -1550,10 +1550,10 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ## Task 5: Daemon — config, bus, proxy, WebSocket y seguridad — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-daemon/Cargo.toml`, `src/lib.rs`, `src/config.rs`, `src/bus.rs`, `src/auth.rs`, `src/proxy.rs`, `src/ws.rs`, `tests/proxy.rs`, `tests/common/mod.rs`
+- Create: `crates/jevalan-daemon/Cargo.toml`, `src/lib.rs`, `src/config.rs`, `src/bus.rs`, `src/auth.rs`, `src/proxy.rs`, `src/ws.rs`, `tests/proxy.rs`, `tests/common/mod.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_events::v2::{Event, EventKind, Endpoint, new_event}`.
+- Consumes: `jevalan_events::v2::{Event, EventKind, Endpoint, new_event}`.
 - Produces (las usa la Tarea 6):
   - `config::{Config, Backend, load(path: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String>, parse_dotenv(text: &str) -> BTreeMap<String, String>}`
     - `Config { addr: SocketAddr, token: Option<String>, backends: BTreeMap<String, Backend>, default_backend: String, flows_dir: PathBuf }`
@@ -1565,10 +1565,10 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 **Comportamiento (sección 4 de la spec):**
 - Rutas: `POST /{backend}/v1/systemone`, `POST /v1/systemone` (→ `default_backend`), `GET /events`, `GET /healthz` (`ok`). Sintaxis de ruta de axum 0.8: `"/{backend}/v1/systemone"`.
 - Passthrough: body leído como `Bytes` con `DefaultBodyLimit::max(64 * 1024)` (413 automático). Se reenvía **sin tocar** a `<url>/v1/systemone` con un `reqwest::Request` nuevo que solo lleva `Content-Type: application/json` y, si hay clave, `Authorization: Bearer <key>`. Ninguna cabecera del cliente pasa. Status y body del backend se devuelven tal cual (con `Content-Type: application/json`). Backend inalcanzable o timeout → `502` con `{"error": "<mensaje>"}`. `{backend}` desconocido → `404` con `{"error": "backend desconocido: <x>"}`.
-- Telemetría del passthrough (un `Tracer` por petición, `source = "daemon"`): `REQUEST_RECEIVED{client, endpoint: Systemone, flow: None, backend: Some}`, `BACKEND_REQUEST{backend, model, questions}`, `BACKEND_RESPONSE{backend, ok, status, duration_ms, input_tokens}`, `PASSTHROUGH_DONE{backend, model, status, duration_ms}`. `client` sale de la cabecera `X-Jevalon-Client` o `"unknown"`. `model` y `questions` se leen con un `serde_json::from_slice::<Value>` best‑effort (`"?"` y `0` si falla); `input_tokens` de `usage.input_tokens` de la respuesta si existe. Nunca se emite el body.
+- Telemetría del passthrough (un `Tracer` por petición, `source = "daemon"`): `REQUEST_RECEIVED{client, endpoint: Systemone, flow: None, backend: Some}`, `BACKEND_REQUEST{backend, model, questions}`, `BACKEND_RESPONSE{backend, ok, status, duration_ms, input_tokens}`, `PASSTHROUGH_DONE{backend, model, status, duration_ms}`. `client` sale de la cabecera `X-Jevalan-Client` o `"unknown"`. `model` y `questions` se leen con un `serde_json::from_slice::<Value>` best‑effort (`"?"` y `0` si falla); `input_tokens` de `usage.input_tokens` de la respuesta si existe. Nunca se emite el body.
 - Auth: si `cfg.token` es `Some`, todas las rutas salvo `/healthz` exigen `Authorization: Bearer <token>` → si no, `401`. `/events` acepta además `?token=<token>`. Implementar como `axum::middleware::from_fn_with_state`.
 - `/events`: al conectar, se suscribe al bus y reenvía cada evento como mensaje de texto JSON. Si el receptor se atrasa (`RecvError::Lagged(n)`), envía `lagged_event(n)` y sigue. Si el cliente cierra, termina. (La Tarea 6 añade la reproducción de `FLOW_LOADED` al conectar: deja una función `async fn send_initial(...)` vacía o un punto claro donde enchufarla.)
-- Config: YAML de la sección 4.1 de la spec (`server.addr`, `server.token_env`, `backends.<n>.{url, api_key_env, timeout_ms}`, `default_backend`, `flows_dir`). Sin fichero: `127.0.0.1:8080`, un backend `ollama` en `http://localhost:11434` (5000 ms), `default_backend: ollama`, `flows_dir: ./flows`. Variables: `JEVALON_CONFIG` (ruta del fichero si no se pasa `path`), `JEVALON_ADDR`, `JEVALON_DEFAULT_BACKEND`, `JEVALON_FLOWS_DIR` pisan al fichero. `token` = valor de la variable `token_env` (por defecto `JEVALON_TOKEN`); `api_key` = valor de `api_key_env`. Errores (mensaje claro, en español): `default_backend` inexistente, `url` no http(s), nombre de backend fuera de `[a-z0-9-]+` o igual a `v1`, `api_key_env` declarada pero vacía o ausente, YAML inválido. `env` se inyecta para poder testear; el binario pasa `|k| std::env::var(k).ok().or_else(|| dotenv.get(k).cloned())`.
+- Config: YAML de la sección 4.1 de la spec (`server.addr`, `server.token_env`, `backends.<n>.{url, api_key_env, timeout_ms}`, `default_backend`, `flows_dir`). Sin fichero: `127.0.0.1:8080`, un backend `ollama` en `http://localhost:11434` (5000 ms), `default_backend: ollama`, `flows_dir: ./flows`. Variables: `JEVALAN_CONFIG` (ruta del fichero si no se pasa `path`), `JEVALAN_ADDR`, `JEVALAN_DEFAULT_BACKEND`, `JEVALAN_FLOWS_DIR` pisan al fichero. `token` = valor de la variable `token_env` (por defecto `JEVALAN_TOKEN`); `api_key` = valor de `api_key_env`. Errores (mensaje claro, en español): `default_backend` inexistente, `url` no http(s), nombre de backend fuera de `[a-z0-9-]+` o igual a `v1`, `api_key_env` declarada pero vacía o ausente, YAML inválido. `env` se inyecta para poder testear; el binario pasa `|k| std::env::var(k).ok().or_else(|| dotenv.get(k).cloned())`.
 - `parse_dotenv`: líneas `CLAVE=valor`, ignora vacías y `#`, quita comillas simples o dobles envolventes, ignora `export ` inicial.
 - `new_trace_id()`: hex de los nanos del reloj + un contador atómico; único dentro del proceso.
 
@@ -1576,14 +1576,14 @@ Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 
 ```toml
 [package]
-name = "jevalon-daemon"
+name = "jevalan-daemon"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalon-events.workspace = true
-jevalon-flow = { path = "../jevalon-flow" }
+jevalan-events.workspace = true
+jevalan-flow = { path = "../jevalan-flow" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
@@ -1614,26 +1614,26 @@ futures-util = "0.3"
   7. `body_over_64_kib_is_413`.
   8. `backend_status_is_propagated` — backend responde 500 con `{"error":"x"}` → el cliente recibe 500 y ese body.
   9. `unreachable_backend_is_502` — backend apuntando a un puerto cerrado (bind y suelta un listener para obtener uno libre) → 502 con JSON `error`.
-  10. `passthrough_emits_its_events_in_order` — conecta `ws://…/events` con `tokio-tungstenite`, haz una llamada con `X-Jevalon-Client: crush`, lee 4 mensajes: tipos `REQUEST_RECEIVED`, `BACKEND_REQUEST`, `BACKEND_RESPONSE`, `PASSTHROUGH_DONE`, mismo `trace_id`, `seq` 1..4, `client == "crush"`, y ningún mensaje contiene el texto del `state`.
+  10. `passthrough_emits_its_events_in_order` — conecta `ws://…/events` con `tokio-tungstenite`, haz una llamada con `X-Jevalan-Client: crush`, lee 4 mensajes: tipos `REQUEST_RECEIVED`, `BACKEND_REQUEST`, `BACKEND_RESPONSE`, `PASSTHROUGH_DONE`, mismo `trace_id`, `seq` 1..4, `client == "crush"`, y ningún mensaje contiene el texto del `state`.
   11. `events_require_the_token_too` — con token, `ws://…/events` sin token falla el handshake; con `?token=t` conecta.
 
   Y tests unitarios:
   - en `config.rs`: carga desde YAML de ejemplo; `env` pisa `addr` y `default_backend`; `api_key_env` ausente → error; backend `v1` → error; `url` `ftp://` → error; `parse_dotenv` con comentarios, comillas y `export`.
   - en `bus.rs`: `slow_subscriber_sees_lagged` (capacidad 2, publica 5, el `recv` del suscriptor devuelve `Lagged(3)`); `lagged_event(3)` tiene `kind == Lagged { dropped: 3 }`; `tracer_numbers_events_from_one`.
 
-- [ ] **Step 3: Ejecuta** `cargo test -p jevalon-daemon`. Esperado: FAIL de compilación.
+- [ ] **Step 3: Ejecuta** `cargo test -p jevalan-daemon`. Esperado: FAIL de compilación.
 
 - [ ] **Step 4: Implementa** `config.rs`, `bus.rs`, `auth.rs`, `proxy.rs`, `ws.rs` y `lib.rs` según el comportamiento descrito. Notas:
   - `reqwest::Client` con `timeout` por petición (`RequestBuilder::timeout(backend.timeout)`).
   - En `proxy.rs`, mide `duration_ms` con `Instant::now()` (aquí sí se permite; es el daemon).
   - Mantén cada fichero corto y con una sola responsabilidad.
 
-- [ ] **Step 5: Ejecuta** `cargo test -p jevalon-daemon`. Esperado: verde.
+- [ ] **Step 5: Ejecuta** `cargo test -p jevalan-daemon`. Esperado: verde.
 
 - [ ] **Step 6: fmt + clippy + test** del workspace y commit:
 
 ```bash
-git add crates/jevalon-daemon Cargo.lock Cargo.toml
+git add crates/jevalan-daemon Cargo.lock Cargo.toml
 git commit -m "Erigir el daemon como proxy transparente de System One, con su bus y su custodia de credenciales
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
@@ -1641,18 +1641,18 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 
 ---
 
-## Task 6: Daemon — registro de flujos, recarga, `/v1/decide`, `/v1/flows` y `jevalon serve` — Sonnet 5.5
+## Task 6: Daemon — registro de flujos, recarga, `/v1/decide`, `/v1/flows` y `jevalan serve` — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-daemon/src/flows.rs`, `src/decide.rs`, `tests/decide.rs`, `tests/flows.rs`
-- Modify: `crates/jevalon-daemon/src/lib.rs`, `src/ws.rs`, `crates/jevalon/Cargo.toml`, `crates/jevalon/src/main.rs`
+- Create: `crates/jevalan-daemon/src/flows.rs`, `src/decide.rs`, `tests/decide.rs`, `tests/flows.rs`
+- Modify: `crates/jevalan-daemon/src/lib.rs`, `src/ws.rs`, `crates/jevalan/Cargo.toml`, `crates/jevalan/src/main.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_flow::{parse, Flow, Run, Next, Reply, PathStep, question, request_body, reply_from_response}`; `proxy::call_backend`; `Bus`, `Tracer`.
+- Consumes: `jevalan_flow::{parse, Flow, Run, Next, Reply, PathStep, question, request_body, reply_from_response}`; `proxy::call_backend`; `Bus`, `Tracer`.
 - Produces:
   - `flows::Registry`: `Registry::new()`, `load_dir(&self, dir: &Path, cfg: &Config, bus: &Bus)`, `load_file(&self, path: &Path, cfg: &Config, bus: &Bus)`, `remove(&self, name: &str, bus: &Bus)`, `get(&self, name: &str) -> Option<Arc<Flow>>`, `loaded_events(&self) -> Vec<Event>` (un `FLOW_LOADED` por flujo con `trace_id = flow:<n>:<versión>`, `seq = 1`), `list(&self) -> serde_json::Value`, `watch(self: Arc<Self>, cfg: Arc<Config>, bus: Bus) -> notify::Result<notify::RecommendedWatcher>`.
   - `AppState` gana `flows: Arc<Registry>`.
-  - Binario: subcomando `jevalon serve [--config <path>]`.
+  - Binario: subcomando `jevalan serve [--config <path>]`.
 
 **Comportamiento:**
 - **Registro:** guarda `Arc<Flow>` por nombre y una versión por nombre (sube en cada carga válida). Solo ficheros `*.yaml` / `*.yml`; nombre = `file_stem`. Al cargar: `parse(name, texto, &backends, &default_backend)`. Válido → sustituye, sube versión, publica `FLOW_LOADED{flow, nodes, definition: serde_json::to_value(&*flow)}` con `trace_id = flow:<n>:<v>`. Inválido → **no** toca la versión cargada (si existe), guarda el motivo en `invalid`, publica `FLOW_INVALID{flow, reason}` con `trace_id = flow:<n>:invalid:<contador>`. Fichero borrado → quita el flujo y el inválido, publica `FLOW_REMOVED` con `trace_id = flow:<n>:removed:<contador>`. Error de lectura (fichero a medio escribir, bloqueado) → se trata como inválido.
@@ -1665,9 +1665,9 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
   - `Next::Outcome{outcome, data}` → `DECISION_MADE{flow, outcome, path_len, duration_ms}` y `200 {"flow","outcome","data"?,"trace_id","path"}`.
   - `Next::Failed{node, error}` → `ERROR{stage: "backend", message: "<node>: <error>"}` y `502 {"error","flow","trace_id","path"}`.
   - El `Arc<Flow>` se clona al empezar: una recarga a mitad no afecta a la ejecución en curso.
-- **`jevalon serve`:** lee `.env` del directorio actual si existe (`parse_dotenv`), carga config con `env = |k| std::env::var(k).ok().or_else(|| dotenv.get(k).cloned())`, crea el runtime tokio y llama a `jevalon_daemon::serve(cfg)`; `serve` carga `flows_dir`, arranca el watcher, imprime `jevalon escuchando en http://<addr>` y termina limpio con Ctrl‑C. Error de config → mensaje y `ExitCode::from(2)`. El subcomando `tui` existente no cambia en esta tarea.
+- **`jevalan serve`:** lee `.env` del directorio actual si existe (`parse_dotenv`), carga config con `env = |k| std::env::var(k).ok().or_else(|| dotenv.get(k).cloned())`, crea el runtime tokio y llama a `jevalan_daemon::serve(cfg)`; `serve` carga `flows_dir`, arranca el watcher, imprime `jevalan escuchando en http://<addr>` y termina limpio con Ctrl‑C. Error de config → mensaje y `ExitCode::from(2)`. El subcomando `tui` existente no cambia en esta tarea.
 
-- [ ] **Step 1: Tests** (`tests/decide.rs`, `tests/flows.rs`, `#[tokio::test]`). Usa un backend falso con guion: un handler que lee el body, mira el nombre de la única pregunta y responde lo que diga un `HashMap<String, (u16, String)>` compartido (por defecto 500). Directorio temporal: `std::env::temp_dir().join(format!("jevalon-test-{}", new_trace_id()))`, borrado al final.
+- [ ] **Step 1: Tests** (`tests/decide.rs`, `tests/flows.rs`, `#[tokio::test]`). Usa un backend falso con guion: un handler que lee el body, mira el nombre de la única pregunta y responde lo que diga un `HashMap<String, (u16, String)>` compartido (por defecto 500). Directorio temporal: `std::env::temp_dir().join(format!("jevalan-test-{}", new_trace_id()))`, borrado al final.
   - `decide_follows_the_flow_and_returns_the_path` — `agent-guard` (copiado de `flows/`), guion `destructive → noul 0.1 conf 0.9`, `kind → choice code-edit 0.9` → 200, `outcome == "allow"`, `path` con 2 pasos y puertos `false`, `code-edit`.
   - `backend_failure_takes_the_error_port` — `destructive` responde 500 → `outcome == "abstain"`, `path[0].port == "error"`.
   - `malformed_backend_answer_takes_the_error_port` — `destructive` responde 200 con `{"answers":{}}` → `abstain`.
@@ -1681,15 +1681,15 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
   - `deleted_file_stops_serving` — borra el YAML; `decide` acaba en 404.
   - En `flows.rs` (unitario, sin red): `loaded_events` usa `flow:<n>:<v>` y la versión sube al recargar.
 
-- [ ] **Step 2: Ejecuta** `cargo test -p jevalon-daemon`. Esperado: FAIL de compilación.
+- [ ] **Step 2: Ejecuta** `cargo test -p jevalan-daemon`. Esperado: FAIL de compilación.
 
-- [ ] **Step 3: Implementa** `flows.rs`, `decide.rs`, los cambios en `lib.rs`/`ws.rs` y el subcomando `serve` (añade `jevalon-daemon` y `tokio` a `crates/jevalon/Cargo.toml`; amplía `tests/cli.rs` con `serve_with_bad_config_exits_2`: config apuntando a un `default_backend` inexistente).
+- [ ] **Step 3: Implementa** `flows.rs`, `decide.rs`, los cambios en `lib.rs`/`ws.rs` y el subcomando `serve` (añade `jevalan-daemon` y `tokio` a `crates/jevalan/Cargo.toml`; amplía `tests/cli.rs` con `serve_with_bad_config_exits_2`: config apuntando a un `default_backend` inexistente).
 
 - [ ] **Step 4: Ejecuta** `cargo test`. Esperado: verde. Si un test de recarga es intermitente en Windows (notify agrupa eventos), aumenta el sondeo, no metas `sleep` fijos.
 
 - [ ] **Step 5: Prueba de humo manual** (sin backends reales):
 ```bash
-cargo run -p jevalon -- serve &
+cargo run -p jevalan -- serve &
 curl -s http://127.0.0.1:8080/healthz          # ok
 curl -s http://127.0.0.1:8080/v1/flows | head -c 300
 curl -s -X POST http://127.0.0.1:8080/v1/decide/agent-guard -d '{"state":"ls"}'   # 200 abstain (ollama caído → error)
@@ -1711,20 +1711,20 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ## Task 7: TUI — migración al contrato v2 y generador sobre flujos — Sonnet 5.5
 
 **Files:**
-- Modify: `crates/jevalon-events/src/lib.rs` (retirar v1), `crates/jevalon-tui/src/{fake.rs, store.rs, screen.rs, app.rs, theme.rs, fx.rs}`, `src/topology/{model.rs, reducer.rs, layout.rs, mod.rs}`, `src/widgets/{topology.rs, metrics.rs, feed.rs}`, `src/screens/{dashboard.rs, trace.rs}`, snapshots
+- Modify: `crates/jevalan-events/src/lib.rs` (retirar v1), `crates/jevalan-tui/src/{fake.rs, store.rs, screen.rs, app.rs, theme.rs, fx.rs}`, `src/topology/{model.rs, reducer.rs, layout.rs, mod.rs}`, `src/widgets/{topology.rs, metrics.rs, feed.rs}`, `src/screens/{dashboard.rs, trace.rs}`, snapshots
 - Delete: `schema/fixtures/*.json` de v1 (deja `schema/fixtures/v2/`)
 
 **Interfaces:**
-- Consumes: `jevalon_events::v2::*`, `jevalon_flow::{parse, Flow, Run, Next, Reply}`.
+- Consumes: `jevalan_events::v2::*`, `jevalan_flow::{parse, Flow, Run, Next, Reply}`.
 - Produces (las usan las Tareas 8 y 9):
-  - `jevalon_events`: `lib.rs` queda en `pub mod v2; pub use v2::*;` (el daemon sigue compilando con `v2::`).
-  - `Ctx` gana `pub flows: BTreeMap<String, Arc<jevalon_flow::Flow>>`, actualizado en `App` con `FLOW_LOADED` (`serde_json::from_value::<Flow>(definition)`; si falla, se ignora) y `FLOW_REMOVED`.
+  - `jevalan_events`: `lib.rs` queda en `pub mod v2; pub use v2::*;` (el daemon sigue compilando con `v2::`).
+  - `Ctx` gana `pub flows: BTreeMap<String, Arc<jevalan_flow::Flow>>`, actualizado en `App` con `FLOW_LOADED` (`serde_json::from_value::<Flow>(definition)`; si falla, se ignora) y `FLOW_REMOVED`.
   - `topology::NodeId { Client(String), Overflow, Hub, Port(String), Backend(String) }`, `topology::PASSTHROUGH: &str = "passthrough"`, `Topology::new()` (sin argumentos; empieza con el puerto `passthrough` y sin backends), `topology.ports() -> &[String]`, `topology.backends() -> impl Iterator<Item = (&str, BackendState)>`.
   - `PacketStatus { Ok, Failed, Outcome(String) }` (Clone, no Copy); `theme::outcome(&str) -> Style`, `theme::packet(&PacketStatus) -> Style`.
   - `fake::{FLOWS, BACKENDS, flows() -> Vec<Flow>, trace(rng, trace_id, client, flows: &[Flow], down: Option<&str>) -> Vec<(Duration, Event)>, spawn(rate, seed) -> Receiver<Event>}`.
 
 **Qué cambia:**
-- **`jevalon-events`:** borra los tipos v1, sus tests y `schema/fixtures/*.json` de v1; `lib.rs` = cabecera + `pub mod v2; pub use v2::*;`. `SCHEMA_VERSION` pasa a ser el de v2.
+- **`jevalan-events`:** borra los tipos v1, sus tests y `schema/fixtures/*.json` de v1; `lib.rs` = cabecera + `pub mod v2; pub use v2::*;`. `SCHEMA_VERSION` pasa a ser el de v2.
 - **Topología** (`model.rs`/`reducer.rs`): `Hook→Port`, `Engine→Backend`, `EngineState→BackendState`, `engine_edges→port_backend_edges`. Mapeo de eventos:
   - `REQUEST_RECEIVED{client, flow, backend}`: igual que antes (cliente nuevo → `Cue::ClientJoined`); recuerda `trace → (cliente, puerto)` con puerto = `flow` o `PASSTHROUGH`; paquete `Client → Hub` `Ok`. Si `backend` es `Some`, asegura el chip.
   - `BACKEND_REQUEST{backend}`: asegura el chip, registra la arista `(puerto, backend)`, paquete `Port → Backend` `Ok`.
@@ -1744,7 +1744,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 - **Generador falso:** `FLOWS` = `[("agent-guard", include_str!("../../../flows/agent-guard.yaml")), ("model-route", include_str!("../../../flows/model-route.yaml"))]`, `BACKENDS = ["typesafe", "ollama"]`, `flows()` los parsea (panic si no validan: son del repo). Al arrancar, `spawn` emite un `FLOW_LOADED` por flujo (`trace_id = flow:<n>:1`). `trace()`:
   - 85 % `decide` sobre un flujo al azar: recorre con `Run`; para cada `Ask`, respuesta aleatoria determinista (noul `unit()`, choice opción al azar, score `unit() * (niveles-1)`, confianza `0.4 + 0.6 * unit()`); `Err` si el backend es el caído (`down`) o con prob. 0.03; latencias `typesafe` 80–250 ms, `ollama` 20–120 ms. Emite exactamente la secuencia del daemon (Tarea 6), terminando en `DECISION_MADE` o en `ERROR` si el `Run` falla.
   - 15 % passthrough a un backend al azar: `REQUEST_RECEIVED{endpoint: Systemone, backend}`, `BACKEND_REQUEST`, `BACKEND_RESPONSE`, `PASSTHROUGH_DONE`.
-  - `down_backend(elapsed)` sustituye a `down_engine` (mismo ritmo: un backend caído unos segundos de vez en cuando). Conserva `Rng`, `pick_client`, `active_clients` y `rfc3339` pasa a ser `jevalon_events::rfc3339`.
+  - `down_backend(elapsed)` sustituye a `down_engine` (mismo ritmo: un backend caído unos segundos de vez en cuando). Conserva `Rng`, `pick_client`, `active_clients` y `rfc3339` pasa a ser `jevalan_events::rfc3339`.
 - **`Ctx::new`:** `topo: Topology::new()`, `flows: BTreeMap::new()`.
 
 - [ ] **Step 1: Tests nuevos/actualizados** (además de adaptar los existentes):
@@ -1758,7 +1758,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 
 - [ ] **Step 3: Ejecuta** `INSTA_UPDATE=always cargo test`, revisa cada `.snap` cambiado, y después `cargo test` limpio.
 
-- [ ] **Step 4: Prueba manual:** `cargo run -p jevalon -- tui --fake --fx full` unos segundos; comprueba que se ven los dos flujos y `passthrough` como puertos, los dos chips, paquetes moviéndose y el feed con outcomes. Describe lo que ves en el informe.
+- [ ] **Step 4: Prueba manual:** `cargo run -p jevalan -- tui --fake --fx full` unos segundos; comprueba que se ven los dos flujos y `passthrough` como puertos, los dos chips, paquetes moviéndose y el feed con outcomes. Describe lo que ves en el informe.
 
 - [ ] **Step 5: fmt + clippy + test** y commit:
 
@@ -1776,8 +1776,8 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ## Task 8: TUI — fuente en vivo por WebSocket — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/live.rs`
-- Modify: `crates/jevalon-tui/Cargo.toml` (`tungstenite`), `src/lib.rs`, `src/run.rs`, `src/screen.rs`, `src/app.rs`, `src/fake.rs`, `src/screens/dashboard.rs` (cabecera), `crates/jevalon/src/main.rs`, `crates/jevalon/tests/cli.rs`
+- Create: `crates/jevalan-tui/src/live.rs`
+- Modify: `crates/jevalan-tui/Cargo.toml` (`tungstenite`), `src/lib.rs`, `src/run.rs`, `src/screen.rs`, `src/app.rs`, `src/fake.rs`, `src/screens/dashboard.rs` (cabecera), `crates/jevalan/src/main.rs`, `crates/jevalan/tests/cli.rs`
 
 **Interfaces:**
 - Produces:
@@ -1791,16 +1791,16 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 - `live::spawn` lanza un hilo: bucle { envía `Status(Connecting)`; `tungstenite::connect` con una petición que lleva `Authorization: Bearer <token>` si hay token; si conecta → `Status(Connected)` y resetea el backoff; lee mensajes: `Text` → `serde_json::from_str::<Event>` → `Feed::Event` (los que no parsean se descartan y se cuentan en un contador del hilo; no rompen la conexión); `Close`/error → `Status(Disconnected(motivo))`; espera el backoff (0,5 s doblando hasta 10 s) }. Termina cuando `send` falla (la TUI cerró).
 - Cabecera: `fake` como hoy; en vivo `live · conectado` / `live · conectando…` / `live · sin conexión: <motivo> (reintentando)`.
 - La deduplicación del `Store` por `(trace_id, seq)` ya evita duplicados al reconectar; `App` solo aplica a `ctx.flows` y a la topología los eventos que el store acepta como nuevos.
-- CLI: `jevalon tui [--url <ws>] [--token <t>]` con `--url` por defecto `ws://127.0.0.1:8080/events` y `--token` con `env = "JEVALON_TOKEN"`; `--fake` sigue igual. Sin `--fake` → fuente en vivo (se elimina el mensaje «por ahora la única fuente es --fake»).
+- CLI: `jevalan tui [--url <ws>] [--token <t>]` con `--url` por defecto `ws://127.0.0.1:8080/events` y `--token` con `env = "JEVALAN_TOKEN"`; `--fake` sigue igual. Sin `--fake` → fuente en vivo (se elimina el mensaje «por ahora la única fuente es --fake»).
 
 - [ ] **Step 1: Tests:**
   - `live.rs`: servidor de prueba con `std::net::TcpListener` en `127.0.0.1:0` + `tungstenite::accept_hdr` en un hilo, que comprueba la cabecera `Authorization` y envía dos eventos v2 y cierra. `receives_status_then_events` (orden: `Connecting`, `Connected`, `Event`, `Event`, `Disconnected`); `reconnects_after_a_drop` (tras `Disconnected` llega otro `Connecting`); `bad_json_is_skipped` (el servidor manda `"basura"` y luego un evento válido: llega solo el válido).
   - `app.rs`: `replayed_flow_loaded_is_ignored` — el mismo `FLOW_LOADED` dos veces deja `ctx.flows.len() == 1` y un solo puerto; `status_updates_the_header`.
-  - `crates/jevalon/tests/cli.rs`: `tui --help` lista `--url` y `--token`.
+  - `crates/jevalan/tests/cli.rs`: `tui --help` lista `--url` y `--token`.
 
 - [ ] **Step 2: Implementa.** `tungstenite` sin TLS (solo `ws://` local); si hace falta, `default-features = false, features = ["handshake"]`.
 
-- [ ] **Step 3: Prueba manual** con el daemon de la Tarea 6: terminal 1 `cargo run -p jevalon -- serve`; terminal 2 `cargo run -p jevalon -- tui`; terminal 3 un `curl` a `/v1/decide/agent-guard`. Comprueba que aparecen los puertos de los flujos, que el feed recibe la decisión (será `abstain` si Ollama no está) y que al parar el daemon la cabecera dice «sin conexión» y al relanzarlo reconecta. Describe el resultado.
+- [ ] **Step 3: Prueba manual** con el daemon de la Tarea 6: terminal 1 `cargo run -p jevalan -- serve`; terminal 2 `cargo run -p jevalan -- tui`; terminal 3 un `curl` a `/v1/decide/agent-guard`. Comprueba que aparecen los puertos de los flujos, que el feed recibe la decisión (será `abstain` si Ollama no está) y que al parar el daemon la cabecera dice «sin conexión» y al relanzarlo reconecta. Describe el resultado.
 
 - [ ] **Step 4: fmt + clippy + test** y commit:
 
@@ -1816,7 +1816,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ## Task 9: TUI — pantalla de flujo — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/flow_activity.rs`, `src/widgets/flow_graph.rs`, `src/screens/flow.rs`
+- Create: `crates/jevalan-tui/src/flow_activity.rs`, `src/widgets/flow_graph.rs`, `src/screens/flow.rs`
 - Modify: `src/lib.rs`, `src/widgets/mod.rs`, `src/screens/mod.rs`, `src/screen.rs` (`Ctx.activity`), `src/app.rs`, `src/screens/dashboard.rs`, `src/theme.rs`
 
 **Interfaces:**
@@ -1856,21 +1856,21 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ## Task 10: Documentación y verificación final — Sonnet 5.5
 
 **Files:**
-- Modify: `docs/local-development.md` (reescritura), `config.example.yaml` (formato nuevo), `.env.example` si existe en el worktree (añadir `TYPESAFE_API_KEY=` y `JEVALON_TOKEN=`)
+- Modify: `docs/local-development.md` (reescritura), `config.example.yaml` (formato nuevo), `.env.example` si existe en el worktree (añadir `TYPESAFE_API_KEY=` y `JEVALAN_TOKEN=`)
 
 - [ ] **Step 1: `docs/local-development.md`**, en inglés como el actual, con formato Markdown correcto (el actual tiene bloques de código rotos y una tabla aplastada en una línea: rehazlo entero):
   - Requisitos y la nota de Windows sobre `link.exe` y el PATH.
-  - `jevalon serve`: config, `.env`, backends (Ollama local, TypeSafe con `TYPESAFE_API_KEY`), `flows/`.
-  - Ejemplos `curl` de passthrough (`/ollama/v1/systemone`, `/typesafe/v1/systemone`) y de `decide` (`/v1/decide/agent-guard`), con `X-Jevalon-Client`.
+  - `jevalan serve`: config, `.env`, backends (Ollama local, TypeSafe con `TYPESAFE_API_KEY`), `flows/`.
+  - Ejemplos `curl` de passthrough (`/ollama/v1/systemone`, `/typesafe/v1/systemone`) y de `decide` (`/v1/decide/agent-guard`), con `X-Jevalan-Client`.
   - Formato de un flujo (enlace a la spec) y recarga en caliente.
-  - `jevalon tui` (en vivo) y `jevalon tui --fake`; tabla de teclas (globales, dashboard, pantalla de flujo, traza) en filas separadas.
+  - `jevalan tui` (en vivo) y `jevalan tui --fake`; tabla de teclas (globales, dashboard, pantalla de flujo, traza) en filas separadas.
 - [ ] **Step 2: `config.example.yaml`** con el ejemplo de la sección 4.1 de la spec.
 - [ ] **Step 3: Verificación final:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` — copia el resumen de `test result` al informe. Repite la prueba de humo de la Tarea 6 y la manual de la Tarea 8.
 - [ ] **Step 4: Commit:**
 
 ```bash
 git add docs config.example.yaml .env.example
-git commit -m "Documentar con esmero cómo servir, consultar y contemplar jevalon
+git commit -m "Documentar con esmero cómo servir, consultar y contemplar jevalan
 
 Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```

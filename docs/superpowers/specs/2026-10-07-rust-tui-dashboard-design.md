@@ -2,12 +2,12 @@
 
 Fecha: 2026-10-07
 Estado: aprobado en conversación, pendiente de revisión de spec
-Specs previas: `2026-05-10-jevalon-design.md` (Hito 1), `2026-05-11-tui-architecture-design.md`,
+Specs previas: `2026-05-10-jevalan-design.md` (Hito 1), `2026-05-11-tui-architecture-design.md`,
 `2026-05-11-topology-view-design.md` (versión Go, sustituida por esta)
 
 ## 1. Contexto y propósito
 
-jevalon se reescribe entero en **Rust**. El código Go actual es un arranque
+jevalan se reescribe entero en **Rust**. El código Go actual es un arranque
 temprano y sirve solo como **referencia** (ideas, contratos, casos de test); no
 se conserva. Motivo: las librerías TUI de Go (Charm) se quedan cortas en lo
 visual; el ecosistema `ratatui` (en particular `rataflow` para grafos de nodos)
@@ -33,9 +33,9 @@ Workspace Cargo en la raíz del repo, conviviendo con el Go:
 ```
 Cargo.toml                      # [workspace] members = ["crates/*"]
 crates/
-├─ jevalon-events/              # contrato de eventos (compartido con el daemon futuro)
+├─ jevalan-events/              # contrato de eventos (compartido con el daemon futuro)
 │  └─ src/lib.rs
-├─ jevalon-tui/                 # librería de la TUI
+├─ jevalan-tui/                 # librería de la TUI
 │  └─ src/
 │     ├─ lib.rs
 │     ├─ app.rs                 # estado App, enum Msg, bucle, pila de pantallas
@@ -56,8 +56,8 @@ crates/
 │     └─ screens/
 │        ├─ dashboard.rs
 │        └─ trace.rs
-└─ jevalon/                     # binario
-   └─ src/main.rs               # `jevalon tui --fake [--fx ...] [--fake-rate N] [--fake-seed N]`
+└─ jevalan/                     # binario
+   └─ src/main.rs               # `jevalan tui --fake [--fx ...] [--fake-rate N] [--fake-seed N]`
 ```
 
 **Dependencias:** `ratatui` 0.30, `crossterm`, `rataflow` 0.1, `tachyonfx`,
@@ -73,10 +73,10 @@ desarrollo, `insta` (snapshots del render).
 - El tiempo se pasa siempre como parámetro (`now: Instant`) a la lógica pura;
   nada puro llama a `Instant::now()`.
 
-**Configuración en este sub‑proyecto:** solo `--fx` / `JEVALON_FX`,
+**Configuración en este sub‑proyecto:** solo `--fx` / `JEVALAN_FX`,
 `--fake-rate`, `--fake-seed`. El `config.yaml` llega con el núcleo.
 
-## 3. Contrato de eventos (`jevalon-events`)
+## 3. Contrato de eventos (`jevalan-events`)
 
 Mismo JSON que el daemon Go (envelope v1):
 
@@ -240,7 +240,7 @@ motores debajo del hub, repartidos. Todas las posiciones caen dentro de
 ### 7.3 Dashboard
 
 De arriba abajo:
-1. **Cabecera:** `jevalon · fake · <req/s> req/s · fx:<modo>` (+ `descartados: N` si N > 0, + `fuente: cerrada` si el canal se cerró, + `PAUSA` si está pausado).
+1. **Cabecera:** `jevalan · fake · <req/s> req/s · fx:<modo>` (+ `descartados: N` si N > 0, + `fuente: cerrada` si el canal se cerró, + `PAUSA` si está pausado).
 2. **Topología:** ocupa todo el espacio libre.
 3. **Barra de métricas:** sparkline req/s (60 s), % allow/deny/abstain, errores,
    latencia de jev/laya. Con un nodo seleccionado, muestra sus datos en su lugar
@@ -287,7 +287,7 @@ falte. La decisión y su motivo se anotan en este documento (§11).
 ### 7.6 Efectos (`fx.rs`)
 
 - `enum FxMode { Off, Events, Full }`, por defecto `Events`; `--fx` /
-  `JEVALON_FX`; `f` cicla en caliente.
+  `JEVALAN_FX`; `f` cicla en caliente.
 - Los `Cue` del reducer se traducen a efectos tachyonfx; la topología no conoce
   tachyonfx.
 
@@ -318,7 +318,7 @@ selección. Ningún otro módulo define colores.
 
 | Qué | Cómo |
 |---|---|
-| `jevalon-events` | cada fixture de `schema/fixtures/` deserializa y re‑serializa equivalente |
+| `jevalan-events` | cada fixture de `schema/fixtures/` deserializa y re‑serializa equivalente |
 | `fake::trace` | misma semilla → misma traza; trazas bien formadas (empieza en `REQUEST_RECEIVED`, acaba en `DECISION_MADE`, `seq` estrictamente creciente, `deny` corta los hooks siguientes, `ok=false` → `ERROR` + `abstain`) |
 | `store` | ingesta, orden, duplicados, ventana de 60 s, %, por motor, por cliente, tope de 500 trazas |
 | `topology` | cada fila de la tabla de §6.2 (modelo + `Cue`), caducidad de paquetes, `Idle`/expulsión, tope de 5 + `Overflow`, determinismo, `layout` dentro del área |
@@ -341,7 +341,7 @@ selección. Ningún otro módulo define colores.
 
 ## 11. Decisiones registradas
 
-- Rust para todo jevalon; Go solo como referencia.
+- Rust para todo jevalan; Go solo como referencia.
 - Arquitectura estilo Elm con pantallas en pila; bucle síncrono, sin tokio en la TUI.
 - Clientes: nodo por cliente, tope de 5 visibles + `Overflow`, `Idle` a 10 s, fuera a 30 s.
 - Hooks como subnodos del hub.
@@ -358,7 +358,7 @@ selección. Ningún otro módulo define colores.
 
 ## 12. Reparto por modelo
 
-- **Haiku 4.5** (puro, acotado, con test exacto): `jevalon-events` + fixtures,
+- **Haiku 4.5** (puro, acotado, con test exacto): `jevalan-events` + fixtures,
   `fake::trace`, `store`, `topology` (modelo, reducer, layout).
 - **Sonnet 5.5** (integración y criterio visual): prueba de rataflow / plan B,
   widget de topología, `app` y `screen`, dashboard, traza, `fx`, `theme`, hilo de

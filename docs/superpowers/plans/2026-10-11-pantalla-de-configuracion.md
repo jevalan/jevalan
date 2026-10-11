@@ -1,10 +1,10 @@
-# Pantalla de configuración y `jevalon servers` — Plan de implementación
+# Pantalla de configuración y `jevalan servers` — Plan de implementación
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Que jevalon sepa qué servidores de modelos locales existen, si están vivos, cómo se arrancan y con qué configuración corre su daemon; y que la TUI pueda arrancarlos, pararlos y editar esa configuración sin salir de ella.
+**Goal:** Que jevalan sepa qué servidores de modelos locales existen, si están vivos, cómo se arrancan y con qué configuración corre su daemon; y que la TUI pueda arrancarlos, pararlos y editar esa configuración sin salir de ella.
 
-**Architecture:** Un crate nuevo, `jevalon-servers`, con la lógica y sin UI (registro `servers.yaml`, procesos desacoplados con `.pid`, sonda de puerto, borrador de la config del daemon por parches). La TUI depende de él y añade una pantalla; el binario añade el subcomando `jevalon servers`. El daemon solo cambia en una cosa: `daemon.json` publica la ruta de su fichero de config.
+**Architecture:** Un crate nuevo, `jevalan-servers`, con la lógica y sin UI (registro `servers.yaml`, procesos desacoplados con `.pid`, sonda de puerto, borrador de la config del daemon por parches). La TUI depende de él y añade una pantalla; el binario añade el subcomando `jevalan servers`. El daemon solo cambia en una cosa: `daemon.json` publica la ruta de su fichero de config.
 
 **Tech Stack:** Rust 2024 (workspace, `rust-version = 1.89`), `serde`/`serde_yaml`, `ratatui` 0.30 + `rataflow` (la TUI), `std::net::TcpStream` para la sonda, `cmd /c` para lanzar. Sin dependencias nuevas fuera de las que ya usa el workspace.
 
@@ -13,12 +13,12 @@
 ## Global Constraints
 
 - **Idioma**: comentarios, doc-comments y mensajes de la CLI en **español ceremonioso**; las guías de desarrollo en inglés; las specs en español. Se imita el fichero que se toca, no se convierte.
-- **Validación**: la config del daemon se valida con `jevalon_daemon::config::load` —**la autoridad es el propio daemon**, nunca una copia de sus reglas—.
+- **Validación**: la config del daemon se valida con `jevalan_daemon::config::load` —**la autoridad es el propio daemon**, nunca una copia de sus reglas—.
 - **Nada de `deny_unknown_fields`**: la config del daemon y sus backends lo llevan. No se le añaden campos: el registro vive en su propio fichero (`servers.yaml`).
 - **Edición del texto, no reserialización**: `serde_yaml` no conserva comentarios y `lab/config.local.yaml` está comentado. El borrador parchea el texto.
 - **El registro no guarda secretos**: ni claves ni valores de `api_key_env`.
 - **Calidad por tarea**: `cargo fmt --all -- --check`, `cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo test -p <crate>` **y `cargo doc -p <crate> --no-deps`** en verde antes de commitear. La cuarta no es adorno: `clippy --all-targets` no mira la documentación, y en la tarea 1 un enlace intra-doc a un elemento privado solo lo delató `cargo doc`.
-- **Compilación**: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalon-servers-target"` (el `target/` del repo y `G:` dan problemas de permisos; véase `AGENTS.md` §2).
+- **Compilación**: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalan-servers-target"` (el `target/` del repo y `G:` dan problemas de permisos; véase `AGENTS.md` §2).
 - **El árbol está a medio migrar a manifest v2** (`AGENTS.md` §8): `cargo test --workspace` **no** pasa por causas ajenas. La puerta de cada tarea es **su** crate, no el workspace.
 
 ## Review Focus
@@ -33,45 +33,45 @@ Las cinco cosas que más probablemente le muerdan a quien use esto, y la tarea q
 
 ---
 
-### Task 1: El crate `jevalon-servers` y el registro `servers.yaml`
+### Task 1: El crate `jevalan-servers` y el registro `servers.yaml`
 
 **Files:**
-- Create: `crates/jevalon-servers/Cargo.toml`
-- Create: `crates/jevalon-servers/src/lib.rs`
-- Create: `crates/jevalon-servers/src/registro.rs`
+- Create: `crates/jevalan-servers/Cargo.toml`
+- Create: `crates/jevalan-servers/src/lib.rs`
+- Create: `crates/jevalan-servers/src/registro.rs`
 - Modify: `Cargo.toml` (workspace: `members = ["crates/*"]` ya lo cubre; **no** hay que tocarlo)
 
 **Interfaces:**
-- Consumes: `jevalon_daemon::discovery::data_dir()` (ya existe, `crates/jevalon-daemon/src/discovery.rs:8`).
+- Consumes: `jevalan_daemon::discovery::data_dir()` (ya existe, `crates/jevalan-daemon/src/discovery.rs:8`).
 - Produces:
   - `pub struct Servidor { pub nombre, pub port, pub command, pub cwd: PathBuf, pub env: BTreeMap<String,String>, pub ready_ms: u64, pub log: PathBuf }`
   - `pub struct Registro { pub config: Option<PathBuf>, pub servers: BTreeMap<String, Servidor> }`
   - `pub fn leer(ruta: &Path) -> Result<Registro, String>`
   - `pub fn escribir(ruta: &Path, reg: &Registro) -> Result<(), String>`
   - `pub fn ruta_por_defecto() -> PathBuf` (`./servers.yaml`)
-  - `pub fn dir_pids() -> Option<PathBuf>` (`%LOCALAPPDATA%\jevalon\servers`)
+  - `pub fn dir_pids() -> Option<PathBuf>` (`%LOCALAPPDATA%\jevalan\servers`)
 
 - [ ] **Step 1: Create the crate manifest**
 
 ```toml
 [package]
-name = "jevalon-servers"
+name = "jevalan-servers"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalon-daemon = { path = "../jevalon-daemon" }
+jevalan-daemon = { path = "../jevalan-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 ```
 
-`serde_yaml` ya lo usa `jevalon-daemon`, así que la versión está probada en el árbol. No se añade ninguna dependencia nueva.
+`serde_yaml` ya lo usa `jevalan-daemon`, así que la versión está probada en el árbol. No se añade ninguna dependencia nueva.
 
 - [ ] **Step 2: Write the failing test**
 
 ```rust
-// crates/jevalon-servers/src/registro.rs — al final del fichero
+// crates/jevalan-servers/src/registro.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,7 +103,7 @@ servers:
             // Cada prueba necesita su directorio: corren en paralelo y comparten `temp_dir()`.
             static SIGUIENTE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = SIGUIENTE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("jevalon-servers-{}-{n}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("jevalan-servers-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -183,7 +183,7 @@ servers:
 
 **Declara antes el módulo** (`pub mod registro;` en `lib.rs`), y corre:
 
-Run: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalon-servers-target"; cargo test -p jevalon-servers`
+Run: `$env:CARGO_TARGET_DIR = "$env:TEMP\jevalan-servers-target"; cargo test -p jevalan-servers`
 Expected: FAIL de compilación con **17 errores**. No esperes `error[E0433]` sobre el módulo —ya está declarado—: lo que falta es su contenido, así que saldrán `cannot find function 'leer'`, `cannot find type 'Servidor'`, `cannot find function 'dir_pids'` y `cannot find function 'ruta_por_defecto'`.
 
 **Trampa, y es la razón de declarar el módulo primero**: un `.rs` que ningún módulo declara **no da error**. Rust lo ignora, la suite dice `test result: ok. 0 passed; 0 failed` y **devuelve 0** — un verde falso que hace creer que los tests corrieron. Comprobado. Si al correr esto ves `0 passed`, no has visto el rojo: revisa que `lib.rs` declare el módulo.
@@ -191,9 +191,9 @@ Expected: FAIL de compilación con **17 errores**. No esperes `error[E0433]` sob
 - [ ] **Step 4: Write minimal implementation**
 
 ```rust
-// crates/jevalon-servers/src/lib.rs
+// crates/jevalan-servers/src/lib.rs
 //! Servidores de modelos locales: qué existe, cómo se arranca y con qué config corre el daemon.
-//! Lógica pura y sin UI: la TUI y el subcomando `jevalon servers` la usan por igual.
+//! Lógica pura y sin UI: la TUI y el subcomando `jevalan servers` la usan por igual.
 
 pub mod registro;
 
@@ -201,7 +201,7 @@ pub use registro::{Registro, Servidor, dir_pids, escribir, leer, ruta_por_defect
 ```
 
 ```rust
-// crates/jevalon-servers/src/registro.rs
+// crates/jevalan-servers/src/registro.rs
 //! El registro `servers.yaml`: qué servidores existen en esta máquina y cómo se arrancan.
 
 use serde::{Deserialize, Serialize};
@@ -253,14 +253,14 @@ struct Crudo {
     servers: BTreeMap<String, Servidor>,
 }
 
-/// Ruta del registro por defecto: `./servers.yaml`, junto a donde se ejecute jevalon.
+/// Ruta del registro por defecto: `./servers.yaml`, junto a donde se ejecute jevalan.
 pub fn ruta_por_defecto() -> PathBuf {
     PathBuf::from("./servers.yaml")
 }
 
 /// El directorio de datos donde viven los `.pid`: el mismo que ya usa `daemon.json`.
 pub fn dir_pids() -> Option<PathBuf> {
-    jevalon_daemon::discovery::data_dir().map(|d| d.join("servers"))
+    jevalan_daemon::discovery::data_dir().map(|d| d.join("servers"))
 }
 
 /// Lee el registro. Un fichero que no se entiende, o un servidor al que le falta lo indispensable,
@@ -291,7 +291,7 @@ pub fn leer(ruta: &Path) -> Result<Registro, String> {
     Ok(Registro { config: crudo.config, servers })
 }
 
-/// Escribe el registro. No conserva comentarios: el registro lo genera jevalon, no se edita a mano.
+/// Escribe el registro. No conserva comentarios: el registro lo genera jevalan, no se edita a mano.
 pub fn escribir(ruta: &Path, reg: &Registro) -> Result<(), String> {
     let texto = serde_yaml::to_string(reg).map_err(|e| format!("no se puede serializar: {e}"))?;
     if let Some(dir) = ruta.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -303,16 +303,16 @@ pub fn escribir(ruta: &Path, reg: &Registro) -> Result<(), String> {
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-servers`
+Run: `cargo test -p jevalan-servers`
 Expected: PASS — `test result: ok. 4 passed; 0 failed`.
 
 - [ ] **Step 6: Quality gates and commit**
 
 ```bash
 cargo fmt --all
-cargo clippy -p jevalon-servers --all-targets -- -D warnings
-cargo test -p jevalon-servers
-git add crates/jevalon-servers
+cargo clippy -p jevalan-servers --all-targets -- -D warnings
+cargo test -p jevalan-servers
+git add crates/jevalan-servers
 git commit -m "feat(servers): el crate y el registro de servidores locales"
 ```
 
@@ -322,7 +322,7 @@ git commit -m "feat(servers): el crate y el registro de servidores locales"
 
 > **NOTA (2026-10-11, tras ejecutar y revisar la tarea 2).** El código de esta tarea **ya está en el
 > árbol** y difiere del bloque de abajo en dos cosas que su revisión obligó, así que **no copies el
-> `estado` que sigue: léelo del fichero** (`crates/jevalon-servers/src/proceso.rs`).
+> `estado` que sigue: léelo del fichero** (`crates/jevalan-servers/src/proceso.rs`).
 >
 > 1. **`estado` es una función pura: lee y no escribe.** No borra el `.pid` caduco. Dos llamadas
 >    seguidas dan lo mismo, que es lo que permite a `arrancar` y a la pantalla decidir con un solo
@@ -337,8 +337,8 @@ git commit -m "feat(servers): el crate y el registro de servidores locales"
 > arrancado» sin mirar de quién es, y es suya la responsabilidad de retirar un `.pid` caduco.
 
 **Files:**
-- Create: `crates/jevalon-servers/src/proceso.rs`
-- Modify: `crates/jevalon-servers/src/lib.rs`
+- Create: `crates/jevalan-servers/src/proceso.rs`
+- Modify: `crates/jevalan-servers/src/lib.rs`
 
 **Interfaces:**
 - Consumes: `registro::{Servidor, dir_pids}`.
@@ -354,7 +354,7 @@ git commit -m "feat(servers): el crate y el registro de servidores locales"
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-servers/src/proceso.rs — al final del fichero
+// crates/jevalan-servers/src/proceso.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,7 +444,7 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-servers proceso`
+Run: `cargo test -p jevalan-servers proceso`
 Expected: FAIL de compilación — `use of undeclared crate or module 'proceso'` y `cannot find function 'estado'`.
 
 **Declara el módulo en `lib.rs` antes de correr nada**: un `.rs` sin declarar no da error, la suite dice `0 passed` y devuelve 0 (véase la trampa de la tarea 1).
@@ -452,7 +452,7 @@ Expected: FAIL de compilación — `use of undeclared crate or module 'proceso'`
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-servers/src/proceso.rs
+// crates/jevalan-servers/src/proceso.rs
 //! Arrancar, sondear y parar servidores locales. Sin UI: la pantalla solo pinta lo que sale de aquí.
 
 use crate::registro::{Servidor, dir_pids};
@@ -576,14 +576,14 @@ pub use registro::{Registro, Servidor, dir_pids, escribir, leer, ruta_por_defect
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-servers`
+Run: `cargo test -p jevalan-servers`
 Expected: PASS — `test result: ok. 8 passed; 0 failed`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon-servers --all-targets -- -D warnings && cargo test -p jevalon-servers
-git add crates/jevalon-servers
+cargo fmt --all && cargo clippy -p jevalan-servers --all-targets -- -D warnings && cargo test -p jevalan-servers
+git add crates/jevalan-servers
 git commit -m "feat(servers): la sonda de puerto y el estado de un servidor"
 ```
 
@@ -592,8 +592,8 @@ git commit -m "feat(servers): la sonda de puerto y el estado de un servidor"
 ### Task 3: Arrancar desacoplado, esperar y parar
 
 **Files:**
-- Modify: `crates/jevalon-servers/src/proceso.rs`
-- Modify: `crates/jevalon-servers/src/lib.rs` (reexportar)
+- Modify: `crates/jevalan-servers/src/proceso.rs`
+- Modify: `crates/jevalan-servers/src/lib.rs` (reexportar)
 
 **Interfaces:**
 - Consumes: `registro::Servidor`, `proceso::{estado, Estado, escribir_pid, borrar_pid, pid_de, pid_vivo, puerto_contesta}`.
@@ -606,7 +606,7 @@ git commit -m "feat(servers): la sonda de puerto y el estado de un servidor"
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-servers/src/proceso.rs — dentro de `mod tests`
+// crates/jevalan-servers/src/proceso.rs — dentro de `mod tests`
     /// Un servidor de verdad y efímero: un `cmd` que escucha en un puerto hasta que lo matan.
     fn servidor_que_escucha(nombre: &str, port: u16) -> Servidor {
         // `ping` mantiene el proceso vivo sin abrir puertos; la sonda se prueba con un listener aparte.
@@ -681,7 +681,7 @@ git commit -m "feat(servers): la sonda de puerto y el estado de un servidor"
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-servers proceso`
+Run: `cargo test -p jevalan-servers proceso`
 Expected: FAIL — `cannot find function 'arrancar'`, `'esperar'`, `'parar'`, `'cola_log'`.
 
 **Y otra vez**: el módulo ya está declarado (tarea 2); si la suite dice `0 passed`, no has visto el rojo.
@@ -689,8 +689,8 @@ Expected: FAIL — `cannot find function 'arrancar'`, `'esperar'`, `'parar'`, `'
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-servers/src/proceso.rs — añadir al final, antes de `mod tests`
-/// Lanza el servidor **desacoplado**, de modo que sobreviva al cierre de jevalon.
+// crates/jevalan-servers/src/proceso.rs — añadir al final, antes de `mod tests`
+/// Lanza el servidor **desacoplado**, de modo que sobreviva al cierre de jevalan.
 ///
 /// Si el puerto ya contesta no lanza nada: no se pisa un servidor que funciona. El proceso se crea
 /// sin consola y con su salida añadida al `log` del registro.
@@ -713,7 +713,7 @@ pub fn arrancar(s: &Servidor) -> Result<(), String> {
     for (k, v) in &s.env {
         cmd.env(k, v);
     }
-    // Sin consola: si jevalon muere, el servidor no muere con su ventana.
+    // Sin consola: si jevalan muere, el servidor no muere con su ventana.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -826,14 +826,14 @@ con qué saber quién escucha.
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-servers`
+Run: `cargo test -p jevalan-servers`
 Expected: PASS — `test result: ok. 13 passed; 0 failed`. Las pruebas de proceso tardan unos segundos (lanzan un `cmd` real); es esperado.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon-servers --all-targets -- -D warnings && cargo test -p jevalon-servers
-git add crates/jevalon-servers
+cargo fmt --all && cargo clippy -p jevalan-servers --all-targets -- -D warnings && cargo test -p jevalan-servers
+git add crates/jevalan-servers
 git commit -m "feat(servers): arrancar desacoplado, esperar el puerto y parar sin tocar lo ajeno"
 ```
 
@@ -842,11 +842,11 @@ git commit -m "feat(servers): arrancar desacoplado, esperar el puerto y parar si
 ### Task 4: El borrador de la config del daemon (validar y parchear)
 
 **Files:**
-- Create: `crates/jevalon-servers/src/borrador.rs`
-- Modify: `crates/jevalon-servers/src/lib.rs`
+- Create: `crates/jevalan-servers/src/borrador.rs`
+- Modify: `crates/jevalan-servers/src/lib.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_daemon::config::{Config, load}` (ya existen), `crates/jevalon-edit/src/patch.rs` **como referencia de enfoque, no como dependencia** (no se añade `jevalon-edit` a este crate).
+- Consumes: `jevalan_daemon::config::{Config, load}` (ya existen), `crates/jevalan-edit/src/patch.rs` **como referencia de enfoque, no como dependencia** (no se añade `jevalan-edit` a este crate).
 - Produces:
   - `pub struct Cambio { pub backend: String, pub clave: String, pub valor: String }`
   - `pub fn validar(texto: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String>`
@@ -855,13 +855,13 @@ git commit -m "feat(servers): arrancar desacoplado, esperar el puerto y parar si
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-servers/src/borrador.rs — al final del fichero
+// crates/jevalan-servers/src/borrador.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Un trozo de `lab/config.local.yaml`, con sus comentarios y sus mapas en línea.
-    const CONFIG: &str = r#"# Configuración local de jevalon: Kev y Laya.
+    const CONFIG: &str = r#"# Configuración local de jevalan: Kev y Laya.
 server:
   addr: 127.0.0.1:8080
 backends:
@@ -936,7 +936,7 @@ default_backend: kev
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-servers borrador`
+Run: `cargo test -p jevalan-servers borrador`
 Expected: FAIL — `use of undeclared crate or module 'borrador'`.
 
 **Declara `pub mod borrador;` en `lib.rs` antes de correr**: si no, la suite dirá `0 passed` y devolverá 0, que es el verde falso (véase la tarea 1).
@@ -944,13 +944,13 @@ Expected: FAIL — `use of undeclared crate or module 'borrador'`.
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-servers/src/borrador.rs
+// crates/jevalan-servers/src/borrador.rs
 //! El borrador de la config del daemon: se edita el **texto**, no se reserializa.
 //!
 //! `serde_yaml` no conserva comentarios y `lab/config.local.yaml` está comentado, así que la pantalla
 //! parchea el texto por líneas. La validación, en cambio, es la del daemon: `config::load`.
 
-use jevalon_daemon::config::{Config, load};
+use jevalan_daemon::config::{Config, load};
 use std::path::Path;
 
 /// Un valor a reescribir dentro del bloque `backends:`. Solo valores: nunca se añaden ni se quitan
@@ -967,7 +967,7 @@ pub struct Cambio {
 /// `config::load` toma una ruta, así que el texto se deja en un fichero temporal y se lee de ahí: es
 /// la única forma de que la autoridad sea el propio daemon y no una copia de sus reglas.
 pub fn validar(texto: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
-    let dir = std::env::temp_dir().join(format!("jevalon-borrador-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jevalan-borrador-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("no se puede crear {}: {e}", dir.display()))?;
     let ruta = dir.join("config.yaml");
     std::fs::write(&ruta, texto).map_err(|e| format!("no se puede escribir {}: {e}", ruta.display()))?;
@@ -980,7 +980,7 @@ pub fn validar(texto: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Conf
 Y el parcheo, que trabaja sobre las líneas del bloque `backends:`:
 
 ```rust
-// crates/jevalon-servers/src/borrador.rs — a continuación
+// crates/jevalan-servers/src/borrador.rs — a continuación
 /// Reescribe los valores pedidos dentro del bloque `backends:`, conservando comentarios y orden.
 ///
 /// Se reconocen las entradas **en línea** (`kev: { url: …, timeout_ms: … }`), que es como están hoy
@@ -1083,29 +1083,29 @@ pub use registro::{Registro, Servidor, dir_pids, escribir, leer, ruta_por_defect
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-servers`
+Run: `cargo test -p jevalan-servers`
 Expected: PASS — `test result: ok. 18 passed; 0 failed`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon-servers --all-targets -- -D warnings && cargo test -p jevalon-servers
-git add crates/jevalon-servers
+cargo fmt --all && cargo clippy -p jevalan-servers --all-targets -- -D warnings && cargo test -p jevalan-servers
+git add crates/jevalan-servers
 git commit -m "feat(servers): el borrador de la config del daemon, con la validacion del propio daemon"
 ```
 
 ---
 
-### Task 5: El subcomando `jevalon servers` y su tabla de estado
+### Task 5: El subcomando `jevalan servers` y su tabla de estado
 
 **Files:**
-- Create: `crates/jevalon/src/servers.rs`
-- Modify: `crates/jevalon/src/main.rs` (el `mod`, la variante `Cmd::Servers` y su despacho)
-- Modify: `crates/jevalon/Cargo.toml` (dependencia de `jevalon-servers`)
+- Create: `crates/jevalan/src/servers.rs`
+- Modify: `crates/jevalan/src/main.rs` (el `mod`, la variante `Cmd::Servers` y su despacho)
+- Modify: `crates/jevalan/Cargo.toml` (dependencia de `jevalan-servers`)
 
 **Interfaces:**
-- Consumes: `jevalon_servers::{Registro, Servidor, Estado, leer, estado, arrancar, esperar, parar, cola_log, ruta_por_defecto}`; `jevalon_daemon::config::{Config, load}`.
-- Produces: `jevalon servers {status,up <n>,down <n>,log <n>}` con `--servers <ruta>`, y en `crates/jevalon/src/servers.rs`:
+- Consumes: `jevalan_servers::{Registro, Servidor, Estado, leer, estado, arrancar, esperar, parar, cola_log, ruta_por_defecto}`; `jevalan_daemon::config::{Config, load}`.
+- Produces: `jevalan servers {status,up <n>,down <n>,log <n>}` con `--servers <ruta>`, y en `crates/jevalan/src/servers.rs`:
   - `pub struct Linea { pub servidor: String, pub puerto: u16, pub estado: Estado, pub backend: Option<String>, pub url: Option<String>, pub aviso: Option<String> }`
   - `pub fn lineas(cfg: Option<&Config>, reg: &Registro, sondear: &dyn Fn(&Servidor) -> Estado) -> Vec<Linea>`
   - `pub fn tabla(ls: &[Linea]) -> String`
@@ -1113,11 +1113,11 @@ git commit -m "feat(servers): el borrador de la config del daemon, con la valida
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon/src/servers.rs — al final del fichero
+// crates/jevalan/src/servers.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_servers::Servidor;
+    use jevalan_servers::Servidor;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -1141,11 +1141,11 @@ mod tests {
     }
 
     fn cfg(yaml: &str) -> Config {
-        let dir = std::env::temp_dir().join(format!("jevalon-servers-cmd-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jevalan-servers-cmd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ruta = dir.join(format!("c-{}.yaml", registro(&[]).servers.len()));
         std::fs::write(&ruta, yaml).unwrap();
-        let c = jevalon_daemon::config::load(Some(&ruta), &|_| None).unwrap();
+        let c = jevalan_daemon::config::load(Some(&ruta), &|_| None).unwrap();
         let _ = std::fs::remove_file(&ruta);
         c
     }
@@ -1210,17 +1210,17 @@ default_backend: kev
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon servers`
-Expected: FAIL de compilación — `cannot find function 'lineas'` / `'tabla'`, y `unresolved import jevalon_servers` si el `Cargo.toml` aún no declara la dependencia.
+Run: `cargo test -p jevalan servers`
+Expected: FAIL de compilación — `cannot find function 'lineas'` / `'tabla'`, y `unresolved import jevalan_servers` si el `Cargo.toml` aún no declara la dependencia.
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon/src/servers.rs
-//! `jevalon servers`: qué servidores locales existen, si están vivos y con qué config corre el daemon.
+// crates/jevalan/src/servers.rs
+//! `jevalan servers`: qué servidores locales existen, si están vivos y con qué config corre el daemon.
 
-use jevalon_daemon::config::Config;
-use jevalon_servers::{Estado, Registro, Servidor};
+use jevalan_daemon::config::Config;
+use jevalan_servers::{Estado, Registro, Servidor};
 use std::path::Path;
 
 /// Una fila de la tabla: un servidor del registro cruzado con el backend del daemon que le toca.
@@ -1238,7 +1238,7 @@ pub struct Linea {
 }
 
 /// Cruza el registro con los backends del daemon. `sondear` se inyecta para poder probarlo sin
-/// procesos ni puertos: en producción es `jevalon_servers::estado`.
+/// procesos ni puertos: en producción es `jevalan_servers::estado`.
 pub fn lineas(cfg: Option<&Config>, reg: &Registro, sondear: &dyn Fn(&Servidor) -> Estado) -> Vec<Linea> {
     let mut ls: Vec<Linea> = Vec::new();
     // Los del registro, por orden de nombre.
@@ -1316,17 +1316,17 @@ pub fn tabla(ls: &[Linea]) -> String {
 
 /// La ruta del registro: la que se pase, o `./servers.yaml`.
 pub fn ruta(servers: &Option<std::path::PathBuf>) -> std::path::PathBuf {
-    servers.clone().unwrap_or_else(jevalon_servers::ruta_por_defecto)
+    servers.clone().unwrap_or_else(jevalan_servers::ruta_por_defecto)
 }
 
 /// El estado de todos: lee el registro, carga la config del daemon si se puede, y pinta la tabla.
 pub fn status(servers: &Option<std::path::PathBuf>) -> Result<String, String> {
-    let reg = jevalon_servers::leer(&ruta(servers))?;
+    let reg = jevalan_servers::leer(&ruta(servers))?;
     let cfg = match &reg.config {
-        Some(p) => jevalon_daemon::config::load(Some(Path::new(p)), &|k| std::env::var(k).ok()).ok(),
+        Some(p) => jevalan_daemon::config::load(Some(Path::new(p)), &|k| std::env::var(k).ok()).ok(),
         None => None,
     };
-    Ok(tabla(&lineas(cfg.as_ref(), &reg, &jevalon_servers::estado)))
+    Ok(tabla(&lineas(cfg.as_ref(), &reg, &jevalan_servers::estado)))
 }
 ```
 
@@ -1335,23 +1335,23 @@ y lo limpia»). `estado` es una función pura y no escribe (tarea 2), así que l
 mira: aquí, al informar.
 
 ```rust
-// crates/jevalon/src/servers.rs — en `lineas`, o justo después de calcular cada estado
+// crates/jevalan/src/servers.rs — en `lineas`, o justo después de calcular cada estado
 // Un `.pid` que apunta a un proceso muerto no sirve para nada y confunde al siguiente `arrancar`:
 // se retira al informarlo. Solo el caduco: el de un proceso vivo se respeta.
 if matches!(estado, Estado::Caido) {
-    jevalon_servers::borrar_pid(nombre);
+    jevalan_servers::borrar_pid(nombre);
 }
 ```
 
 - [ ] **Step 4: Wire the subcommand in `main.rs`**
 
 ```rust
-// crates/jevalon/src/main.rs — con los demás `mod`
+// crates/jevalan/src/main.rs — con los demás `mod`
 mod servers;
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — en `enum Cmd`, tras `Edit`
+// crates/jevalan/src/main.rs — en `enum Cmd`, tras `Edit`
     /// Servidores de modelos locales: verlos, arrancarlos, pararlos y leer su log.
     Servers {
         #[command(subcommand)]
@@ -1360,14 +1360,14 @@ mod servers;
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — el enum de acciones, junto a los demás
+// crates/jevalan/src/main.rs — el enum de acciones, junto a los demás
 #[derive(Subcommand)]
 enum ServersAccion {
     /// Qué servidores existen, si están vivos y con qué config corre el daemon.
     Status,
     /// Arranca un servidor y espera a que su puerto conteste.
     Up { nombre: String },
-    /// Para un servidor, por el pid que jevalon anotó al arrancarlo.
+    /// Para un servidor, por el pid que jevalan anotó al arrancarlo.
     Down { nombre: String },
     /// Las últimas líneas del log de un servidor.
     Log {
@@ -1379,23 +1379,23 @@ enum ServersAccion {
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — el despacho, junto a los demás `Cmd::`
+// crates/jevalan/src/main.rs — el despacho, junto a los demás `Cmd::`
         Cmd::Servers { accion } => servers::ejecutar(accion, &servers_ruta),
 ```
 
 El campo `--servers <ruta>` se añade **global** (con `#[arg(long, global = true)]` en la estructura raíz) para no repetirlo en cada subcomando:
 
 ```rust
-// crates/jevalon/src/main.rs — en la estructura raíz de clap
+// crates/jevalan/src/main.rs — en la estructura raíz de clap
     /// Registro de servidores locales; por defecto, `./servers.yaml`.
     #[arg(long, global = true)]
     servers_ruta: Option<std::path::PathBuf>,
 ```
 
-Y la función que ejecuta cada acción, en `crates/jevalon/src/servers.rs`:
+Y la función que ejecuta cada acción, en `crates/jevalan/src/servers.rs`:
 
 ```rust
-// crates/jevalon/src/servers.rs — al final
+// crates/jevalan/src/servers.rs — al final
 use crate::ServersAccion;
 
 /// Ejecuta una acción del subcomando y devuelve el código de salida.
@@ -1417,11 +1417,11 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
             else {
                 return fallo(&format!("no hay servidor «{nombre}» en el registro"));
             };
-            if let Err(e) = jevalon_servers::arrancar(s) {
+            if let Err(e) = jevalan_servers::arrancar(s) {
                 return fallo(&e);
             }
             println!("{nombre}: lanzado; esperando a :{}", s.port);
-            match jevalon_servers::esperar(s) {
+            match jevalan_servers::esperar(s) {
                 Estado::Listo => {
                     println!("{nombre}: listo en :{}", s.port);
                     std::process::ExitCode::SUCCESS
@@ -1429,7 +1429,7 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
                 otro => {
                     // Murió antes de tiempo: la cola del log es lo que explica por qué.
                     eprintln!("{nombre}: no llegó a contestar ({otro:?}); últimas líneas de {}:", s.log.display());
-                    for l in jevalon_servers::cola_log(s, 15) {
+                    for l in jevalan_servers::cola_log(s, 15) {
                         eprintln!("  {l}");
                     }
                     std::process::ExitCode::FAILURE
@@ -1445,7 +1445,7 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
             else {
                 return fallo(&format!("no hay servidor «{nombre}» en el registro"));
             };
-            match jevalon_servers::parar(s) {
+            match jevalan_servers::parar(s) {
                 Ok(true) => {
                     println!("{nombre}: parado");
                     std::process::ExitCode::SUCCESS
@@ -1462,7 +1462,7 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
             Ok(reg) => match reg.servers.get(&nombre) {
                 None => fallo(&format!("no hay servidor «{nombre}» en el registro")),
                 Some(s) => {
-                    for l in jevalon_servers::cola_log(s, lineas) {
+                    for l in jevalan_servers::cola_log(s, lineas) {
                         println!("{l}");
                     }
                     std::process::ExitCode::SUCCESS
@@ -1473,7 +1473,7 @@ pub fn ejecutar(accion: ServersAccion, servers: &Option<std::path::PathBuf>) -> 
 }
 
 fn leer_o_fallo(servers: &Option<std::path::PathBuf>) -> Result<Registro, std::process::ExitCode> {
-    jevalon_servers::leer(&ruta(servers)).map_err(|e| fallo(&e))
+    jevalan_servers::leer(&ruta(servers)).map_err(|e| fallo(&e))
 }
 
 fn fallo(msg: &str) -> std::process::ExitCode {
@@ -1484,28 +1484,28 @@ fn fallo(msg: &str) -> std::process::ExitCode {
 
 `ServersAccion` ha de ser `pub` para que `servers.rs` lo use: `pub enum ServersAccion`.
 
-- [ ] **Step 5: Add the dependency to `crates/jevalon/Cargo.toml`**
+- [ ] **Step 5: Add the dependency to `crates/jevalan/Cargo.toml`**
 
 ```toml
-jevalon-servers = { path = "../jevalon-servers" }
+jevalan-servers = { path = "../jevalan-servers" }
 ```
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon servers`
-Expected: PASS — `test result: ok. 4 passed; 0 failed` (los cuatro de `servers::tests`), y sigue verde el resto de `-p jevalon`.
+Run: `cargo test -p jevalan servers`
+Expected: PASS — `test result: ok. 4 passed; 0 failed` (los cuatro de `servers::tests`), y sigue verde el resto de `-p jevalan`.
 
 Y la prueba manual de que la ayuda está bien formada:
 
-Run: `cargo run -p jevalon -- servers --help`
+Run: `cargo run -p jevalan -- servers --help`
 Expected: lista `status`, `up`, `down` y `log`, y acepta `--servers`.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon --all-targets -- -D warnings && cargo test -p jevalon
-git add crates/jevalon/src/servers.rs crates/jevalon/src/main.rs crates/jevalon/Cargo.toml Cargo.lock
-git commit -m "feat(servers): el subcomando jevalon servers, con su tabla de estado"
+cargo fmt --all && cargo clippy -p jevalan --all-targets -- -D warnings && cargo test -p jevalan
+git add crates/jevalan/src/servers.rs crates/jevalan/src/main.rs crates/jevalan/Cargo.toml Cargo.lock
+git commit -m "feat(servers): el subcomando jevalan servers, con su tabla de estado"
 ```
 
 ---
@@ -1513,10 +1513,10 @@ git commit -m "feat(servers): el subcomando jevalon servers, con su tabla de est
 ### Task 6: `daemon.json` publica su fichero de config
 
 **Files:**
-- Modify: `crates/jevalon-daemon/src/discovery.rs`
-- Modify: `crates/jevalon-daemon/src/config.rs` (un campo nuevo en `Config`, relleno en `load`)
-- Modify: `crates/jevalon-daemon/src/lib.rs:105` (la llamada a `discovery::write`)
-- Modify: `crates/jevalon-daemon/src/{flows.rs,mock.rs}` y `crates/jevalon-lab/src/lab.rs` (los literales `Config { … }` que rompe el campo nuevo)
+- Modify: `crates/jevalan-daemon/src/discovery.rs`
+- Modify: `crates/jevalan-daemon/src/config.rs` (un campo nuevo en `Config`, relleno en `load`)
+- Modify: `crates/jevalan-daemon/src/lib.rs:105` (la llamada a `discovery::write`)
+- Modify: `crates/jevalan-daemon/src/{flows.rs,mock.rs}` y `crates/jevalan-lab/src/lab.rs` (los literales `Config { … }` que rompe el campo nuevo)
 - Modify: `docs/local-development.md:363` (la frase que describe `daemon.json`)
 
 **Interfaces:**
@@ -1531,7 +1531,7 @@ git commit -m "feat(servers): el subcomando jevalon servers, con su tabla de est
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-daemon/src/discovery.rs — dentro de `mod tests`
+// crates/jevalan-daemon/src/discovery.rs — dentro de `mod tests`
     #[test]
     fn render_publica_la_ruta_de_la_config() {
         let v = render("127.0.0.1:8080".parse().unwrap(), Some("t"), 7, Some(Path::new("lab/config.local.yaml")));
@@ -1543,7 +1543,7 @@ git commit -m "feat(servers): el subcomando jevalon servers, con su tabla de est
 
     #[test]
     fn read_info_devuelve_la_config_y_el_pid_cuando_estan() {
-        let file = std::env::temp_dir().join(format!("jevalon-discovery-info-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("jevalan-discovery-info-{}.json", std::process::id()));
         std::fs::write(
             &file,
             render("127.0.0.1:9000".parse().unwrap(), Some("s"), 42, Some(Path::new("c.yaml"))).to_string(),
@@ -1564,13 +1564,13 @@ git commit -m "feat(servers): el subcomando jevalon servers, con su tabla de est
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test -p jevalon-daemon discovery`
+Run: `cargo test -p jevalan-daemon discovery`
 Expected: FAIL de compilación — `this function takes 3 arguments but 4 were supplied` y `cannot find function 'read_info_from'`.
 
 - [ ] **Step 3: Implement `discovery.rs`**
 
 ```rust
-// crates/jevalon-daemon/src/discovery.rs — sustituye a `render` y añade lo demás
+// crates/jevalan-daemon/src/discovery.rs — sustituye a `render` y añade lo demás
 /// Contenido del fichero: `{addr, token, pid, config}`. `config` es la ruta con la que se cargó la
 /// configuración, o `null` si fueron los valores por defecto.
 pub fn render(addr: SocketAddr, token: Option<&str>, pid: u32, config: Option<&Path>) -> Value {
@@ -1614,27 +1614,27 @@ fn read_info_from(file: &Path) -> Option<DaemonInfo> {
 - [ ] **Step 4: Add the field to `Config` and set it in `load`**
 
 ```rust
-// crates/jevalon-daemon/src/config.rs — en `pub struct Config`
+// crates/jevalan-daemon/src/config.rs — en `pub struct Config`
     /// La ruta con la que se cargó, o `None` si fueron los valores por defecto. Se publica en
     /// `daemon.json` para que la TUI pueda decir con qué config corre el daemon.
     pub config_path: Option<PathBuf>,
 ```
 
 ```rust
-// crates/jevalon-daemon/src/config.rs — `build` recibe la ruta y la propaga
+// crates/jevalan-daemon/src/config.rs — `build` recibe la ruta y la propaga
 fn build(raw: RawConfig, env: &dyn Fn(&str) -> Option<String>, config_path: Option<PathBuf>) -> Result<Config, String> {
 ```
 
 ```rust
-// crates/jevalon-daemon/src/config.rs — el final de `build`
+// crates/jevalan-daemon/src/config.rs — el final de `build`
     let hub = Hub { capabilities_dir, allow_exec, ..Hub::default() };
     Ok(Config { addr, token, backends, default_backend, flows_dir, hub, config_path })
 ```
 
 ```rust
-// crates/jevalon-daemon/src/config.rs — en `load`, pasar la ruta
+// crates/jevalan-daemon/src/config.rs — en `load`, pasar la ruta
 pub fn load(path: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
-    let path = path.map(Path::to_path_buf).or_else(|| env("JEVALON_CONFIG").map(PathBuf::from));
+    let path = path.map(Path::to_path_buf).or_else(|| env("JEVALAN_CONFIG").map(PathBuf::from));
     let raw = match &path {
         Some(p) => {
             let text = std::fs::read_to_string(p).map_err(|e| format!("no se puede leer {}: {e}", p.display()))?;
@@ -1648,35 +1648,35 @@ pub fn load(path: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Result
 
 Y los literales que rompe el campo nuevo, con `config_path: None` (son pruebas y mocks: no cargan de un fichero):
 
-Run: `cargo build -p jevalon-daemon -p jevalon-lab` para que el compilador diga exactamente cuáles son. Están en `crates/jevalon-daemon/src/flows.rs:227`, `crates/jevalon-daemon/src/mock.rs:81` y `crates/jevalon-lab/src/lab.rs:42`, `:296`, `:664`.
+Run: `cargo build -p jevalan-daemon -p jevalan-lab` para que el compilador diga exactamente cuáles son. Están en `crates/jevalan-daemon/src/flows.rs:227`, `crates/jevalan-daemon/src/mock.rs:81` y `crates/jevalan-lab/src/lab.rs:42`, `:296`, `:664`.
 
 - [ ] **Step 5: Pass the path where the daemon announces itself**
 
 ```rust
-// crates/jevalon-daemon/src/lib.rs — en `run`, la línea 105
+// crates/jevalan-daemon/src/lib.rs — en `run`, la línea 105
         discovery::write(addr, cfg.token.as_deref(), cfg.config_path.as_deref());
 ```
 
-`serve_quiet` (el daemon embebido de `jevalon tui --demo`) **no** escribe `daemon.json` (sigue con `if !quiet`): es deliberado, para no pisar el del daemon de verdad.
+`serve_quiet` (el daemon embebido de `jevalan tui --demo`) **no** escribe `daemon.json` (sigue con `if !quiet`): es deliberado, para no pisar el del daemon de verdad.
 
 - [ ] **Step 6: Update the doc line**
 
 ```markdown
 <!-- docs/local-development.md:363 -->
-1. Start the daemon (`jevalon serve`). Once listening it writes `daemon.json` (`addr`, `token`, `pid`
+1. Start the daemon (`jevalan serve`). Once listening it writes `daemon.json` (`addr`, `token`, `pid`
    and `config` — the config file it was loaded with, or `null` for the built-in defaults).
 ```
 
 - [ ] **Step 7: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-daemon discovery && cargo test -p jevalon-daemon -p jevalon-lab`
-Expected: PASS. Si algún test de `jevalon-daemon` falla por el manifiesto v2 y no por esto, comprobar contra la base (`AGENTS.md` §8) antes de tocar nada.
+Run: `cargo test -p jevalan-daemon discovery && cargo test -p jevalan-daemon -p jevalan-lab`
+Expected: PASS. Si algún test de `jevalan-daemon` falla por el manifiesto v2 y no por esto, comprobar contra la base (`AGENTS.md` §8) antes de tocar nada.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon-daemon -p jevalon-lab --all-targets -- -D warnings
-git add crates/jevalon-daemon crates/jevalon-lab docs/local-development.md
+cargo fmt --all && cargo clippy -p jevalan-daemon -p jevalan-lab --all-targets -- -D warnings
+git add crates/jevalan-daemon crates/jevalan-lab docs/local-development.md
 git commit -m "feat(daemon): daemon.json publica el fichero de config con el que corre"
 ```
 
@@ -1685,28 +1685,28 @@ git commit -m "feat(daemon): daemon.json publica el fichero de config con el que
 ### Task 7: La TUI dice la verdad, y la pantalla de configuración
 
 **Files:**
-- Modify: `crates/jevalon-tui/Cargo.toml` (dependencia de `jevalon-servers`)
-- Modify: `crates/jevalon-tui/src/screen.rs` (`Ctx` gana el estado de los servidores)
-- Create: `crates/jevalon-tui/src/screens/config.rs`
-- Modify: `crates/jevalon-tui/src/screens/mod.rs` (declarar el módulo)
-- Modify: `crates/jevalon/src/live.rs` (la cabecera: daemon, pid, config, y el aviso del `--config` ignorado)
+- Modify: `crates/jevalan-tui/Cargo.toml` (dependencia de `jevalan-servers`)
+- Modify: `crates/jevalan-tui/src/screen.rs` (`Ctx` gana el estado de los servidores)
+- Create: `crates/jevalan-tui/src/screens/config.rs`
+- Modify: `crates/jevalan-tui/src/screens/mod.rs` (declarar el módulo)
+- Modify: `crates/jevalan/src/live.rs` (la cabecera: daemon, pid, config, y el aviso del `--config` ignorado)
 
 **Interfaces:**
-- Consumes: `jevalon_servers::{Registro, estado, arrancar, esperar, parar, validar, parchear, Cambio}`; `jevalon_daemon::discovery::{read_info, DaemonInfo}`.
+- Consumes: `jevalan_servers::{Registro, estado, arrancar, esperar, parar, validar, parchear, Cambio}`; `jevalan_daemon::discovery::{read_info, DaemonInfo}`.
 - Produces:
   - `pub struct ConfigScreen { reg: Registro, ruta: PathBuf, cursor: usize, aviso: Option<String>, texto: String, cambios: Vec<Cambio>, lanzando: Option<String> }`
   - `ConfigScreen::nuevo(ruta: PathBuf) -> Result<Self, String>`
   - `impl Screen for ConfigScreen` con las teclas `s` (arrancar), `x` (parar), `e` (editar el valor), `w` (guardar), `r` (reiniciar el daemon), `Esc` (volver)
-  - `Ctx` gana `pub daemon: Option<jevalon_daemon::discovery::DaemonInfo>` y `pub servidores: Vec<(String, jevalon_servers::Estado)>`
+  - `Ctx` gana `pub daemon: Option<jevalan_daemon::discovery::DaemonInfo>` y `pub servidores: Vec<(String, jevalan_servers::Estado)>`
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs — al final del fichero
+// crates/jevalan-tui/src/screens/config.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_servers::Estado;
+    use jevalan_servers::Estado;
 
     /// Un registro de dos servidores, uno de ellos sin backend en la config.
     fn pantalla() -> ConfigScreen {
@@ -1714,7 +1714,7 @@ mod tests {
         for (n, p) in [("kev", 8009u16), ("laya", 8021)] {
             servers.insert(
                 n.to_string(),
-                jevalon_servers::Servidor {
+                jevalan_servers::Servidor {
                     nombre: n.into(),
                     port: p,
                     command: "cmd /c rem".into(),
@@ -1726,7 +1726,7 @@ mod tests {
             );
         }
         ConfigScreen {
-            reg: jevalon_servers::Registro { config: None, servers },
+            reg: jevalan_servers::Registro { config: None, servers },
             ruta: std::path::PathBuf::from("servers.yaml"),
             cursor: 0,
             aviso: None,
@@ -1764,7 +1764,7 @@ mod tests {
     fn guardar_valida_antes_y_no_escribe_si_el_daemon_lo_rechaza() {
         let mut p = pantalla();
         // Un cambio que rompe la config: la url deja de ser http.
-        p.cambios.push(jevalon_servers::Cambio {
+        p.cambios.push(jevalan_servers::Cambio {
             backend: "kev".into(),
             clave: "url".into(),
             valor: "no-es-una-url".into(),
@@ -1779,17 +1779,17 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-tui config`
+Run: `cargo test -p jevalan-tui config`
 Expected: FAIL de compilación — `use of undeclared crate or module 'config'`.
 
 - [ ] **Step 3: Write the screen**
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs
+// crates/jevalan-tui/src/screens/config.rs
 //! La pantalla de configuración: los servidores locales, su estado y la config del daemon.
 
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
-use jevalon_servers::{Cambio, Estado, Registro, Servidor};
+use jevalan_servers::{Cambio, Estado, Registro, Servidor};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -1824,7 +1824,7 @@ pub struct ConfigScreen {
 impl ConfigScreen {
     /// Abre la pantalla: lee el registro y, si declara una config, también su texto.
     pub fn nuevo(ruta: PathBuf) -> Result<Self, String> {
-        let reg = jevalon_servers::leer(&ruta)?;
+        let reg = jevalan_servers::leer(&ruta)?;
         let texto = match &reg.config {
             Some(p) => std::fs::read_to_string(p).unwrap_or_default(),
             None => String::new(),
@@ -1867,8 +1867,8 @@ impl ConfigScreen {
 
     /// Guarda la config: parchea el texto y lo valida **con las reglas del daemon** antes de escribir.
     pub fn guardar(&mut self, env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
-        let nuevo = jevalon_servers::parchear(&self.texto, &self.cambios)?;
-        jevalon_servers::validar(&nuevo, env)?;
+        let nuevo = jevalan_servers::parchear(&self.texto, &self.cambios)?;
+        jevalan_servers::validar(&nuevo, env)?;
         let Some(p) = self.reg.config.clone() else {
             return Err("el registro no declara qué config editar".into());
         };
@@ -1896,7 +1896,7 @@ impl Screen for ConfigScreen {
     }
 
     fn draw(&mut self, ctx: &Ctx, f: &mut Frame, area: Rect) {
-        let filas = self.filas(&jevalon_servers::estado);
+        let filas = self.filas(&jevalan_servers::estado);
         let mut lineas: Vec<Line> = filas.iter().map(|t| Line::raw(t.clone())).collect();
         if let Some(a) = &self.aviso {
             lineas.push(Line::styled(a.clone(), Style::new().italic()));
@@ -1920,30 +1920,30 @@ impl Screen for ConfigScreen {
 - [ ] **Step 4: Wire it into `Ctx`, `screens/mod.rs` and the dashboard's `c` key**
 
 ```rust
-// crates/jevalon-tui/src/screens/mod.rs
+// crates/jevalan-tui/src/screens/mod.rs
 pub mod config;
 ```
 
 ```rust
-// crates/jevalon-tui/src/screen.rs — en `Ctx`
+// crates/jevalan-tui/src/screen.rs — en `Ctx`
     /// Lo que publica `daemon.json`: addr, token, pid y la config con la que corre. `None` con la
     /// fuente ficticia o si el daemon no se anunció.
-    pub daemon: Option<jevalon_daemon::discovery::DaemonInfo>,
+    pub daemon: Option<jevalan_daemon::discovery::DaemonInfo>,
 ```
 
-Y en `Ctx::new`, `daemon: None`. `jevalon-tui` gana la dependencia:
+Y en `Ctx::new`, `daemon: None`. `jevalan-tui` gana la dependencia:
 
 ```toml
-jevalon-daemon = { path = "../jevalon-daemon" }
-jevalon-servers = { path = "../jevalon-servers" }
+jevalan-daemon = { path = "../jevalan-daemon" }
+jevalan-servers = { path = "../jevalan-servers" }
 ```
 
 La tecla `c` del dashboard abre la pantalla:
 
 ```rust
-// crates/jevalon-tui/src/screens/dashboard.rs — en el `update`, con las demás teclas
+// crates/jevalan-tui/src/screens/dashboard.rs — en el `update`, con las demás teclas
             KeyCode::Char('c') => {
-                return match crate::screens::config::ConfigScreen::nuevo(jevalon_servers::ruta_por_defecto()) {
+                return match crate::screens::config::ConfigScreen::nuevo(jevalan_servers::ruta_por_defecto()) {
                     Ok(p) => Some(Nav::Push(Box::new(p))),
                     Err(e) => {
                         ctx.notice = Some((format!("sin pantalla de configuración: {e}"), ctx.now));
@@ -1953,10 +1953,10 @@ La tecla `c` del dashboard abre la pantalla:
             }
 ```
 
-- [ ] **Step 5: Say the truth in the header (`crates/jevalon/src/live.rs`)**
+- [ ] **Step 5: Say the truth in the header (`crates/jevalan/src/live.rs`)**
 
 ```rust
-// crates/jevalon/src/live.rs — al resolver el daemon
+// crates/jevalan/src/live.rs — al resolver el daemon
 // Si hay daemon y se pasó `--config`, decirlo: hoy se ignora en silencio y eso costó una sesión.
 if let Some(p) = &opts.config {
     if found_daemon {
@@ -1973,11 +1973,11 @@ if let Some(p) = &opts.config {
 Y la cabecera de la TUI (dashboard) muestra `daemon: <addr> (pid <pid>, config <ruta|valores por defecto>)`. La prueba:
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs — dentro de `mod tests`
+// crates/jevalan-tui/src/screens/config.rs — dentro de `mod tests`
     #[test]
     fn la_cabecera_dice_con_que_config_corre_el_daemon() {
         let mut ctx = Ctx::new(crate::fx::FxMode::Off, std::time::Instant::now());
-        ctx.daemon = Some(jevalon_daemon::discovery::DaemonInfo {
+        ctx.daemon = Some(jevalan_daemon::discovery::DaemonInfo {
             addr: "127.0.0.1:8080".into(),
             token: None,
             pid: Some(4321),
@@ -1989,7 +1989,7 @@ Y la cabecera de la TUI (dashboard) muestra `daemon: <addr> (pid <pid>, config <
             "{texto}"
         );
         // Y sin config, ha de decir que son los valores por defecto, no callarse.
-        ctx.daemon = Some(jevalon_daemon::discovery::DaemonInfo {
+        ctx.daemon = Some(jevalan_daemon::discovery::DaemonInfo {
             addr: "127.0.0.1:8080".into(),
             token: None,
             pid: Some(4321),
@@ -2000,7 +2000,7 @@ Y la cabecera de la TUI (dashboard) muestra `daemon: <addr> (pid <pid>, config <
 ```
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs — la función que pinta ese rótulo
+// crates/jevalan-tui/src/screens/config.rs — la función que pinta ese rótulo
 /// El rótulo del daemon al que está conectada la TUI: a qué, con qué pid y con qué config.
 pub fn rotulo_daemon(ctx: &Ctx) -> String {
     match &ctx.daemon {
@@ -2020,22 +2020,22 @@ pub fn rotulo_daemon(ctx: &Ctx) -> String {
 Y donde el binario puebla el `Ctx` con lo que publica `daemon.json`:
 
 ```rust
-// crates/jevalon/src/live.rs — al montar el contexto de la TUI
+// crates/jevalan/src/live.rs — al montar el contexto de la TUI
 // `read_info` es el que trae pid y config; `read` sigue dando addr y token a quien solo necesita eso.
-ctx.daemon = jevalon_daemon::discovery::read_info();
+ctx.daemon = jevalan_daemon::discovery::read_info();
 ```
 
 - [ ] **Step 6: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-tui && cargo test -p jevalon`
-Expected: PASS — los cuatro de `config` y los cinco de la TUI, y `jevalon` entero. **Cuidado**: si la TUI tenía *snapshots* de `insta` del dashboard y la cabecera cambia, hay que revisarlos con `cargo insta review` y aceptar solo lo que diga la verdad nueva.
+Run: `cargo test -p jevalan-tui && cargo test -p jevalan`
+Expected: PASS — los cuatro de `config` y los cinco de la TUI, y `jevalan` entero. **Cuidado**: si la TUI tenía *snapshots* de `insta` del dashboard y la cabecera cambia, hay que revisarlos con `cargo insta review` y aceptar solo lo que diga la verdad nueva.
 
 - [ ] **Step 7: Recordar el fichero de config elegido (spec §5.4)**
 
 La spec exige que el fichero de config de la pantalla **se recuerde entre arranques, en el propio `servers.yaml` bajo `config:`**. Sin este paso, `Registro::escribir` no lo llama nadie y la elección se pierde al cerrar.
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs — en `ConfigScreen`
+// crates/jevalan-tui/src/screens/config.rs — en `ConfigScreen`
     /// Fija el fichero de config que edita la pantalla y lo recuerda en el registro: la elección
     /// ha de sobrevivir al cierre (spec §5.4).
     pub fn elegir_config(&mut self, ruta: PathBuf) -> Result<(), String> {
@@ -2043,15 +2043,15 @@ La spec exige que el fichero de config de la pantalla **se recuerde entre arranq
         // Se relee el texto del fichero nuevo: el anterior ya no es la fuente de verdad.
         self.texto = std::fs::read_to_string(self.reg.config.as_ref().unwrap()).unwrap_or_default();
         self.cambios.clear();
-        jevalon_servers::escribir(&self.ruta, &self.reg)
+        jevalan_servers::escribir(&self.ruta, &self.reg)
     }
 ```
 
 ```rust
-// crates/jevalon-tui/src/screens/config.rs — dentro de `mod tests`
+// crates/jevalan-tui/src/screens/config.rs — dentro de `mod tests`
     #[test]
     fn la_config_elegida_se_recuerda_en_el_registro() {
-        let dir = std::env::temp_dir().join(format!("jevalon-config-screen-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jevalan-config-screen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let registro = dir.join("servers.yaml");
@@ -2065,7 +2065,7 @@ La spec exige que el fichero de config de la pantalla **se recuerde entre arranq
         let mut p = ConfigScreen::nuevo(registro.clone()).unwrap();
         p.elegir_config(config.clone()).unwrap();
         // Y lo que importa: sobrevive a volver a leer el registro, que es lo que pasa al reabrir.
-        let releido = jevalon_servers::leer(&registro).unwrap();
+        let releido = jevalan_servers::leer(&registro).unwrap();
         assert_eq!(releido.config.as_deref(), Some(config.as_path()));
         assert!(p.texto.contains("default_backend"), "y el texto es el del fichero nuevo");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2077,8 +2077,8 @@ Y la tecla que lo elige: `t` (de «toma este fichero») pide la ruta por la band
 - [ ] **Step 8: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon-tui -p jevalon --all-targets -- -D warnings
-git add crates/jevalon-tui crates/jevalon/src/live.rs crates/jevalon-tui/Cargo.toml Cargo.lock
+cargo fmt --all && cargo clippy -p jevalan-tui -p jevalan --all-targets -- -D warnings
+git add crates/jevalan-tui crates/jevalan/src/live.rs crates/jevalan-tui/Cargo.toml Cargo.lock
 git commit -m "feat(tui): la pantalla de servidores y un daemon que dice con que config corre"
 ```
 
@@ -2093,7 +2093,7 @@ git commit -m "feat(tui): la pantalla de servidores y un daemon que dice con que
 
 **Interfaces:**
 - Consumes: todo lo anterior.
-- Produces: la documentación que un humano y un agente siguen para arrancar Kev y Laya desde jevalon.
+- Produces: la documentación que un humano y un agente siguen para arrancar Kev y Laya desde jevalan.
 
 - [ ] **Step 1: Write the section**
 
@@ -2101,7 +2101,7 @@ git commit -m "feat(tui): la pantalla de servidores y un daemon que dice con que
 ## Local model servers, and the config screen
 
 Kev and Laya are the local decision models (`POST /v1/systemone`), and they are the backends
-`lab/config.local.yaml` declares. jevalon does not guess how to start them: that lives in
+`lab/config.local.yaml` declares. jevalan does not guess how to start them: that lives in
 `servers.yaml`, next to where you run it.
 
 ```yaml
@@ -2116,17 +2116,17 @@ servers:
 ```
 
 ```powershell
-cargo run -p jevalon -- servers status     # what exists, what is alive, and how it crosses with the config
-cargo run -p jevalon -- servers up kev     # detached: it survives jevalon; waits for the port
-cargo run -p jevalon -- servers log kev    # the tail of its log — why it died, if it died
-cargo run -p jevalon -- servers down kev   # only the pid jevalon wrote; never "whatever holds the port"
+cargo run -p jevalan -- servers status     # what exists, what is alive, and how it crosses with the config
+cargo run -p jevalan -- servers up kev     # detached: it survives jevalan; waits for the port
+cargo run -p jevalan -- servers log kev    # the tail of its log — why it died, if it died
+cargo run -p jevalan -- servers down kev   # only the pid jevalan wrote; never "whatever holds the port"
 ```
 
 In the TUI, `c` opens the same thing as a screen: `s` starts, `x` stops, `e` edits a value, `w`
 saves —validating the file with the daemon's own rules—, `r` restarts the daemon, `Esc` goes back.
 Starting a server runs in its own thread: waiting two minutes for Kev does not freeze the screen.
 
-Two honest limits: **`jevalon servers` never kills whatever holds a port it did not start**, and
+Two honest limits: **`jevalan servers` never kills whatever holds a port it did not start**, and
 **saving refuses** rather than rewrite a config it cannot patch without losing comments.
 ```
 
@@ -2135,10 +2135,10 @@ Two honest limits: **`jevalon servers` never kills whatever holds a port it did 
 Run, en este orden, y anotando lo que salga:
 
 ```powershell
-cargo run -p jevalon -- servers status
-cargo run -p jevalon -- servers up kev
-cargo run -p jevalon -- servers status
-cargo run -p jevalon -- servers down kev
+cargo run -p jevalan -- servers status
+cargo run -p jevalan -- servers up kev
+cargo run -p jevalan -- servers status
+cargo run -p jevalan -- servers down kev
 ```
 
 Expected: `status` enseña Kev y Laya cruzados con la config; `up` espera y dice `listo`; `down` lo para. Y el caso que originó esto: con el venv movido, `up` ha de **enseñar la cola del log** con `No pyvenv.cfg file` en vez de morir en silencio.
@@ -2147,26 +2147,26 @@ Expected: `status` enseña Kev y Laya cruzados con la config; `up` espera y dice
 
 ```markdown
 <!-- README.md — en la tabla de «Command surface» -->
-| `jevalon servers {status,up,down,log,reiniciar}` | Local model servers: what exists, what is alive, and the daemon's config |
+| `jevalan servers {status,up,down,log,reiniciar}` | Local model servers: what exists, what is alive, and the daemon's config |
 ```
 
 ```markdown
 <!-- README.md — en el bloque del layout, la línea del binario -->
-  jevalon/          binary: tui, edit, serve, hook, lab, shadow, servers
+  jevalan/          binary: tui, edit, serve, hook, lab, shadow, servers
 ```
 
 ```markdown
 <!-- AGENTS.md — tras §9 -->
-## 10. Local model servers: `jevalon servers`, and what it will not do
+## 10. Local model servers: `jevalan servers`, and what it will not do
 
-`servers.yaml` (next to where you run jevalon) says how the local models start: `port`, `command`
-(a shell line, run with `cmd /c`), `cwd`, `env`, `ready_ms` and `log`. `jevalon servers status`
+`servers.yaml` (next to where you run jevalan) says how the local models start: `port`, `command`
+(a shell line, run with `cmd /c`), `cwd`, `env`, `ready_ms` and `log`. `jevalan servers status`
 crosses it with the daemon's config and names the three reasons a backend can show up disconnected:
 no server in the registry, a dead server, or a live server on a different port.
 
-- `up` launches **detached**: the server outlives jevalon on purpose. Kev takes one to two minutes to
+- `up` launches **detached**: the server outlives jevalan on purpose. Kev takes one to two minutes to
   load, so `up` waits up to `ready_ms` and reports `cargando` while it does.
-- `down` kills **the pid jevalon wrote**, never "whatever holds the port". If the port is someone
+- `down` kills **the pid jevalan wrote**, never "whatever holds the port". If the port is someone
   else's, it says so and leaves it alone.
 - The config editor patches the text and validates with the daemon's own `config::load`, so it cannot
   write a file the daemon would refuse. It **refuses** rather than rewrite an entry it cannot patch
@@ -2188,21 +2188,21 @@ git commit -m "docs: los servidores locales, el subcomando y su pantalla"
 ### Task 9: Reiniciar el daemon con la configuración elegida
 
 **Files:**
-- Modify: `crates/jevalon-servers/src/proceso.rs` (el relanzado por línea de órdenes)
-- Modify: `crates/jevalon/src/servers.rs` (la función que orquesta)
-- Modify: `crates/jevalon/src/main.rs` (la acción `reiniciar`)
+- Modify: `crates/jevalan-servers/src/proceso.rs` (el relanzado por línea de órdenes)
+- Modify: `crates/jevalan/src/servers.rs` (la función que orquesta)
+- Modify: `crates/jevalan/src/main.rs` (la acción `reiniciar`)
 
 **Interfaces:**
-- Consumes: `jevalon_daemon::discovery::{read_info, DaemonInfo}`; `jevalon_servers::{Estado, arrancar, parar, esperar}`.
-- Produces: `pub fn reiniciar_daemon(info: &DaemonInfo, config: &Path) -> Result<(), String>` y la acción `jevalon servers reiniciar [--config <ruta>]`.
+- Consumes: `jevalan_daemon::discovery::{read_info, DaemonInfo}`; `jevalan_servers::{Estado, arrancar, parar, esperar}`.
+- Produces: `pub fn reiniciar_daemon(info: &DaemonInfo, config: &Path) -> Result<(), String>` y la acción `jevalan servers reiniciar [--config <ruta>]`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon/src/servers.rs — dentro de `mod tests`
+// crates/jevalan/src/servers.rs — dentro de `mod tests`
     #[test]
     fn el_relanzado_usa_el_ejecutable_que_ya_corria_y_la_config_elegida() {
-        let info = jevalon_daemon::discovery::DaemonInfo {
+        let info = jevalan_daemon::discovery::DaemonInfo {
             addr: "127.0.0.1:8080".into(),
             token: None,
             pid: Some(4321),
@@ -2213,28 +2213,28 @@ git commit -m "docs: los servidores locales, el subcomando y su pantalla"
         assert!(orden.contains("--config"), "{orden}");
         assert!(orden.contains("lab/otra.yaml"), "ha de usar la config elegida, no la suya: {orden}");
         // Y el ejecutable: el del pid vivo si se puede leer su imagen; si no, el de este proceso.
-        assert!(orden.contains("jevalon"), "ha de relanzar jevalon, no cualquier cosa: {orden}");
+        assert!(orden.contains("jevalan"), "ha de relanzar jevalan, no cualquier cosa: {orden}");
     }
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon servers`
+Run: `cargo test -p jevalan servers`
 Expected: FAIL — `cannot find function 'orden_de_relanzado'`.
 
 - [ ] **Step 3: Write the implementation**
 
 ```rust
-// crates/jevalon/src/servers.rs — la orden de relanzado, separada para poder probarla
+// crates/jevalan/src/servers.rs — la orden de relanzado, separada para poder probarla
 /// La línea de órdenes con la que relanzar el daemon: **el mismo ejecutable que ya corría** (la
 /// imagen del pid vivo, que es lo honesto: el daemon suele ser el instalado, no el del repositorio)
 /// y la config elegida.
-pub fn orden_de_relanzado(info: &jevalon_daemon::discovery::DaemonInfo, config: &Path) -> String {
+pub fn orden_de_relanzado(info: &jevalan_daemon::discovery::DaemonInfo, config: &Path) -> String {
     let ejecutable = info
         .pid
         .and_then(imagen_de)
         .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string()))
-        .unwrap_or_else(|| "jevalon".into());
+        .unwrap_or_else(|| "jevalan".into());
     format!("{} serve --config {}", ejecutable, config.display())
 }
 
@@ -2259,24 +2259,24 @@ fn imagen_de(pid: u32) -> Option<String> {
 
 /// Para el daemon y lo relanza con `config`, desacoplado. Es lo único destructivo del diseño, así
 /// que **pide confirmación explícita** en quien lo llama (`reiniciar` no la pide sola).
-pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &Path) -> Result<(), String> {
+pub fn reiniciar_daemon(info: &jevalan_daemon::discovery::DaemonInfo, config: &Path) -> Result<(), String> {
     let pid = info.pid.ok_or("el daemon no publicó su pid: no se puede reiniciar a ciegas")?;
-    let servidor = jevalon_servers::Servidor {
+    let servidor = jevalan_servers::Servidor {
         nombre: "daemon".into(),
         port: puerto_de(&info.addr).unwrap_or(8080),
         command: orden_de_relanzado(info, config),
         cwd: std::env::current_dir().map_err(|e| format!("sin directorio de trabajo: {e}"))?,
         env: Default::default(),
         ready_ms: 20_000,
-        log: std::env::temp_dir().join("jevalon-daemon.log"),
+        log: std::env::temp_dir().join("jevalan-daemon.log"),
     };
-    jevalon_servers::parar(&servidor)?;
+    jevalan_servers::parar(&servidor)?;
     // `parar` usa el `.pid` del registro, y el daemon no está en él: se mata por su pid directamente.
-    if jevalon_servers::pid_vivo(pid) {
+    if jevalan_servers::pid_vivo(pid) {
         matar_pid(pid)?;
     }
-    jevalon_servers::arrancar(&servidor)?;
-    match jevalon_servers::esperar(&servidor) {
+    jevalan_servers::arrancar(&servidor)?;
+    match jevalan_servers::esperar(&servidor) {
         Estado::Listo => Ok(()),
         otro => Err(format!("el daemon relanzado no contestó en {}: {otro:?}", info.addr)),
     }
@@ -2288,7 +2288,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
 - [ ] **Step 4: Add the action**
 
 ```rust
-// crates/jevalon/src/main.rs — en `ServersAccion`
+// crates/jevalan/src/main.rs — en `ServersAccion`
     /// Reinicia el daemon con la config del registro (o la que se pase). Pide confirmación.
     Reiniciar {
         /// Fichero de config con el que relanzarlo; por defecto, el que declara el registro.
@@ -2301,7 +2301,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
 ```
 
 ```rust
-// crates/jevalon/src/servers.rs — en `ejecutar`
+// crates/jevalan/src/servers.rs — en `ejecutar`
         ServersAccion::Reiniciar { config, si } => {
             let reg = match leer_o_fallo(servers) {
                 Ok(r) => r,
@@ -2310,7 +2310,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
             let Some(cfg) = config.or(reg.config) else {
                 return fallo("ni el registro ni --config dicen qué config usar");
             };
-            let Some(info) = jevalon_daemon::discovery::read_info() else {
+            let Some(info) = jevalan_daemon::discovery::read_info() else {
                 return fallo("no hay daemon anunciado en daemon.json: no hay nada que reiniciar");
             };
             if !si && !confirmar(&format!("¿reiniciar el daemon con {}?", cfg.display())) {
@@ -2321,7 +2321,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
                 Ok(()) => {
                     println!("daemon relanzado con {}", cfg.display());
                     // Si lo había lanzado la tarea programada, el relanzado queda fuera de ella: se dice.
-                    println!("aviso: si lo lanzó la tarea «jevalon-daemon», ya no está bajo ella.");
+                    println!("aviso: si lo lanzó la tarea «jevalan-daemon», ya no está bajo ella.");
                     std::process::ExitCode::SUCCESS
                 }
                 Err(e) => fallo(&e),
@@ -2330,7 +2330,7 @@ pub fn reiniciar_daemon(info: &jevalon_daemon::discovery::DaemonInfo, config: &P
 ```
 
 ```rust
-// crates/jevalon/src/servers.rs — la confirmación por consola
+// crates/jevalan/src/servers.rs — la confirmación por consola
 /// Pregunta por stdin; sin terminal (o sin respuesta) se entiende que no.
 fn confirmar(pregunta: &str) -> bool {
     use std::io::Write;
@@ -2346,14 +2346,14 @@ fn confirmar(pregunta: &str) -> bool {
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon servers && cargo test -p jevalon-servers`
+Run: `cargo test -p jevalan servers && cargo test -p jevalan-servers`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cargo fmt --all && cargo clippy -p jevalon -p jevalon-servers --all-targets -- -D warnings
-git add crates/jevalon/src/servers.rs crates/jevalon/src/main.rs crates/jevalon-servers/src/proceso.rs
+cargo fmt --all && cargo clippy -p jevalan -p jevalan-servers --all-targets -- -D warnings
+git add crates/jevalan/src/servers.rs crates/jevalan/src/main.rs crates/jevalan-servers/src/proceso.rs
 git commit -m "feat(servers): reiniciar el daemon con la config elegida"
 ```
 
@@ -2361,6 +2361,6 @@ git commit -m "feat(servers): reiniciar el daemon con la config elegida"
 
 ## Notas de coordinación
 
-- **El árbol está a medio migrar a manifest v2** (`AGENTS.md` §8) y **otra sesión tiene ficheros sin commitear** en `crates/jevalon/src/main.rs`, `crates/jevalon/tests/cli.rs` y los tests de `jevalon-daemon`. Antes de empezar la tarea 5 (que toca `main.rs`) y la 6 (que toca los tests del daemon), **comprobar que ese trabajo ha aterrizado o está quieto**; si no, empezar por las tareas 1 a 4, que estrenan un crate y no tocan nada suyo.
+- **El árbol está a medio migrar a manifest v2** (`AGENTS.md` §8) y **otra sesión tiene ficheros sin commitear** en `crates/jevalan/src/main.rs`, `crates/jevalan/tests/cli.rs` y los tests de `jevalan-daemon`. Antes de empezar la tarea 5 (que toca `main.rs`) y la 6 (que toca los tests del daemon), **comprobar que ese trabajo ha aterrizado o está quieto**; si no, empezar por las tareas 1 a 4, que estrenan un crate y no tocan nada suyo.
 - **Orden por ficheros**: 1-4 (crate nuevo) → 5 (`main.rs`) → 6 (`daemon` y `lab`) → 7 (`tui` y `live.rs`) → 8 (docs). Cada tarea deja el árbol compilando.
 

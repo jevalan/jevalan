@@ -7,13 +7,13 @@ Referencia: [`docs/architecture.md`](../../architecture.md) — principios y pie
 
 ## 1. Contexto y propósito
 
-jevalon ya emite, por cada petición, una traza completa de eventos al bus
+jevalan ya emite, por cada petición, una traza completa de eventos al bus
 (`HUB_REQUEST`, `NODE_START`/`NODE_END`, `BACKEND_REQUEST`/`BACKEND_RESPONSE`,
 `DECISION_MADE`, `HUB_RESPONSE`…), y la TUI la pinta en vivo. Pero ese rastro:
 
 - es **efímero**: el bus sólo difunde por `WS /events`
-  ([`ws.rs`](../../../crates/jevalon-daemon/src/ws.rs)) y la TUI lo guarda en
-  memoria acotada ([`store.rs`](../../../crates/jevalon-tui/src/store.rs):
+  ([`ws.rs`](../../../crates/jevalan-daemon/src/ws.rs)) y la TUI lo guarda en
+  memoria acotada ([`store.rs`](../../../crates/jevalan-tui/src/store.rs):
   `MAX_TRACES = 500`, `MAX_DECISIONS = 200`);
 - **nunca lleva la entrada ni la decisión**, por diseño
   ([`docs/architecture.md`](../../architecture.md) §1: «nunca la entrada ni la
@@ -23,7 +23,7 @@ jevalon ya emite, por cada petición, una traza completa de eventos al bus
 
 Además, el laboratorio ya sabe grabar y repetir llamadas a backends
 (`Transport::{Live, Replay, Record}`,
-[`transport.rs`](../../../crates/jevalon-daemon/src/hub/transport.rs)), pero está
+[`transport.rs`](../../../crates/jevalan-daemon/src/hub/transport.rs)), pero está
 atado a *fixtures* escritos a mano, no a lo que pasó de verdad.
 
 Propósito, en tres entregas más una diferida:
@@ -42,10 +42,10 @@ Propósito, en tres entregas más una diferida:
 
 | # | Decisión | Por qué |
 |---|---|---|
-| D1 | Una **sesión** se identifica por el `client` que ya viaja en los eventos (`crush/crush:243a`, `claude-code/<proy>:<sid>`, `dsh/desktop:8515`) | El daemon ya recibe esa identidad en la cabecera `X-Jevalon-Client` ([`route.rs`](../../../crates/jevalon-daemon/src/hub/route.rs)); no hay que inventar un `session_id` nuevo |
+| D1 | Una **sesión** se identifica por el `client` que ya viaja en los eventos (`crush/crush:243a`, `claude-code/<proy>:<sid>`, `dsh/desktop:8515`) | El daemon ya recibe esa identidad en la cabecera `X-Jevalan-Client` ([`route.rs`](../../../crates/jevalan-daemon/src/hub/route.rs)); no hay que inventar un `session_id` nuevo |
 | D2 | La entrada, la decisión y el par llamada/respuesta a backend **no** entran al bus; van por una vía directa al `Recorder` | Meterlas en `/events` rompería, para la TUI en vivo, el principio «nunca la entrada ni la decisión» |
 | D3 | La captura es **`full`, sin redactar**, local-only, y **opt-in** | Fidelidad para reproducir; el usuario asume que los secretos quedan en disco. Apagada por defecto (`capture: off`) |
-| D4 | El registro es un **JSONL append-only** en el directorio de datos del usuario | Es lo más simple y reutiliza el patrón de `shadow.jsonl` ([`crates/jevalon/src/hook.rs`](../../../crates/jevalon/src/hook.rs)); la sesión se agrupa al leer |
+| D4 | El registro es un **JSONL append-only** en el directorio de datos del usuario | Es lo más simple y reutiliza el patrón de `shadow.jsonl` ([`crates/jevalan/src/hook.rs`](../../../crates/jevalan/src/hook.rs)); la sesión se agrupa al leer |
 | D5 | El **JSONL local es la fuente de verdad**; OTLP es un sink espejo (fase 4) | Reproducir e importar no deben depender de la red |
 | D6 | La reproducción **re-ejecuta** `hub::execute` con `Transport::Replay`, no re-dibuja eventos | Es la reproducción determinista que ya existe en el laboratorio; sólo cambia la fuente (sesión en vez de fixture) |
 | D7 | El `Recorder` es **best-effort**: nunca rompe una petición | Un fallo al registrar no puede tumbar al servicio que decide en caliente |
@@ -56,7 +56,7 @@ Propósito, en tres entregas más una diferida:
 ### Dentro (fases 1–3)
 
 - Grabar por sesión: eventos del bus + entrada + decisión + llamadas a backend.
-- Ver una sesión: subcomando `jevalon sessions` y pantalla TUI de histórico.
+- Ver una sesión: subcomando `jevalan sessions` y pantalla TUI de histórico.
 - Reproducir una sesión offline y comparar con lo grabado.
 - Importar una sesión al banco del laboratorio.
 
@@ -65,8 +65,8 @@ Propósito, en tres entregas más una diferida:
 - **Export OTLP**: fase 4 (§10).
 - **Redacción de secretos**: se eligió no redactar (D3). Queda como opción
   futura `capture: redacted`, reutilizando `secret_patterns()` de
-  [`hook.rs`](../../../crates/jevalon/src/hook.rs).
-- **Resultado de la herramienta**: jevalon decide *antes* de ejecutarla, así que
+  [`hook.rs`](../../../crates/jevalan/src/hook.rs).
+- **Resultado de la herramienta**: jevalan decide *antes* de ejecutarla, así que
   el efecto (stdout, fichero escrito) no existe todavía y no se captura.
 - **Sesiones entre máquinas**: una sesión es de esta máquina y este daemon.
 
@@ -75,7 +75,7 @@ Propósito, en tres entregas más una diferida:
 Tres entidades:
 
 - **Traza**: una petición → una decisión. Ya existe: `trace_id` + `seq`
-  ([`bus.rs`](../../../crates/jevalon-daemon/src/bus.rs)).
+  ([`bus.rs`](../../../crates/jevalan-daemon/src/bus.rs)).
 - **Sesión**: el conjunto de trazas con el mismo `client`.
 - **Registro**: el JSONL append-only donde caen ambas.
 
@@ -85,9 +85,9 @@ El bus público alimenta la TUI en vivo. Para no romper D2, el `Recorder` tiene
 | Dato | Origen | Vía |
 |---|---|---|
 | Eventos estándar (`HUB_REQUEST`, `NODE_*`, `BACKEND_*`, `DECISION_MADE`, `HUB_RESPONSE`…) | bus | suscripción al bus |
-| **Entrada** de la herramienta (`req.input`) | [`hub/execute.rs:51`](../../../crates/jevalon-daemon/src/hub/execute.rs) (`execute_as`) | llamada directa |
-| **Decisión** (`Status::Ok(decision)` en `resolve`) | [`hub/execute.rs:126`](../../../crates/jevalon-daemon/src/hub/execute.rs) | llamada directa |
-| **Llamada y respuesta a backend** (`body` + respuesta) | [`hub/transport.rs:140`](../../../crates/jevalon-daemon/src/hub/transport.rs) (`Io::backend_keys`) | llamada directa |
+| **Entrada** de la herramienta (`req.input`) | [`hub/execute.rs:51`](../../../crates/jevalan-daemon/src/hub/execute.rs) (`execute_as`) | llamada directa |
+| **Decisión** (`Status::Ok(decision)` en `resolve`) | [`hub/execute.rs:126`](../../../crates/jevalan-daemon/src/hub/execute.rs) | llamada directa |
+| **Llamada y respuesta a backend** (`body` + respuesta) | [`hub/transport.rs:140`](../../../crates/jevalan-daemon/src/hub/transport.rs) (`Io::backend_keys`) | llamada directa |
 
 Todo queda unido por `trace_id`. El `client` lo escriben directamente las
 líneas `INPUT` y `DECISION` (lo tiene `execute_as`); las líneas `BACKEND_CALL`
@@ -100,7 +100,7 @@ ver la entrada o el `HUB_REQUEST`.
    petición (hook de Crush, Claude Code, DSH, script…)
         │  POST /v1/hub · /v1/decide · /v1/systemone
         ▼
-   ┌──────────────────────────── jevalon-daemon ────────────────────────────┐
+   ┌──────────────────────────── jevalan-daemon ────────────────────────────┐
    │  execute_as ──┬─ bus ─────────────────► WS /events ──► TUI en vivo       │
    │               │                        (limpio: sin entrada ni decisión)│
    │               └─ Recorder ────────────► sessions/log-AAAAMMDD.jsonl      │
@@ -109,10 +109,10 @@ ver la entrada o el `HUB_REQUEST`.
    └─────────────────────────────────────────────────────────────────────────┘
         │
         ▼
-   sessions/log-AAAAMMDD.jsonl ──► jevalon sessions list|show      (CLI)
+   sessions/log-AAAAMMDD.jsonl ──► jevalan sessions list|show      (CLI)
                               ──► pantalla TUI «sessions»
-                              ──► jevalon sessions replay          (offline)
-                              ──► jevalon sessions import → lab/   (fixtures)
+                              ──► jevalan sessions replay          (offline)
+                              ──► jevalan sessions import → lab/   (fixtures)
                               ──► [fase 4] export OTLP → visor
 ```
 
@@ -120,12 +120,12 @@ Piezas nuevas y tocadas:
 
 | Pieza | Qué |
 |---|---|
-| `crates/jevalon-daemon/src/session/` (nuevo) | `Recorder` (escritura) y `Log` (lectura/parseo) |
-| `crates/jevalon-daemon/src/hub/execute.rs` | llamar `RecordInput` en `execute_as`, `RecordDecision` en `resolve` |
-| `crates/jevalon-daemon/src/hub/transport.rs` | `Io::backend_keys` llama `RecordBackendCall` |
-| `crates/jevalon-daemon/src/config.rs` | bloque `sessions` (des/`deny_unknown_fields`) |
-| `crates/jevalon/src/main.rs` | subcomando `sessions` |
-| `crates/jevalon-tui/src/screens/sessions.rs` (nuevo) | pantalla de histórico |
+| `crates/jevalan-daemon/src/session/` (nuevo) | `Recorder` (escritura) y `Log` (lectura/parseo) |
+| `crates/jevalan-daemon/src/hub/execute.rs` | llamar `RecordInput` en `execute_as`, `RecordDecision` en `resolve` |
+| `crates/jevalan-daemon/src/hub/transport.rs` | `Io::backend_keys` llama `RecordBackendCall` |
+| `crates/jevalan-daemon/src/config.rs` | bloque `sessions` (des/`deny_unknown_fields`) |
+| `crates/jevalan/src/main.rs` | subcomando `sessions` |
+| `crates/jevalan-tui/src/screens/sessions.rs` (nuevo) | pantalla de histórico |
 
 El `Recorder` se cuelga de `AppState` como `Option<Arc<Recorder>>`: apagado no
 cuesta nada y ningún punto de llamada cambia de firma.
@@ -144,9 +144,9 @@ JSONL, una línea por hecho:
  "request":{…},"response":{"status":200,"body":{…}}}
 ```
 
-- Directorio: el de datos del usuario, `%LOCALAPPDATA%\jevalon\sessions\`
+- Directorio: el de datos del usuario, `%LOCALAPPDATA%\jevalan\sessions\`
   (`discovery::data_dir()`,
-  [`discovery.rs:8`](../../../crates/jevalon-daemon/src/discovery.rs)), junto a
+  [`discovery.rs:8`](../../../crates/jevalan-daemon/src/discovery.rs)), junto a
   `shadow.jsonl`.
 - Ficheros: `log-AAAAMMDD.jsonl`, rotación diaria.
 - Retención: configurable (`retention_days`, por defecto p. ej. 14); se poda al
@@ -154,7 +154,7 @@ JSONL, una línea por hecho:
 - `request`/`response` de backend se guardan tal cual (Bytes), para poder
   reconstruir el replay.
 
-Config nueva en `lab/config*.yaml` ([`config.rs`](../../../crates/jevalon-daemon/src/config.rs)):
+Config nueva en `lab/config*.yaml` ([`config.rs`](../../../crates/jevalan-daemon/src/config.rs)):
 
 ```yaml
 sessions:
@@ -166,7 +166,7 @@ sessions:
 
 ## 7. El visor
 
-### 7.1 CLI — `jevalon sessions`
+### 7.1 CLI — `jevalan sessions`
 
 - `list [--since <fecha>] [--client <patrón>]` → tabla: cliente, proyecto,
   inicio/fin, nº de trazas, decisiones por veredicto, errores.
@@ -175,14 +175,14 @@ sessions:
   con veredicto/motivo/probabilidades.
 - `--json` en ambos para encadenar con `jq`.
 - Salida de texto llana, en el estilo de `shadow report`
-  ([`crates/jevalon/src/shadow.rs`](../../../crates/jevalon/src/shadow.rs)).
+  ([`crates/jevalan/src/shadow.rs`](../../../crates/jevalan/src/shadow.rs)).
 
 ### 7.2 TUI — pantalla `sessions`
 
 - Pantalla nueva en el dashboard (hermanas de las actuales):
   lista de sesiones leídas del log, ordenadas por actividad reciente; al
   seleccionar, línea de tiempo reutilizando los widgets de
-  [`screens/trace.rs`](../../../crates/jevalon-tui/src/screens/trace.rs).
+  [`screens/trace.rs`](../../../crates/jevalan-tui/src/screens/trace.rs).
 - Sólo lectura; el log se lee al abrir y se refresca a demanda (no hay tail en
   vivo en la v1).
 
@@ -193,27 +193,27 @@ Por cada traza grabada:
 1. Reconstruir el `HubRequest` desde la línea `INPUT`.
 2. Montar `Transport::Replay` con `Recordings` a partir de las líneas
    `BACKEND_CALL` (clave por nodo, o `"<nodo>.<pregunta>"` para nodos `batch`,
-   igual que hoy: [`transport.rs:13`](../../../crates/jevalon-daemon/src/hub/transport.rs)).
+   igual que hoy: [`transport.rs:13`](../../../crates/jevalan-daemon/src/hub/transport.rs)).
 3. Correr `hub::execute(...)` —el **mismo** camino que `POST /v1/hub`, en
    proceso— y comparar la decisión con el `DECISION` grabado.
 
 Resultado: pass/fail por traza y un veredicto de sesión. Sin red. Una grabación
 ausente cae en el comportamiento actual `missing_recording:<key>`
-([`transport.rs:111`](../../../crates/jevalon-daemon/src/hub/transport.rs)).
+([`transport.rs:111`](../../../crates/jevalan-daemon/src/hub/transport.rs)).
 
-`jevalon sessions replay <cliente> [--json]` imprime el informe.
+`jevalan sessions replay <cliente> [--json]` imprime el informe.
 
 ## 9. Import al laboratorio
 
-`jevalon sessions import <cliente> --lab-dir <dir>` escribe, por traza:
+`jevalan sessions import <cliente> --lab-dir <dir>` escribe, por traza:
 
 - un **fixture** con la `input` y las aserciones derivadas del `DECISION`
   grabado (veredicto esperado), y
 - su **cassette** a partir de las líneas `BACKEND_CALL`.
 
-Después, `jevalon lab` los corre igual que cualquier fixture. El import se
+Después, `jevalan lab` los corre igual que cualquier fixture. El import se
 valida con `Lab::check`
-([`jevalon-lab/src/lib.rs:162`](../../../crates/jevalon-lab/src/lib.rs)) para no
+([`jevalan-lab/src/lib.rs:162`](../../../crates/jevalan-lab/src/lib.rs)) para no
 producir fixtures que no cargan. Esto es la vía C del diseño: convertir una
 sesión real en regresión del banco.
 
@@ -237,12 +237,12 @@ esta spec, pero es lo que entienden Langfuse/Grafana):
   `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`.
 - Flujo/agente: `invoke_workflow {nombre}` / `invoke_agent {nombre}`.
 
-**Mapeo jevalon → OTel:**
+**Mapeo jevalan → OTel:**
 
-| jevalon | OTel |
+| jevalan | OTel |
 |---|---|
 | traza (`trace_id` hex) | `trace_id` de 128 bits (derivado determinista por hash, para que el replay reconstruya el mismo) |
-| sesión (`client`) | `langfuse.session.id` + `gen_ai.conversation.id` + attr `jevalon.client` |
+| sesión (`client`) | `langfuse.session.id` + `gen_ai.conversation.id` + attr `jevalan.client` |
 | capacidad (`tool.risk`) | span raíz `invoke_workflow tool.risk` (tipo `guardrail` en Langfuse) |
 | nodo `noul`/`choice`/`score`/`batch` | span hijo `chat {model}` con `gen_ai.*` |
 | llamada a backend | span hijo `chat {model}`, kind `CLIENT`, `gen_ai.provider.name`, `gen_ai.usage.*` |
@@ -252,7 +252,7 @@ esta spec, pero es lo que entienden Langfuse/Grafana):
 **Endpoints de referencia.** Langfuse: `https://cloud.langfuse.com/api/public/otel`,
 `Authorization: Basic base64(pk:sk)`, cabecera `x-langfuse-ingestion-version: 4`.
 Grafana: vía Tempo (mismo OTLP). Opción recomendada: un **OTel Collector** local
-como único destino, que hace fan-out a los visores — así jevalon no conoce
+como único destino, que hace fan-out a los visores — así jevalan no conoce
 ninguno y el tráfico sigue siendo local por defecto.
 
 Config diferida:

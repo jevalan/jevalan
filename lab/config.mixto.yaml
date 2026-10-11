@@ -8,11 +8,11 @@
 # nunca de este fichero: aquí solo va su NOMBRE. Si la variable falta o está vacía, el daemon se
 # niega a arrancar, y eso es a propósito.
 #
-#   jevalon serve --config lab/config.mixto.yaml
+#   jevalan serve --config lab/config.mixto.yaml
 #
 # Nada más sale de la máquina: `default_backend` sigue siendo `kev`, así que la decisión que no
 # nombre backend se queda en local; solo el flujo que declara `openrouter` (agent-wakeup) sale.
-server: { addr: "127.0.0.1:8080", token_env: JEVALON_TOKEN }
+server: { addr: "127.0.0.1:8080", token_env: JEVALAN_TOKEN }
 backends:
   kev:        { url: "http://127.0.0.1:8009", timeout_ms: 5000 }
   laya:       { url: "http://127.0.0.1:8021", timeout_ms: 5000 }

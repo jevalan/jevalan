@@ -1,4 +1,4 @@
-# Pantalla de configuración y `jevalon servers` — Diseño
+# Pantalla de configuración y `jevalan servers` — Diseño
 
 Fecha: 2026-10-11
 Estado: aprobado en conversación, pendiente de revisión de spec
@@ -7,17 +7,17 @@ Referencia: [`docs/local-models.md`](../../local-models.md) — cómo se levanta
 
 ## 1. Contexto y propósito
 
-Kev (`:8009`) y Laya (`:8021`) son los modelos de decisión locales: sirven `POST /v1/systemone`, y son los backends que declara `lab/config.local.yaml`. Hoy se levantan a mano —`serve.bat` en `G:\`, la tarea programada `jevalon-daemon` para el daemon— y desde jevalon no hay forma de saber qué servidores están vivos, con qué configuración corre el daemon, ni por qué un backend aparece en la topología sin conectar.
+Kev (`:8009`) y Laya (`:8021`) son los modelos de decisión locales: sirven `POST /v1/systemone`, y son los backends que declara `lab/config.local.yaml`. Hoy se levantan a mano —`serve.bat` en `G:\`, la tarea programada `jevalan-daemon` para el daemon— y desde jevalan no hay forma de saber qué servidores están vivos, con qué configuración corre el daemon, ni por qué un backend aparece en la topología sin conectar.
 
-El 2026-10-11 eso costó una sesión de diagnóstico: un `jevalon tui` convocó su propio daemon **sin `--config`** (valores por defecto: solo `ollama`), `jevalon tui --config …` habría ignorado el fichero en silencio porque ya había daemon en el puerto, y Laya no arrancaba porque los shims `.venv\Scripts\*.exe` conservan la ruta absoluta anterior a la mudanza a `G:` y morían con `No pyvenv.cfg file`. Nada de eso se veía desde jevalon.
+El 2026-10-11 eso costó una sesión de diagnóstico: un `jevalan tui` convocó su propio daemon **sin `--config`** (valores por defecto: solo `ollama`), `jevalan tui --config …` habría ignorado el fichero en silencio porque ya había daemon en el puerto, y Laya no arrancaba porque los shims `.venv\Scripts\*.exe` conservan la ruta absoluta anterior a la mudanza a `G:` y morían con `No pyvenv.cfg file`. Nada de eso se veía desde jevalan.
 
-Propósito: que jevalon sepa **qué servidores locales existen, si están vivos, cómo se arrancan, y con qué configuración corre su daemon**; y que pueda arrancarlos, pararlos y editar y guardar esa configuración sin salir de la TUI.
+Propósito: que jevalan sepa **qué servidores locales existen, si están vivos, cómo se arrancan, y con qué configuración corre su daemon**; y que pueda arrancarlos, pararlos y editar y guardar esa configuración sin salir de la TUI.
 
 Éxito =
 
-1. `jevalon tui` dice a qué daemon está conectada, con qué pid y con qué fichero de config; un `--config` que no se puede aplicar se avisa en vez de silenciarse.
+1. `jevalan tui` dice a qué daemon está conectada, con qué pid y con qué fichero de config; un `--config` que no se puede aplicar se avisa en vez de silenciarse.
 2. Un backend declarado sin servidor vivo detrás (hoy: `ollama`) se señala como tal, con el motivo.
-3. `jevalon servers up kev` levanta Kev **desacoplado** (sobrevive al cierre de jevalon), espera a que el puerto conteste, y si el proceso muere antes de tiempo enseña la cola del log.
+3. `jevalan servers up kev` levanta Kev **desacoplado** (sobrevive al cierre de jevalan), espera a que el puerto conteste, y si el proceso muere antes de tiempo enseña la cola del log.
 4. Editar los valores de `lab/config.local.yaml` desde la pantalla y guardarlos **conserva los comentarios** y no puede producir un YAML que el daemon luego rechace.
 
 ## 2. Fuera de alcance
@@ -25,13 +25,13 @@ Propósito: que jevalon sepa **qué servidores locales existen, si están vivos,
 - **Supervisión**: no hay reinicio automático tras caída, ni health-checks periódicos, ni límites de memoria o GPU.
 - **Secretos**: no se editan `.env` ni los valores de `api_key_env`; el registro no guarda claves.
 - **Backends remotos**: `typesafe` y `openrouter` no se arrancan (no son procesos locales).
-- **Flujos**: editarlos sigue siendo `jevalon edit`.
+- **Flujos**: editarlos sigue siendo `jevalan edit`.
 - **Instalar modelos**: el registro apunta a instalaciones que ya existen.
 - **Cambios en el daemon más allá de §6.1**: ninguna ruta nueva, ningún campo nuevo en su `Config`.
 
 ## 3. El registro: `servers.yaml`
 
-Fichero propio de jevalon, no la config del daemon. La razón es dura: `RawConfig` y `RawBackend` llevan `deny_unknown_fields` ([`config.rs:67`](../../../crates/jevalon-daemon/src/config.rs#L67), [`config.rs:93`](../../../crates/jevalon-daemon/src/config.rs#L93)), así que un `launch:` dentro de `backends.<n>` obliga a tocar el daemon y a reconstruirlo, o el daemon deja de arrancar. Y el daemon no necesita saber *cómo* se arranca un servidor: solo su `url`.
+Fichero propio de jevalan, no la config del daemon. La razón es dura: `RawConfig` y `RawBackend` llevan `deny_unknown_fields` ([`config.rs:67`](../../../crates/jevalan-daemon/src/config.rs#L67), [`config.rs:93`](../../../crates/jevalan-daemon/src/config.rs#L93)), así que un `launch:` dentro de `backends.<n>` obliga a tocar el daemon y a reconstruirlo, o el daemon deja de arrancar. Y el daemon no necesita saber *cómo* se arranca un servidor: solo su `url`.
 
 ```yaml
 # Cómo levantar los servidores de modelos locales en esta máquina.
@@ -57,25 +57,25 @@ servers:
 - **`config`** es el fichero del daemon que la pantalla abre para editar, recordado entre arranques. Es un dato de la pantalla, no del daemon: el daemon publica el suyo en `daemon.json` (§6.1), y `status` avisa si no coinciden.
 - **Emparejamiento por nombre**: `servers.kev` habla del backend `kev` de la config del daemon. Ni el registro conoce el fichero de config ni al revés; el cruce lo hace `status` (§5.1).
 - **`command` es una línea de shell**, no `program`+`args`. Es lo que permite seguir usando los `serve.bat` que ya funcionan (con su `vcvars64` y su `.venv`), y evita el infierno de comillas de rutas con espacios.
-- **`.pid`**: `%LOCALAPPDATA%\jevalon\servers\<nombre>.pid` — el mismo directorio de datos que ya usa `daemon.json` ([`discovery.rs:8`](../../../crates/jevalon-daemon/src/discovery.rs#L8)).
+- **`.pid`**: `%LOCALAPPDATA%\jevalan\servers\<nombre>.pid` — el mismo directorio de datos que ya usa `daemon.json` ([`discovery.rs:8`](../../../crates/jevalan-daemon/src/discovery.rs#L8)).
 - **`port` es obligatorio**: es la única señal de vida que funciona con los dos servidores (Laya devuelve 404 en `/` y en `/v1/models`; Kev expone `/v1/models`).
 
 ## 4. Piezas y límites
 
 ```
-crates/jevalon-servers/          # nuevo: lógica, sin UI
+crates/jevalan-servers/          # nuevo: lógica, sin UI
   registro.rs                    # leer/escribir servers.yaml; validación del registro
   proceso.rs                     # arrancar/parar desacoplado, .pid, sonda de puerto, cola del log
   borrador.rs                    # borrador de la config del daemon: validar + parchear el texto
-crates/jevalon-tui/src/screens/config.rs   # nuevo: la pantalla
-crates/jevalon/src/servers.rs    # nuevo: subcomando `jevalon servers …`
+crates/jevalan-tui/src/screens/config.rs   # nuevo: la pantalla
+crates/jevalan/src/servers.rs    # nuevo: subcomando `jevalan servers …`
 ```
 
-- `jevalon-tui` **depende de** `jevalon-servers`; nunca al revés. La lógica no pinta nada y se puede probar sin terminal.
-- El subcomando vive en el binario `jevalon`, junto a `serve`, `edit` y `hook` ([`main.rs:24`](../../../crates/jevalon/src/main.rs#L24)).
-- El registro y el borrador usan `jevalon_daemon::config::load` (ya es función de librería, [`config.rs:106`](../../../crates/jevalon-daemon/src/config.rs#L106)): **la validación es la del propio daemon**, no una copia.
+- `jevalan-tui` **depende de** `jevalan-servers`; nunca al revés. La lógica no pinta nada y se puede probar sin terminal.
+- El subcomando vive en el binario `jevalan`, junto a `serve`, `edit` y `hook` ([`main.rs:24`](../../../crates/jevalan/src/main.rs#L24)).
+- El registro y el borrador usan `jevalan_daemon::config::load` (ya es función de librería, [`config.rs:106`](../../../crates/jevalan-daemon/src/config.rs#L106)): **la validación es la del propio daemon**, no una copia.
 
-### 4.1 API de `jevalon-servers`
+### 4.1 API de `jevalan-servers`
 
 ```rust
 pub struct Servidor { pub nombre: String, pub port: u16, pub command: String,
@@ -125,7 +125,7 @@ Es decir: se distinguen las tres causas de "aparece pero no conecta" — backend
 4. Sondea el puerto hasta `ready_ms`, informando del estado (`cargando` ← es el estado normal de Kev durante 1-2 min).
 5. Si el proceso muere antes de que el puerto conteste, `up` falla y **enseña la cola del log** — el caso `No pyvenv.cfg file` de hoy se leería tal cual en pantalla.
 
-Al terminar jevalon, el servidor sigue vivo: `up` no crea un hijo que herede la consola.
+Al terminar jevalan, el servidor sigue vivo: `up` no crea un hijo que herede la consola.
 
 ### 5.3 `down`
 
@@ -134,28 +134,28 @@ Mata el pid del `.pid` y borra el fichero. Nunca mata "lo que ocupe el puerto": 
 ### 5.4 Guardar la config del daemon
 
 - `validar` = `config::load` sobre el texto en borrador, con el mismo `env` (`.env` + entorno) que usaría `serve`. Un error de validación se enseña tal cual (los mensajes ya son claros y están en español).
-- `parchear` = **edición del texto original**, no re-serialización: `serde_yaml` no conserva comentarios, y `lab/config.local.yaml` está comentado. Se reutiliza el enfoque de [`jevalon-edit/src/patch.rs`](../../../crates/jevalon-edit/src/patch.rs) (tramos + parches) aplicado al bloque `backends:`. En los ficheros actuales cada backend es un mapa en línea (`kev: { url: …, timeout_ms: … }`), así que el parche es por línea.
+- `parchear` = **edición del texto original**, no re-serialización: `serde_yaml` no conserva comentarios, y `lab/config.local.yaml` está comentado. Se reutiliza el enfoque de [`jevalan-edit/src/patch.rs`](../../../crates/jevalan-edit/src/patch.rs) (tramos + parches) aplicado al bloque `backends:`. En los ficheros actuales cada backend es un mapa en línea (`kev: { url: …, timeout_ms: … }`), así que el parche es por línea.
 - Si una entrada no se reconoce (mapa en bloque, anclas, `<<:`), el guardado **se niega** con un mensaje explícito en vez de reescribir el fichero perdiendo comentarios.
 - El fichero a editar se elige en la pantalla y se recuerda entre arranques (en el propio `servers.yaml`, bajo `config:`).
 
 ### 5.5 La pantalla
 
-Tecla `c` desde el dashboard; `s` arranca, `x` para, `e` edita el valor seleccionado, `w` guarda, `r` reinicia el daemon, `Esc` vuelve. El lanzamiento y la espera van en un hilo aparte y el estado se refresca en `Msg::Tick` ([`screen.rs:21`](../../../crates/jevalon-tui/src/screen.rs#L21)): **`up` no puede bloquear el bucle de dibujo** durante dos minutos.
+Tecla `c` desde el dashboard; `s` arranca, `x` para, `e` edita el valor seleccionado, `w` guarda, `r` reinicia el daemon, `Esc` vuelve. El lanzamiento y la espera van en un hilo aparte y el estado se refresca en `Msg::Tick` ([`screen.rs:21`](../../../crates/jevalan-tui/src/screen.rs#L21)): **`up` no puede bloquear el bucle de dibujo** durante dos minutos.
 
 ### 5.6 Reiniciar el daemon (`r`)
 
-Mata el pid de `daemon.json` y relanza `serve --config <fichero elegido>` **con el mismo ejecutable que corría** (ruta de la imagen de ese pid), desacoplado. Pide confirmación explícita: es lo único destructivo del diseño. Si el daemon lo había lanzado la tarea programada `jevalon-daemon`, el relanzado queda fuera de la tarea; la pantalla lo dice.
+Mata el pid de `daemon.json` y relanza `serve --config <fichero elegido>` **con el mismo ejecutable que corría** (ruta de la imagen de ese pid), desacoplado. Pide confirmación explícita: es lo único destructivo del diseño. Si el daemon lo había lanzado la tarea programada `jevalan-daemon`, el relanzado queda fuera de la tarea; la pantalla lo dice.
 
-## 6. Cambios fuera de `jevalon-servers`
+## 6. Cambios fuera de `jevalan-servers`
 
 ### 6.1 `daemon.json` publica su fichero de config
 
-`render` pasa de `{addr, token, pid}` a `{addr, token, pid, config}` ([`discovery.rs:19`](../../../crates/jevalon-daemon/src/discovery.rs#L19)); `config` es la ruta con la que se cargó, o `null` si fueron los valores por defecto. Es el único cambio en el daemon, y sin él la TUI no puede contestar "¿con qué config corre esto?".
+`render` pasa de `{addr, token, pid}` a `{addr, token, pid, config}` ([`discovery.rs:19`](../../../crates/jevalan-daemon/src/discovery.rs#L19)); `config` es la ruta con la que se cargó, o `null` si fueron los valores por defecto. Es el único cambio en el daemon, y sin él la TUI no puede contestar "¿con qué config corre esto?".
 
 ### 6.2 `live.rs`: decir la verdad en vez de convocar en silencio
 
 - La cabecera de la TUI muestra el daemon al que está conectada (addr, pid) y su fichero de config.
-- Si hay daemon y se pasó `--config`, se avisa de que **no se aplica** (hoy se ignora sin más, [`live.rs:44`](../../../crates/jevalon/src/live.rs#L44)).
+- Si hay daemon y se pasó `--config`, se avisa de que **no se aplica** (hoy se ignora sin más, [`live.rs:44`](../../../crates/jevalan/src/live.rs#L44)).
 - Si no hay daemon y se convoca uno propio, la cabecera lo dice (`daemon propio`, con su config o `valores por defecto`), que es justo lo que faltaba hoy para entender "solo aparece ollama".
 
 ## 7. Errores y casos límite
@@ -169,7 +169,7 @@ Mata el pid de `daemon.json` y relanza `serve --config <fichero elegido>` **con 
 | Backend sin servidor en el registro (`ollama`) | Se señala en `status` con el motivo |
 | `command` inexistente o `cwd` que no existe | Falla antes de lanzar, con la ruta que falta |
 | El fichero de config no se puede parchear sin perder comentarios | Se niega a guardar y lo explica |
-| jevalon corre dentro de un *job object* que mata a sus hijos | `up` intenta desacoplarse del job y, si el sistema no lo permite, lo dice al arrancar |
+| jevalan corre dentro de un *job object* que mata a sus hijos | `up` intenta desacoplarse del job y, si el sistema no lo permite, lo dice al arrancar |
 
 ## 8. Pruebas
 
@@ -179,13 +179,13 @@ Mata el pid de `daemon.json` y relanza `serve --config <fichero elegido>` **con 
 
 ## 9. Riesgos y trabajo en curso
 
-- **El árbol está a medio migrar a manifest v2** (véase `AGENTS.md` §8): `cargo test --workspace` no pasa hoy, y hay otro agente trabajando en el repo (`crates/jevalon/src/main.rs`, `crates/jevalon-hub/src/capability.rs`, borrado del árbol Go sin commitear). Este diseño toca `main.rs` (subcomando nuevo) y `jevalon-tui`, así que la implementación debe empezar cuando ese trabajo haya aterrizado, o coordinarse.
+- **El árbol está a medio migrar a manifest v2** (véase `AGENTS.md` §8): `cargo test --workspace` no pasa hoy, y hay otro agente trabajando en el repo (`crates/jevalan/src/main.rs`, `crates/jevalan-hub/src/capability.rs`, borrado del árbol Go sin commitear). Este diseño toca `main.rs` (subcomando nuevo) y `jevalan-tui`, así que la implementación debe empezar cuando ese trabajo haya aterrizado, o coordinarse.
 - **Laya escucha en `0.0.0.0:8021`**, no en `127.0.0.1` (medido el 2026-10-11): el servidor de modelos queda expuesto a la red local. El registro no lo cambia, pero `status` puede señalarlo y conviene corregir el `serve.bat` de Laya.
-- **El binario que corre el daemon suele ser el instalado** (`%LOCALAPPDATA%\jevalon\bin\jevalon.exe`), no el del repositorio: `r` relanza la imagen del pid vivo, que es lo honesto, pero significa que un cambio recién compilado no entra hasta reinstalar.
+- **El binario que corre el daemon suele ser el instalado** (`%LOCALAPPDATA%\jevalan\bin\jevalan.exe`), no el del repositorio: `r` relanza la imagen del pid vivo, que es lo honesto, pero significa que un cambio recién compilado no entra hasta reinstalar.
 
 ## 10. Alternativas descartadas
 
-- **La TUI como supervisora** (arrancar Kev/Laya como hijos de `jevalon tui`): cerrar la TUI mataría modelos que tardan uno o dos minutos en cargar, y un Ctrl+C en la interfaz sería un `kill` accidental.
+- **La TUI como supervisora** (arrancar Kev/Laya como hijos de `jevalan tui`): cerrar la TUI mataría modelos que tardan uno o dos minutos en cargar, y un Ctrl+C en la interfaz sería un `kill` accidental.
 - **El registro dentro de la config del daemon**: obliga a tocar el daemon y a reconstruirlo por `deny_unknown_fields`, y mezcla "dónde está el backend" con "cómo se arranca en esta máquina".
 - **El daemon como supervisor** (`/v1/servers`): convertiría la tarea programada oculta en padre de los procesos de GPU, repitiendo el dolor documentado de que `Stop-ScheduledTask` no mata al hijo.
 - **Rutas nuevas en el daemon para consultar backends**: innecesarias; la pantalla tiene la config, el registro y los puertos en local.

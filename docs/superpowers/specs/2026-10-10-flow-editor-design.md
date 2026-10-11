@@ -2,7 +2,7 @@
 
 **Estado:** spec escrita, pendiente de revisión.
 **Fecha:** 2026-10-10.
-**Ámbito:** `crates/jevalon-tui` (widgets reutilizados), un crate nuevo `crates/jevalon-edit`, `crates/jevalon-daemon` (dos rutas nuevas), `crates/jevalon` (subcomando).
+**Ámbito:** `crates/jevalan-tui` (widgets reutilizados), un crate nuevo `crates/jevalan-edit`, `crates/jevalan-daemon` (dos rutas nuevas), `crates/jevalan` (subcomando).
 
 ## 1. De dónde viene
 
@@ -16,10 +16,10 @@ El objetivo de la fase B, en palabras del roadmap: componer capacidades —nodos
 |---|---|---|
 | D1 | **El YAML es el documento.** El editor abre `flows/*.yaml` tal cual y, al guardar, reescribe **solo** lo que se ha tocado: comentarios, orden y calibraciones sobreviven | Los flujos están llenos de notas de calibración escritas a mano (`flows/tool-risk-local.yaml` explica sus umbrales y su nodo `batch`); un volcado del parser las borraría |
 | D2 | **El borrador se mide sin publicarse.** El editor envía su versión en curso al daemon, que la valida y la ejecuta sin meterla en su registro de flujos | El flujo `tool-risk-local` **sirve decisiones reales** al hook de Claude Code y al plugin de DSH. Un editor que para medir escriba en `flows/` convierte cada pulsación en un riesgo para ese servicio |
-| D3 | **Subcomando propio**, no una pantalla más de `jevalon tui` | Un editor necesita su bucle de teclado y su espacio; la TUI del dashboard ya tiene cinco pantallas y una responsabilidad distinta (mirar, no tocar) |
+| D3 | **Subcomando propio**, no una pantalla más de `jevalan tui` | Un editor necesita su bucle de teclado y su espacio; la TUI del dashboard ya tiene cinco pantallas y una responsabilidad distinta (mirar, no tocar) |
 | D4 | **Teclado primero**, sin ratón | Es lo que ya hace la TUI, y el ratón dobla el trabajo de la primera entrega sin cambiar lo que se puede hacer |
 | D5 | **Guardado manual**, con aviso si el fichero cambió por debajo | El editor y la mano del usuario escriben el mismo fichero. Guardar automáticamente al validar publicaría en caliente un flujo a medio pensar, y con él lo que el plugin de DSH consulta en cada herramienta |
-| D6 | **Validación continua con el parser real**, no con una copia de sus reglas | `jevalon_flow::parse` ya es la autoridad; duplicar sus comprobaciones en el editor garantiza divergencias |
+| D6 | **Validación continua con el parser real**, no con una copia de sus reglas | `jevalan_flow::parse` ya es la autoridad; duplicar sus comprobaciones en el editor garantiza divergencias |
 | D7 | **La medida va en la tercera entrega**, no aquí | Medir el nodo editado exige los nodos de composición y un banco de aserciones por rango (los fixtures importados son de igualdad exacta y solo valen en `offline`; véase `docs/local-development.md`) |
 
 ## 3. Alcance
@@ -30,7 +30,7 @@ El objetivo de la fase B, en palabras del roadmap: componer capacidades —nodos
 - **Inspeccionar** un nodo: tipo, `instructions`, `criteria`, `when`, `out`, umbrales, y sus preguntas si es un `batch`.
 - **Editar** los campos de un nodo y sus puertos de salida.
 - **Añadir y borrar nodos** de los tipos que el motor ya soporta (`rule`, `noul`, `choice`, `score`, `batch`) y **recablear** puertos.
-- **Validar en vivo** contra `jevalon_flow::parse`; mientras haya un error, el guardado está deshabilitado y el nodo culpable se señala.
+- **Validar en vivo** contra `jevalan_flow::parse`; mientras haya un error, el guardado está deshabilitado y el nodo culpable se señala.
 - **Guardar** por parches sobre el texto original, con copia `.bak` y detección de cambios ajenos.
 - Ver la **telemetría en vivo** del daemon mientras se edita (qué está decidiendo el flujo publicado).
 
@@ -44,7 +44,7 @@ El objetivo de la fase B, en palabras del roadmap: componer capacidades —nodos
 ## 4. Arquitectura
 
 ```
-   jevalon edit flows/tool-risk-local.yaml
+   jevalan edit flows/tool-risk-local.yaml
         │
         │  lee el texto tal cual ──────────────► Documento (texto + posiciones)
         │                                            │
@@ -52,8 +52,8 @@ El objetivo de la fase B, en palabras del roadmap: componer capacidades —nodos
         │                                            └─► Borrador: FlowDef en curso
         ▼
   ┌───────────────────────────────┐   POST /v1/flows/validate    ┌──────────────────────┐
-  │  jevalon-edit (crate nuevo)   │ ───────────────────────────► │  daemon (ya existe)  │
-  │  app · pantalla · documento   │   POST /v1/flows/draft/run   │  jevalon_flow::parse │
+  │  jevalan-edit (crate nuevo)   │ ───────────────────────────► │  daemon (ya existe)  │
+  │  app · pantalla · documento   │   POST /v1/flows/draft/run   │  jevalan_flow::parse │
   │  reutiliza widgets de la TUI  │ ◄─────────────────────────── │  hub::execute        │
   └───────────────────────────────┘        errores, traza        │  bus de eventos      │
         ▲                                                        └──────────────────────┘
@@ -67,20 +67,20 @@ El daemon **no publica** el borrador: lo valida y lo ejecuta en el sitio, sin to
 
 El editor vive en un crate propio, pero **no arranca de cero**:
 
-- **Se reutiliza tal cual**: `jevalon-flow` (parse, validación y `Run`), `jevalon-events` (los tipos de evento), y de la TUI los widgets de pintura `flow_graph` y `geometry`, más el patrón de bucle de terminal de `jevalon-tui::run` (que se copia, no se comparte: `run.rs` está atado al dashboard).
+- **Se reutiliza tal cual**: `jevalan-flow` (parse, validación y `Run`), `jevalan-events` (los tipos de evento), y de la TUI los widgets de pintura `flow_graph` y `geometry`, más el patrón de bucle de terminal de `jevalan-tui::run` (que se copia, no se comparte: `run.rs` está atado al dashboard).
 - **No se reutiliza la app del dashboard** (`app.rs`, `screen.rs`, store, cinco pantallas): el editor tiene otro modelo de foco, otro teclado y otra razón de ser. Compartirla obligaría a llenar la app de banderas de modo, que es la forma habitual de arruinar una pantalla que hoy funciona.
-- **Dependencia nueva**: `jevalon-edit` dependerá de `jevalon-flow` y `jevalon-events`, y de la TUI solo si se decide compartir widgets en vez de copiarlos. Esa decisión es del plan, no de esta spec.
+- **Dependencia nueva**: `jevalan-edit` dependerá de `jevalan-flow` y `jevalan-events`, y de la TUI solo si se decide compartir widgets en vez de copiarlos. Esa decisión es del plan, no de esta spec.
 
 ### Piezas
 
 | Pieza | Dónde | Responsabilidad |
 |---|---|---|
-| `Documento` | `jevalon-edit` | El texto original, el `FlowDef` en curso y, por nodo, el tramo de texto que le corresponde. Única fuente de verdad de la edición |
-| `Borrador` | `jevalon-edit` | Lo que se envía al daemon: el YAML serializado del `FlowDef`, con la misma forma que un fichero de `flows/` |
-| Parcheador | `jevalon-edit` | Reescribe en el texto solo los nodos tocados, respetando comentarios, orden y comillas |
-| Grafo | `jevalon-edit`, sobre la TUI | Modelo de nodos y aristas para pintar; reutiliza `widgets::flow_graph` y `widgets::geometry` |
-| App y bucle | `jevalon-edit` | Teclado, foco, pantalla; reutiliza el patrón de `jevalon-tui::run` (terminal, pánico, tamaño mínimo) |
-| Rutas de borrador | `jevalon-daemon` | `POST /v1/flows/validate` y `POST /v1/flows/draft/run` |
+| `Documento` | `jevalan-edit` | El texto original, el `FlowDef` en curso y, por nodo, el tramo de texto que le corresponde. Única fuente de verdad de la edición |
+| `Borrador` | `jevalan-edit` | Lo que se envía al daemon: el YAML serializado del `FlowDef`, con la misma forma que un fichero de `flows/` |
+| Parcheador | `jevalan-edit` | Reescribe en el texto solo los nodos tocados, respetando comentarios, orden y comillas |
+| Grafo | `jevalan-edit`, sobre la TUI | Modelo de nodos y aristas para pintar; reutiliza `widgets::flow_graph` y `widgets::geometry` |
+| App y bucle | `jevalan-edit` | Teclado, foco, pantalla; reutiliza el patrón de `jevalan-tui::run` (terminal, pánico, tamaño mínimo) |
+| Rutas de borrador | `jevalan-daemon` | `POST /v1/flows/validate` y `POST /v1/flows/draft/run` |
 
 ## 5. Las dos rutas nuevas
 
@@ -138,16 +138,16 @@ El guardado está **deshabilitado** mientras la validación dé error. Un flujo 
 | El YAML no parsea al abrir | Se abre en modo **solo lectura**, con el error en la banda inferior; se puede ver pero no editar hasta que el fichero sea válido |
 | Un nodo editado deja el flujo inválido | El nodo se marca, la banda inferior dice el error del parser y el guardado se deshabilita |
 | El fichero cambió por debajo | Aviso al guardar, con la opción de recargar o guardar aparte (sección 6, paso 3) |
-| El daemon no responde | El editor funciona: la validación cae al parser local (`jevalon_flow::parse`, ya es una dependencia) y solo se pierde la telemetría; se avisa en la banda inferior |
+| El daemon no responde | El editor funciona: la validación cae al parser local (`jevalan_flow::parse`, ya es una dependencia) y solo se pierde la telemetría; se avisa en la banda inferior |
 | Se borra un nodo al que apuntan puertos | El borrado se rechaza y se listan los puertos que lo referencian |
 | El terminal se encoge | Aviso «terminal demasiado pequeño» y ninguna pintura hasta que vuelva, como la TUI |
 
 ## 9. Cómo se prueba
 
-- **Unitario, sin terminal ni red**: el parcheador. Abrir un YAML con comentarios y calibraciones, cambiar un nodo, guardar, y comprobar que el texto resultante **conserva los comentarios** y que **vuelve a parsear** con `jevalon_flow::parse` dando el mismo `Flow` que el `FlowDef` en curso. Es la prueba que protege D1.
+- **Unitario, sin terminal ni red**: el parcheador. Abrir un YAML con comentarios y calibraciones, cambiar un nodo, guardar, y comprobar que el texto resultante **conserva los comentarios** y que **vuelve a parsear** con `jevalan_flow::parse` dando el mismo `Flow` que el `FlowDef` en curso. Es la prueba que protege D1.
 - **Unitario**: los casos límite de la sección 8 que no dependen del terminal (cambio por debajo, borrado con puertos huérfanos, YAML ilegible).
 - **De integración, con el daemon**: las dos rutas nuevas contra un daemon de pruebas —validar un flujo bueno y uno roto, y ejecutar un borrador comprobando que **el registro del daemon no cambia** (`GET /v1/flows` sigue igual) y que el bus no emite `FLOW_LOADED`.
-- **Manual, con guion escrito**: abrir `flows/tool-risk-local.yaml`, cambiar el umbral de `ask` en una regla `route` de 0.55 a 0.6, ver el error de validación si se escribe mal, corregirlo, guardar, y comprobar con `jevalon lab check` y `jevalon lab offline` que el banco sigue en verde.
+- **Manual, con guion escrito**: abrir `flows/tool-risk-local.yaml`, cambiar el umbral de `ask` en una regla `route` de 0.55 a 0.6, ver el error de validación si se escribe mal, corregirlo, guardar, y comprobar con `jevalan lab check` y `jevalan lab offline` que el banco sigue en verde.
 
 ## 10. Lo que esta entrega deja preparado
 

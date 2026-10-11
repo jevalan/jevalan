@@ -4,9 +4,9 @@
 
 **Goal:** Abrir un `flows/*.yaml`, recorrer e inspeccionar su grafo, editar nodos y puertos con el teclado, validar en vivo con el parser real y guardar por parches sobre el texto original, sin publicar jamás el borrador.
 
-**Architecture:** Un crate nuevo, `crates/jevalon-edit`, con el documento (texto original + `FlowDef` en curso), el parcheador, el grafo, el inspector, la pantalla y su bucle de terminal. El editor reutiliza `jevalon-flow` (el parser es la autoridad), `jevalon-events` y los widgets de pintura de `jevalon-tui` (`widgets::flow_graph`, `widgets::geometry`, `flow_layout`, `theme` y `live::spawn` para la telemetría). El daemon gana dos rutas que validan y ejecutan el borrador **en el sitio**, sin tocar su `Registry`.
+**Architecture:** Un crate nuevo, `crates/jevalan-edit`, con el documento (texto original + `FlowDef` en curso), el parcheador, el grafo, el inspector, la pantalla y su bucle de terminal. El editor reutiliza `jevalan-flow` (el parser es la autoridad), `jevalan-events` y los widgets de pintura de `jevalan-tui` (`widgets::flow_graph`, `widgets::geometry`, `flow_layout`, `theme` y `live::spawn` para la telemetría). El daemon gana dos rutas que validan y ejecutan el borrador **en el sitio**, sin tocar su `Registry`.
 
-**Tech Stack:** Rust (edición 2024, `rust-version.workspace = true`), `ratatui` 0.30 + `rataflow` 0.1 (por medio de `jevalon-tui`), `serde`/`serde_json`/`serde_yaml` 0.9, `axum` 0.8 en el daemon, `reqwest` 0.12 (con un runtime `tokio` de un solo hilo, como `crates/jevalon/src/hook.rs`), `clap` 4 en la CLI.
+**Tech Stack:** Rust (edición 2024, `rust-version.workspace = true`), `ratatui` 0.30 + `rataflow` 0.1 (por medio de `jevalan-tui`), `serde`/`serde_json`/`serde_yaml` 0.9, `axum` 0.8 en el daemon, `reqwest` 0.12 (con un runtime `tokio` de un solo hilo, como `crates/jevalan/src/hook.rs`), `clap` 4 en la CLI.
 
 **Spec:** `docs/superpowers/specs/2026-10-10-flow-editor-design.md`
 
@@ -14,11 +14,11 @@
 
 La spec es el contrato y se ejecuta tal cual, salvo en estos seis puntos, donde el código real no permite cumplirla al pie de la letra. La corrección propuesta es la más pequeña que he encontrado; ninguna cambia el alcance ni el comportamiento prometido.
 
-1. **El nombre del flujo tiene que viajar en el cuerpo de las dos rutas nuevas.** La sección 5 escribe `POST /v1/flows/validate` con `{ yaml }` y `POST /v1/flows/draft/run` con `{ yaml, input, transport, cassette? }`, pero `jevalon_flow::parse(name, yaml, backends, default_backend)` **exige** el nombre, y `validate` lo juzga (`FlowError::BadName`, y `passthrough` está reservado). Además la propia sección 5 pide que los eventos del borrador se distingan por `flow: "<nombre> (borrador)"`, de donde se deduce que el nombre se conoce. **Corrección:** ambos cuerpos llevan un campo `flow: String` (el tallo del fichero, que el editor ya tiene); el nombre se usa para `parse` y solo se sufija con `" (borrador)"` en los eventos, porque un nombre con paréntesis no pasa `valid_name`.
-2. **La forma de la respuesta de `validate` no es la que usa hoy `GET /v1/flows`.** La sección 5 dice «la misma forma que ya usa `GET /v1/flows` para un flujo inválido —`{ ok: bool, flow?: <definición>, error? }`—», pero esa ruta devuelve hoy `{ "flows": {...}, "invalid": {...} }` ([`decide::flows`](../../crates/jevalon-daemon/src/decide.rs#L19-L21)). **Corrección:** se implementa la forma escrita en la spec (`{ok, flow?, error?}`) y **no se toca** `GET /v1/flows`; el veredicto de un flujo inválido viaja con HTTP 200 y `ok: false`, que es lo que el `ok` de la spec pide.
-3. **`FlowGraph` no se puede reutilizar «tal cual» para seleccionar.** El pintor guarda su grafo en un campo privado, no expone la selección y **rehace** el grafo entero en `build()` cuando cambia el `Arc<Flow>` o el área ([`flow_graph.rs:188-230`](../../crates/jevalon-tui/src/widgets/flow_graph.rs#L188-L230)), así que una selección puesta desde fuera se perdería en el primer fotograma. **Corrección (aditiva, la sección 7 exige selección):** `FlowGraph` gana un campo `selected: Option<String>` y un método `select`, y `build()` los aplica; además se hacen públicos los dos constructores de identificadores que ya existían privados (`key` y `edge_id`).
-4. **Un nodo inalcanzable no se dibuja.** `flow_layout::columns` solo recorre lo alcanzable desde `start` ([`flow_layout.rs:23-61`](../../crates/jevalon-tui/src/flow_layout.rs#L23-L61)), y `validate` garantiza la alcanzabilidad de todo flujo válido; el borrador, en cambio, **no** está validado: un nodo recién añadido, aún sin cablear, desaparecería del grafo y no habría forma de seleccionarlo para cablearlo. **Corrección (aditiva):** `columns` coloca los nodos inalcanzables en una columna propia al final. Para un flujo válido no hay ninguno, de modo que el dashboard no cambia.
-5. **Los puertos que un tipo admite no son públicos.** El editor necesita ofrecer los puertos que un nodo puede cablear —incluidos los que aún no lo están— sin copiar las reglas de `validate` (D6). **Corrección (aditiva):** `jevalon_flow` publica `answer_ports(&NodeDef) -> Vec<String>`, que es exactamente la tabla que `validate` ya usa en privado para las preguntas de un `batch`; el editor le añade los puertos comunes.
+1. **El nombre del flujo tiene que viajar en el cuerpo de las dos rutas nuevas.** La sección 5 escribe `POST /v1/flows/validate` con `{ yaml }` y `POST /v1/flows/draft/run` con `{ yaml, input, transport, cassette? }`, pero `jevalan_flow::parse(name, yaml, backends, default_backend)` **exige** el nombre, y `validate` lo juzga (`FlowError::BadName`, y `passthrough` está reservado). Además la propia sección 5 pide que los eventos del borrador se distingan por `flow: "<nombre> (borrador)"`, de donde se deduce que el nombre se conoce. **Corrección:** ambos cuerpos llevan un campo `flow: String` (el tallo del fichero, que el editor ya tiene); el nombre se usa para `parse` y solo se sufija con `" (borrador)"` en los eventos, porque un nombre con paréntesis no pasa `valid_name`.
+2. **La forma de la respuesta de `validate` no es la que usa hoy `GET /v1/flows`.** La sección 5 dice «la misma forma que ya usa `GET /v1/flows` para un flujo inválido —`{ ok: bool, flow?: <definición>, error? }`—», pero esa ruta devuelve hoy `{ "flows": {...}, "invalid": {...} }` ([`decide::flows`](../../crates/jevalan-daemon/src/decide.rs#L19-L21)). **Corrección:** se implementa la forma escrita en la spec (`{ok, flow?, error?}`) y **no se toca** `GET /v1/flows`; el veredicto de un flujo inválido viaja con HTTP 200 y `ok: false`, que es lo que el `ok` de la spec pide.
+3. **`FlowGraph` no se puede reutilizar «tal cual» para seleccionar.** El pintor guarda su grafo en un campo privado, no expone la selección y **rehace** el grafo entero en `build()` cuando cambia el `Arc<Flow>` o el área ([`flow_graph.rs:188-230`](../../crates/jevalan-tui/src/widgets/flow_graph.rs#L188-L230)), así que una selección puesta desde fuera se perdería en el primer fotograma. **Corrección (aditiva, la sección 7 exige selección):** `FlowGraph` gana un campo `selected: Option<String>` y un método `select`, y `build()` los aplica; además se hacen públicos los dos constructores de identificadores que ya existían privados (`key` y `edge_id`).
+4. **Un nodo inalcanzable no se dibuja.** `flow_layout::columns` solo recorre lo alcanzable desde `start` ([`flow_layout.rs:23-61`](../../crates/jevalan-tui/src/flow_layout.rs#L23-L61)), y `validate` garantiza la alcanzabilidad de todo flujo válido; el borrador, en cambio, **no** está validado: un nodo recién añadido, aún sin cablear, desaparecería del grafo y no habría forma de seleccionarlo para cablearlo. **Corrección (aditiva):** `columns` coloca los nodos inalcanzables en una columna propia al final. Para un flujo válido no hay ninguno, de modo que el dashboard no cambia.
+5. **Los puertos que un tipo admite no son públicos.** El editor necesita ofrecer los puertos que un nodo puede cablear —incluidos los que aún no lo están— sin copiar las reglas de `validate` (D6). **Corrección (aditiva):** `jevalan_flow` publica `answer_ports(&NodeDef) -> Vec<String>`, que es exactamente la tabla que `validate` ya usa en privado para las preguntas de un `batch`; el editor le añade los puertos comunes.
 6. **El guion manual no puede escribir en `flows/tool-risk-local.yaml`.** La sección 9 pide abrir ese fichero, cambiar un umbral y guardar; la sección 3 del encargo recuerda que ese flujo **sirve decisiones reales** a un plugin, y el vigilante de `flows/` recarga en caliente cuanto se guarda. **Corrección:** el guion edita una **copia** en el directorio temporal de la sesión y comprueba que `flows/` queda intacto; el banco (`lab check`, `lab offline`) se ejecuta después para probar que sigue en verde. Ninguna tarea de este plan escribe en `flows/`.
 
 ## Global Constraints
@@ -27,13 +27,13 @@ La spec es el contrato y se ejecuta tal cual, salvo en estos seis puntos, donde 
 - **D2 — El borrador no se publica.** El daemon valida y ejecuta el borrador sin meterlo en su `Registry` y sin emitir `FLOW_LOADED`. Ninguna tarea escribe en `flows/`.
 - **D4 — Teclado primero, sin ratón.** El editor no habilita la captura del ratón.
 - **D5 — Guardado manual**, con copia `.bak` y aviso si el fichero cambió por debajo. El guardado está **deshabilitado** mientras la validación dé error.
-- **D6 — Validación con el parser real:** `jevalon_flow::parse` es la autoridad. El editor no copia sus comprobaciones; solo ofrece la tabla de puertos que la propia `validate` usa (`answer_ports`).
+- **D6 — Validación con el parser real:** `jevalan_flow::parse` es la autoridad. El editor no copia sus comprobaciones; solo ofrece la tabla de puertos que la propia `validate` usa (`answer_ports`).
 - **D7 — La medida del nodo editado no entra aquí**; la tercera entrega la traerá. En esta entrega el editor **no** llama a `POST /v1/flows/draft/run` (sección 10 de la spec): esa ruta nace con su prueba de integración.
 - **Fuera de alcance:** nodos `call`/`ensemble`/árbitro, edición de `capabilities/*.yaml`, ratón, deshacer multi-nivel (el deshacer se limita al campo en edición), editor web.
 - **Versiones y convenciones:** edición 2024 y `rust-version.workspace = true` heredados del workspace; los crates nuevos usan dependencias por ruta como los vecinos, y `members = ["crates/*"]` ya los recoge (no hay que tocar el `Cargo.toml` raíz).
 - **Idioma:** comentarios, textos del plan y mensajes de commit en español ceremonioso, el registro del repositorio; los identificadores siguen el idioma del código vecino (español en el editor: `Documento`, `Borrador`, `Parche`, `guardar`).
-- **Comandos:** en una sesión de agente confinada, antepóngase a la primera orden de cada tarea `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'` (véase [local-development.md](../../local-development.md)); el `target/` del repositorio no es escribible por procesos hijos confinados. Los pasos de **commit** los ejecuta quien tenga el repositorio en escritura; `cargo fmt` y `git` son procesos hijos y fallan bajo el sandbox.
-- **Verificación de cierre del repositorio** (tras la última tarea): `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml` y `cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml`, todos en verde.
+- **Comandos:** en una sesión de agente confinada, antepóngase a la primera orden de cada tarea `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'` (véase [local-development.md](../../local-development.md)); el `target/` del repositorio no es escribible por procesos hijos confinados. Los pasos de **commit** los ejecuta quien tenga el repositorio en escritura; `cargo fmt` y `git` son procesos hijos y fallan bajo el sandbox.
+- **Verificación de cierre del repositorio** (tras la última tarea): `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo run -p jevalan -- lab check --lab-dir lab --config lab/config.yaml` y `cargo run -p jevalan -- lab offline --lab-dir lab --config lab/config.yaml`, todos en verde.
 
 ## Review Focus
 
@@ -49,24 +49,24 @@ Las cinco cosas que la spec da por supuestas y que más probablemente muerdan a 
 
 | Fichero | Responsabilidad | Tarea |
 |---|---|---|
-| `crates/jevalon-daemon/src/draft.rs` (nuevo) | Las dos rutas del borrador: validar y ejecutar sin publicar | 1, 2 |
-| `crates/jevalon-daemon/src/lib.rs` (modificado) | `pub mod draft` y las dos rutas nuevas | 1, 2 |
-| `crates/jevalon-daemon/tests/draft.rs` (nuevo) | Pruebas de integración de las dos rutas contra un daemon de pruebas | 1, 2 |
-| `crates/jevalon-daemon/tests/common/mod.rs` (modificado) | `start_with_flows_and` (catálogo a medida), `connect` y `next_json` compartidos | 1, 2 |
-| `crates/jevalon-edit/Cargo.toml`, `src/lib.rs` (nuevos) | El crate del editor y su superficie pública | 3 |
-| `crates/jevalon-edit/src/patch.rs` (nuevo) | Tramos de nodo y aplicación de parches: el guardado fiel a D1 | 3 |
-| `crates/jevalon-edit/src/documento.rs` (nuevo) | Texto original, `FlowDef` en curso, huella, guardado atómico y `.bak` | 4 |
-| `crates/jevalon-tui/src/widgets/flow_graph.rs` (modificado) | `caja`, `arista` y `select`: la selección que la sección 7 exige | 5 |
-| `crates/jevalon-tui/src/flow_layout.rs` (modificado) | Columna propia para los nodos inalcanzables del borrador | 5 |
-| `crates/jevalon-edit/src/grafo.rs` (nuevo) | Flujo de dibujo, paradas del cursor y puertos de cada tipo | 5 |
-| `crates/jevalon-flow/src/validate.rs`, `src/lib.rs` (modificados) | `answer_ports` público, sin duplicar reglas | 5 |
-| `crates/jevalon-edit/src/inspector.rs` (nuevo) | Las filas editables de un nodo y el campo en edición | 6 |
-| `crates/jevalon-edit/src/edicion.rs` (nuevo) | `Borrador`: campos, opciones, nodos, puertos, validación y cliente del daemon | 6, 7, 9 |
-| `crates/jevalon-edit/src/telemetria.rs` (nuevo) | El bus `/events` y el último evento del flujo publicado | 8 |
-| `crates/jevalon-edit/src/daemon.rs` (nuevo) | Cliente de `/v1/flows/validate`, con el parser local como caída | 9 |
-| `crates/jevalon-edit/src/vista.rs` (nuevo) | Cabecera, grafo, inspector, banda inferior y menú de una línea | 10, 11 |
-| `crates/jevalon-edit/src/app.rs`, `src/run.rs` (nuevos) | Estado, foco, teclado, confirmaciones y bucle de terminal | 10, 11 |
-| `crates/jevalon/src/edit.rs` (nuevo), `src/main.rs`, `Cargo.toml` (modificados) | El subcomando `jevalon edit` | 12 |
+| `crates/jevalan-daemon/src/draft.rs` (nuevo) | Las dos rutas del borrador: validar y ejecutar sin publicar | 1, 2 |
+| `crates/jevalan-daemon/src/lib.rs` (modificado) | `pub mod draft` y las dos rutas nuevas | 1, 2 |
+| `crates/jevalan-daemon/tests/draft.rs` (nuevo) | Pruebas de integración de las dos rutas contra un daemon de pruebas | 1, 2 |
+| `crates/jevalan-daemon/tests/common/mod.rs` (modificado) | `start_with_flows_and` (catálogo a medida), `connect` y `next_json` compartidos | 1, 2 |
+| `crates/jevalan-edit/Cargo.toml`, `src/lib.rs` (nuevos) | El crate del editor y su superficie pública | 3 |
+| `crates/jevalan-edit/src/patch.rs` (nuevo) | Tramos de nodo y aplicación de parches: el guardado fiel a D1 | 3 |
+| `crates/jevalan-edit/src/documento.rs` (nuevo) | Texto original, `FlowDef` en curso, huella, guardado atómico y `.bak` | 4 |
+| `crates/jevalan-tui/src/widgets/flow_graph.rs` (modificado) | `caja`, `arista` y `select`: la selección que la sección 7 exige | 5 |
+| `crates/jevalan-tui/src/flow_layout.rs` (modificado) | Columna propia para los nodos inalcanzables del borrador | 5 |
+| `crates/jevalan-edit/src/grafo.rs` (nuevo) | Flujo de dibujo, paradas del cursor y puertos de cada tipo | 5 |
+| `crates/jevalan-flow/src/validate.rs`, `src/lib.rs` (modificados) | `answer_ports` público, sin duplicar reglas | 5 |
+| `crates/jevalan-edit/src/inspector.rs` (nuevo) | Las filas editables de un nodo y el campo en edición | 6 |
+| `crates/jevalan-edit/src/edicion.rs` (nuevo) | `Borrador`: campos, opciones, nodos, puertos, validación y cliente del daemon | 6, 7, 9 |
+| `crates/jevalan-edit/src/telemetria.rs` (nuevo) | El bus `/events` y el último evento del flujo publicado | 8 |
+| `crates/jevalan-edit/src/daemon.rs` (nuevo) | Cliente de `/v1/flows/validate`, con el parser local como caída | 9 |
+| `crates/jevalan-edit/src/vista.rs` (nuevo) | Cabecera, grafo, inspector, banda inferior y menú de una línea | 10, 11 |
+| `crates/jevalan-edit/src/app.rs`, `src/run.rs` (nuevos) | Estado, foco, teclado, confirmaciones y bucle de terminal | 10, 11 |
+| `crates/jevalan/src/edit.rs` (nuevo), `src/main.rs`, `Cargo.toml` (modificados) | El subcomando `jevalan edit` | 12 |
 | `docs/local-development.md` (modificado) | Tabla de rutas (tarea 1), rutas de borrador (tarea 2), sección del editor y guion manual (tarea 12) | 1, 2, 12 |
 
 ---
@@ -74,20 +74,20 @@ Las cinco cosas que la spec da por supuestas y que más probablemente muerdan a 
 ### Task 1: `POST /v1/flows/validate`, el parser real sin tocar el registro
 
 **Files:**
-- Create: `crates/jevalon-daemon/src/draft.rs`
-- Modify: `crates/jevalon-daemon/src/lib.rs` (módulo y ruta, líneas 2-16 y 69-82)
-- Modify: `crates/jevalon-daemon/tests/common/mod.rs` (helper `start_with_flows_and`, líneas 190-204)
-- Test: `crates/jevalon-daemon/tests/draft.rs`
+- Create: `crates/jevalan-daemon/src/draft.rs`
+- Modify: `crates/jevalan-daemon/src/lib.rs` (módulo y ruta, líneas 2-16 y 69-82)
+- Modify: `crates/jevalan-daemon/tests/common/mod.rs` (helper `start_with_flows_and`, líneas 190-204)
+- Test: `crates/jevalan-daemon/tests/draft.rs`
 - Modify: `docs/local-development.md` (tabla de rutas, líneas 143-155)
 
 **Interfaces:**
-- Consumes: `jevalon_flow::parse(name, yaml, backends, default_backend) -> Result<Flow, FlowError>`; `AppState.cfg` (`Config::backends`, `Config::default_backend`); `proxy::error_response(StatusCode, &str) -> Response`; `AppState.flows` (`Registry::list()`).
-- Produces: `jevalon_daemon::draft::validate(State<AppState>, Bytes) -> Response`, ruta `POST /v1/flows/validate`, y el cuerpo `{ flow: String, yaml: String }`. Respuesta `{"ok": true, "flow": <Flow>}` o `{"ok": false, "error": "<mensaje del FlowError>"}`, ambas con HTTP 200. Además, y para las dos tareas de daemon: `common::start_with_flows_and(backend: &str, names: &[&str], dir: &TempDir) -> String`.
+- Consumes: `jevalan_flow::parse(name, yaml, backends, default_backend) -> Result<Flow, FlowError>`; `AppState.cfg` (`Config::backends`, `Config::default_backend`); `proxy::error_response(StatusCode, &str) -> Response`; `AppState.flows` (`Registry::list()`).
+- Produces: `jevalan_daemon::draft::validate(State<AppState>, Bytes) -> Response`, ruta `POST /v1/flows/validate`, y el cuerpo `{ flow: String, yaml: String }`. Respuesta `{"ok": true, "flow": <Flow>}` o `{"ok": false, "error": "<mensaje del FlowError>"}`, ambas con HTTP 200. Además, y para las dos tareas de daemon: `common::start_with_flows_and(backend: &str, names: &[&str], dir: &TempDir) -> String`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-daemon/tests/draft.rs
+// crates/jevalan-daemon/tests/draft.rs
 mod common;
 
 use common::{TempDir, start_with_flows_and, scripted_backend};
@@ -145,13 +145,13 @@ async fn validate_never_touches_the_registry() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'; cargo test -p jevalon-daemon --test draft`
+Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'; cargo test -p jevalan-daemon --test draft`
 Expected: FAIL de compilación: `unresolved import common::start_with_flows_and` (la ruta `/v1/flows/validate` aún no existe; el test tampoco compila).
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-daemon/src/draft.rs
+// crates/jevalan-daemon/src/draft.rs
 //! Borradores del editor: validar y ejecutar un flujo que no entra en el registro.
 
 use crate::AppState;
@@ -164,7 +164,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jevalon_flow::{Flow, parse};
+use jevalan_flow::{Flow, parse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -200,15 +200,15 @@ pub async fn validate(State(state): State<AppState>, body: Bytes) -> Response {
 ```
 
 ```rust
-// crates/jevalon-daemon/src/lib.rs — junto a los demás módulos
+// crates/jevalan-daemon/src/lib.rs — junto a los demás módulos
 pub mod draft;
 
-// crates/jevalon-daemon/src/lib.rs — en `router`, tras la ruta de `/v1/flows`
+// crates/jevalan-daemon/src/lib.rs — en `router`, tras la ruta de `/v1/flows`
         .route("/v1/flows/validate", post(draft::validate))
 ```
 
 ```rust
-// crates/jevalon-daemon/tests/common/mod.rs — sustituye a `start_with_flows`
+// crates/jevalan-daemon/tests/common/mod.rs — sustituye a `start_with_flows`
 /// Daemon con los flujos de `dir` cargados y vigilados, y el catálogo de backends que se le diga;
 /// todos apuntan a `backend`. El primero de `names` es el backend por defecto.
 pub async fn start_with_flows_and(backend: &str, names: &[&str], dir: &TempDir) -> String {
@@ -234,12 +234,12 @@ pub async fn start_with_flows(backend: &str, dir: &TempDir) -> String {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-daemon --test draft`
+Run: `cargo test -p jevalan-daemon --test draft`
 Expected: PASS — `test result: ok. 2 passed`.
 
 - [ ] **Step 5: Run the daemon suite to prove nothing else moved**
 
-Run: `cargo test -p jevalon-daemon`
+Run: `cargo test -p jevalan-daemon`
 Expected: PASS — toda la suite del daemon en verde (los tests de `flows.rs` siguen usando `start_with_flows`, que ahora delega en el helper nuevo con el mismo orden de backends).
 
 - [ ] **Step 6: Document the route**
@@ -253,28 +253,28 @@ En `docs/local-development.md`, tabla de rutas (líneas 143-155), añade entre `
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/jevalon-daemon/src/draft.rs crates/jevalon-daemon/src/lib.rs crates/jevalon-daemon/tests/draft.rs crates/jevalon-daemon/tests/common/mod.rs docs/local-development.md
+git add crates/jevalan-daemon/src/draft.rs crates/jevalan-daemon/src/lib.rs crates/jevalan-daemon/tests/draft.rs crates/jevalan-daemon/tests/common/mod.rs docs/local-development.md
 git commit -m "feat(daemon): validar un borrador de flujo sin publicarlo"
 ```
 
 ### Task 2: `POST /v1/flows/draft/run`, la medida que no publica
 
 **Files:**
-- Modify: `crates/jevalon-daemon/src/draft.rs`
-- Modify: `crates/jevalon-daemon/src/lib.rs` (ruta nueva)
-- Modify: `crates/jevalon-daemon/tests/common/mod.rs` (helpers `connect` y `next_json`)
-- Modify: `crates/jevalon-daemon/tests/flows.rs` (usa los helpers compartidos, líneas 28-41)
-- Test: `crates/jevalon-daemon/tests/draft.rs`
+- Modify: `crates/jevalan-daemon/src/draft.rs`
+- Modify: `crates/jevalan-daemon/src/lib.rs` (ruta nueva)
+- Modify: `crates/jevalan-daemon/tests/common/mod.rs` (helpers `connect` y `next_json`)
+- Modify: `crates/jevalan-daemon/tests/flows.rs` (usa los helpers compartidos, líneas 28-41)
+- Test: `crates/jevalan-daemon/tests/draft.rs`
 - Modify: `docs/local-development.md` (tabla de rutas y una nota en la sección `Flows`)
 
 **Interfaces:**
 - Consumes: `draft::leer` (tarea 1); `flowrun::run_flow(&AppState, name: &str, &Flow, &Value, &Tracer, &Io<'_>) -> Ran`; `flowrun::{Ran, Finish}`; `hub::transport::{Transport, Recordings, Io}`; `bus::{new_trace_id, Tracer}`; `common::{connect, next_json, answers, say}`.
-- Produces: `jevalon_daemon::draft::draft_run(State<AppState>, Bytes) -> Response`, ruta `POST /v1/flows/draft/run`, cuerpo `{ flow: String, yaml: String, input: Value, transport: "live"|"replay"|"record", cassette?: Recordings }`. Respuesta 200 `{flow, outcome, data?, trace_id, path, confidence}`; 502 `{error, flow, trace_id, path}`; 422 `{error, flow}` si el borrador no valida; 400 si el JSON o el transporte no valen. Con `transport: "record"`, añade `cassette`. Los eventos del borrador firman con `flow: "<nombre> (borrador)"` y **nunca** hay `FLOW_LOADED`.
+- Produces: `jevalan_daemon::draft::draft_run(State<AppState>, Bytes) -> Response`, ruta `POST /v1/flows/draft/run`, cuerpo `{ flow: String, yaml: String, input: Value, transport: "live"|"replay"|"record", cassette?: Recordings }`. Respuesta 200 `{flow, outcome, data?, trace_id, path, confidence}`; 502 `{error, flow, trace_id, path}`; 422 `{error, flow}` si el borrador no valida; 400 si el JSON o el transporte no valen. Con `transport: "record"`, añade `cassette`. Los eventos del borrador firman con `flow: "<nombre> (borrador)"` y **nunca** hay `FLOW_LOADED`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-daemon/tests/draft.rs — añade arriba lo que falte del `use`
+// crates/jevalan-daemon/tests/draft.rs — añade arriba lo que falte del `use`
 use common::{TempDir, answers, connect, next_json, say, scripted_backend, start_with_flows_and};
 use std::time::Duration;
 
@@ -439,13 +439,13 @@ async fn draft_run_refuses_an_unknown_transport_and_an_invalid_draft() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-daemon --test draft`
+Run: `cargo test -p jevalan-daemon --test draft`
 Expected: FAIL de compilación: `no function or associated item named 'next_json' found` / la ruta `/v1/flows/draft/run` devuelve 404 y las aserciones no llegan a correr.
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-daemon/tests/common/mod.rs — al final, compartido con `flows.rs`
+// crates/jevalan-daemon/tests/common/mod.rs — al final, compartido con `flows.rs`
 use futures_util::StreamExt;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -469,14 +469,14 @@ where
 ```
 
 ```rust
-// crates/jevalon-daemon/tests/flows.rs — borra `connect` y `next_json` locales y trae los compartidos
+// crates/jevalan-daemon/tests/flows.rs — borra `connect` y `next_json` locales y trae los compartidos
 use common::{GUARD, ROUTE, TempDir, answer, connect, eventually, next_json, say, scripted_backend, start_with_flows};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 ```
 
 ```rust
-// crates/jevalon-daemon/src/draft.rs — añade `use` y la ruta
+// crates/jevalan-daemon/src/draft.rs — añade `use` y la ruta
 use crate::flowrun::Finish;
 use crate::bus::Tracer;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -550,18 +550,18 @@ pub async fn draft_run(State(state): State<AppState>, body: Bytes) -> Response {
 ```
 
 ```rust
-// crates/jevalon-daemon/src/lib.rs — en `router`, junto a la anterior
+// crates/jevalan-daemon/src/lib.rs — en `router`, junto a la anterior
         .route("/v1/flows/draft/run", post(draft::draft_run))
 ```
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-daemon --test draft`
+Run: `cargo test -p jevalan-daemon --test draft`
 Expected: PASS — `test result: ok. 6 passed`.
 
 - [ ] **Step 5: Run the whole daemon suite**
 
-Run: `cargo test -p jevalon-daemon`
+Run: `cargo test -p jevalan-daemon`
 Expected: PASS — incluidas las pruebas de `flows.rs` con los helpers compartidos.
 
 - [ ] **Step 6: Document the route**
@@ -576,40 +576,40 @@ Y al final de la sección `## Flows`, tras el párrafo del vigilante:
 
 ```markdown
 A draft never enters the registry: `POST /v1/flows/validate` and `POST /v1/flows/draft/run` parse the
-text with the same `jevalon_flow::parse` and the daemon's backend catalogue, and run it with the same
+text with the same `jevalan_flow::parse` and the daemon's backend catalogue, and run it with the same
 `Run` and `hub::execute` path, but nothing is published and no `FLOW_LOADED` is emitted. The events of
 a draft sign as `flow: "<name> (borrador)"` so the dashboard never mistakes them for a reload. This is
-what lets the visual editor (`jevalon edit`) measure a work-in-progress flow without putting the one
+what lets the visual editor (`jevalan edit`) measure a work-in-progress flow without putting the one
 serving `tool.risk` at risk.
 ```
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/jevalon-daemon/src/draft.rs crates/jevalon-daemon/src/lib.rs crates/jevalon-daemon/tests/draft.rs crates/jevalon-daemon/tests/flows.rs crates/jevalon-daemon/tests/common/mod.rs docs/local-development.md
+git add crates/jevalan-daemon/src/draft.rs crates/jevalan-daemon/src/lib.rs crates/jevalan-daemon/tests/draft.rs crates/jevalan-daemon/tests/flows.rs crates/jevalan-daemon/tests/common/mod.rs docs/local-development.md
 git commit -m "feat(daemon): ejecutar el borrador de un flujo sin publicarlo"
 ```
 
 ### Task 3: El crate del editor y el parcheador
 
 **Files:**
-- Create: `crates/jevalon-edit/Cargo.toml`
-- Create: `crates/jevalon-edit/src/lib.rs`
-- Create: `crates/jevalon-edit/src/patch.rs`
-- Test: pruebas de `crates/jevalon-edit/src/patch.rs`
+- Create: `crates/jevalan-edit/Cargo.toml`
+- Create: `crates/jevalan-edit/src/lib.rs`
+- Create: `crates/jevalan-edit/src/patch.rs`
+- Test: pruebas de `crates/jevalan-edit/src/patch.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_flow::NodeDef`; `serde_yaml::to_string(&NodeDef)`; `jevalon_flow::parse` y `validate` (solo en las pruebas).
-- Produces: el crate `jevalon-edit` y, en `patch`: `Tramo { inicio: usize, fin: usize }` con `rango() -> Range<usize>`; `Parche::{ Sustituir { nombre: String, lineas: Vec<String> }, Borrar { nombre: String }, Insertar { nombre: String, lineas: Vec<String> } }`; `tramos(lineas: &[&str]) -> Vec<(String, Tramo)>`; `bloque(nombre: &str, def: &NodeDef) -> Vec<String>`; `aplicar(texto: &str, parches: &[Parche]) -> (String, Vec<String>)`.
+- Consumes: `jevalan_flow::NodeDef`; `serde_yaml::to_string(&NodeDef)`; `jevalan_flow::parse` y `validate` (solo en las pruebas).
+- Produces: el crate `jevalan-edit` y, en `patch`: `Tramo { inicio: usize, fin: usize }` con `rango() -> Range<usize>`; `Parche::{ Sustituir { nombre: String, lineas: Vec<String> }, Borrar { nombre: String }, Insertar { nombre: String, lineas: Vec<String> } }`; `tramos(lineas: &[&str]) -> Vec<(String, Tramo)>`; `bloque(nombre: &str, def: &NodeDef) -> Vec<String>`; `aplicar(texto: &str, parches: &[Parche]) -> (String, Vec<String>)`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-edit/src/patch.rs — al final del fichero
+// crates/jevalan-edit/src/patch.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_flow::{FlowDef, NodeDef, parse, validate};
+    use jevalan_flow::{FlowDef, NodeDef, parse, validate};
 
     /// El flujo real, con sus comentarios de calibración, como texto de trabajo.
     const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
@@ -711,45 +711,45 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'; cargo test -p jevalon-edit patch::`
-Expected: FAIL de compilación: `failed to load manifest for workspace member crates/jevalon-edit` (el crate aún no existe).
+Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'; cargo test -p jevalan-edit patch::`
+Expected: FAIL de compilación: `failed to load manifest for workspace member crates/jevalan-edit` (el crate aún no existe).
 
 - [ ] **Step 3: Write the crate and the patcher**
 
 ```toml
-# crates/jevalon-edit/Cargo.toml
+# crates/jevalan-edit/Cargo.toml
 [package]
-name = "jevalon-edit"
+name = "jevalan-edit"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalon-events.workspace = true
-jevalon-flow = { path = "../jevalon-flow" }
+jevalan-events.workspace = true
+jevalan-flow = { path = "../jevalan-flow" }
 # Los widgets de pintura, el tema, `flow_layout` y la fuente en vivo: se reutilizan, no se copian.
-jevalon-tui = { path = "../jevalon-tui" }
+jevalan-tui = { path = "../jevalan-tui" }
 ratatui = "0.30"
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
-# Para hablar con el daemon con un runtime propio, como hace `crates/jevalon/src/hook.rs`.
+# Para hablar con el daemon con un runtime propio, como hace `crates/jevalan/src/hook.rs`.
 tokio = { version = "1", features = ["rt", "net", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 ```
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 //! Editor visual de flujos: el documento, el parcheador, el grafo, el inspector y su pantalla.
 
 pub mod patch;
 ```
 
 ```rust
-// crates/jevalon-edit/src/patch.rs
+// crates/jevalan-edit/src/patch.rs
 //! Parcheador: reescribe en el texto original solo los nodos tocados, respetando comentarios y orden.
 
-use jevalon_flow::NodeDef;
+use jevalan_flow::NodeDef;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -915,7 +915,7 @@ pub fn aplicar(texto: &str, parches: &[Parche]) -> (String, Vec<String>) {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 5 passed`.
 
 - [ ] **Step 5: Prove the whole workspace still compiles**
@@ -926,25 +926,25 @@ Expected: PASS — el crate nuevo no rompe a nadie (`members = ["crates/*"]` ya 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-edit
+git add crates/jevalan-edit
 git commit -m "feat(editor): parchear el YAML conservando comentarios, orden y finales de línea"
 ```
 
 ### Task 4: El documento, su huella y el guardado atómico
 
 **Files:**
-- Create: `crates/jevalon-edit/src/documento.rs`
-- Modify: `crates/jevalon-edit/src/lib.rs`
-- Test: pruebas de `crates/jevalon-edit/src/documento.rs`
+- Create: `crates/jevalan-edit/src/documento.rs`
+- Modify: `crates/jevalan-edit/src/lib.rs`
+- Test: pruebas de `crates/jevalan-edit/src/documento.rs`
 
 **Interfaces:**
-- Consumes: `crate::patch::{aplicar, bloque, Parche}`; `jevalon_flow::FlowDef`.
+- Consumes: `crate::patch::{aplicar, bloque, Parche}`; `jevalan_flow::FlowDef`.
 - Produces: `documento::Documento` con `abrir(impl Into<PathBuf>) -> Result<Documento, String>`, `nombre() -> String`, `ruta() -> &Path`, `def() -> &FlowDef`, `def_mut() -> &mut FlowDef`, `original() -> &str`, `yaml() -> String`, `solo_lectura() -> Option<&str>`, `cambios() -> Cambios`, `cambio_por_debajo() -> Result<bool, String>`, `guardar() -> Result<usize, String>`, `guardar_como(&Path) -> Result<(), String>`, `recargar() -> Result<(), String>`; y `documento::Cambios { sustituidos, nuevos, borrados: Vec<String> }` con `total() -> usize` y `vacio() -> bool`, y `documento::huella(&str) -> String`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-edit/src/documento.rs — al final del fichero
+// crates/jevalan-edit/src/documento.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,7 +954,7 @@ mod tests {
 
     impl Tmp {
         fn new() -> Self {
-            let nombre = format!("jevalon-edit-{}-{}", std::process::id(), huella(&format!("{:?}", std::time::Instant::now())));
+            let nombre = format!("jevalan-edit-{}-{}", std::process::id(), huella(&format!("{:?}", std::time::Instant::now())));
             let dir = std::env::temp_dir().join(nombre);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -1065,23 +1065,23 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-edit documento::`
+Run: `cargo test -p jevalan-edit documento::`
 Expected: FAIL de compilación: `cannot find function 'huella' in module 'documento'` / `use of undeclared crate or module 'documento'`.
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod documento;
 pub mod patch;
 ```
 
 ```rust
-// crates/jevalon-edit/src/documento.rs
+// crates/jevalan-edit/src/documento.rs
 //! Documento: el texto tal cual, el `FlowDef` en curso y la huella del fichero que se abrió.
 
 use crate::patch::{self, Parche};
-use jevalon_flow::FlowDef;
+use jevalan_flow::FlowDef;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1109,7 +1109,7 @@ impl Cambios {
 }
 
 /// FNV-1a de 64 bits en hexadecimal: identifica el texto leído sin pretender ser criptográfico. Es
-/// el mismo cálculo que `jevalon_lab::write::fnv1a64`, copiado para no depender del laboratorio.
+/// el mismo cálculo que `jevalan_lab::write::fnv1a64`, copiado para no depender del laboratorio.
 pub fn huella(texto: &str) -> String {
     let hash = texto.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
@@ -1292,34 +1292,34 @@ fn escribir_atomico(ruta: &Path, texto: &str) -> Result<(), String> {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 10 passed`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/documento.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-edit/src/documento.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): el documento, su huella y el guardado atómico con copia"
 ```
 
 ### Task 5: El grafo que se pinta y la selección
 
 **Files:**
-- Modify: `crates/jevalon-tui/src/widgets/flow_graph.rs` (identificadores públicos y `select`)
-- Modify: `crates/jevalon-tui/src/flow_layout.rs` (nodos inalcanzables)
-- Modify: `crates/jevalon-flow/src/validate.rs` y `crates/jevalon-flow/src/lib.rs` (`answer_ports` público)
-- Create: `crates/jevalon-edit/src/grafo.rs`
-- Modify: `crates/jevalon-edit/src/lib.rs`
+- Modify: `crates/jevalan-tui/src/widgets/flow_graph.rs` (identificadores públicos y `select`)
+- Modify: `crates/jevalan-tui/src/flow_layout.rs` (nodos inalcanzables)
+- Modify: `crates/jevalan-flow/src/validate.rs` y `crates/jevalan-flow/src/lib.rs` (`answer_ports` público)
+- Create: `crates/jevalan-edit/src/grafo.rs`
+- Modify: `crates/jevalan-edit/src/lib.rs`
 - Test: pruebas dentro de los cuatro ficheros
 
 **Interfaces:**
-- Consumes: `jevalon_tui::flow_layout::{FlowNodeId, columns}`; `jevalon_tui::widgets::flow_graph`; `jevalon_flow::{Flow, Node, NodeDef, Defaults, DEFAULT_THRESHOLD, DEFAULT_MIN_CONFIDENCE, ERROR, LOW_CONFIDENCE}`.
-- Produces: `flow_graph::caja(&FlowNodeId) -> String`, `flow_graph::arista(&FlowNodeId, &str) -> String`, `FlowGraph::select(Option<String>)`; `jevalon_flow::answer_ports(&NodeDef) -> Vec<String>`; y en `grafo`: `dibujo(nombre: &str, def: &FlowDef) -> Flow`, `puertos(&NodeDef) -> Vec<String>`, `Parada::{Nodo(String), Salida(String), Puerto { nodo: String, puerto: String }}` con `nodo() -> Option<&str>` y `resaltado(&FlowDef) -> Option<String>`, y `Grafo` con `nuevo()`, `rehacer(&mut self, nombre: &str, def: &FlowDef)`, `vacio()`, `parada() -> Option<&Parada>`, `nodo() -> Option<&str>`, `puerto() -> Option<(&str, &str)>`, `siguiente()`, `anterior()`, `resaltado(&FlowDef) -> Option<String>` y el campo público `flujo: Arc<Flow>`.
+- Consumes: `jevalan_tui::flow_layout::{FlowNodeId, columns}`; `jevalan_tui::widgets::flow_graph`; `jevalan_flow::{Flow, Node, NodeDef, Defaults, DEFAULT_THRESHOLD, DEFAULT_MIN_CONFIDENCE, ERROR, LOW_CONFIDENCE}`.
+- Produces: `flow_graph::caja(&FlowNodeId) -> String`, `flow_graph::arista(&FlowNodeId, &str) -> String`, `FlowGraph::select(Option<String>)`; `jevalan_flow::answer_ports(&NodeDef) -> Vec<String>`; y en `grafo`: `dibujo(nombre: &str, def: &FlowDef) -> Flow`, `puertos(&NodeDef) -> Vec<String>`, `Parada::{Nodo(String), Salida(String), Puerto { nodo: String, puerto: String }}` con `nodo() -> Option<&str>` y `resaltado(&FlowDef) -> Option<String>`, y `Grafo` con `nuevo()`, `rehacer(&mut self, nombre: &str, def: &FlowDef)`, `vacio()`, `parada() -> Option<&Parada>`, `nodo() -> Option<&str>`, `puerto() -> Option<(&str, &str)>`, `siguiente()`, `anterior()`, `resaltado(&FlowDef) -> Option<String>` y el campo público `flujo: Arc<Flow>`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-flow/src/validate.rs — dentro de `mod tests`
+// crates/jevalan-flow/src/validate.rs — dentro de `mod tests`
     #[test]
     fn answer_ports_lists_the_ports_of_each_type() {
         let def = |yaml: &str| serde_yaml::from_str::<FlowDef>(yaml).unwrap();
@@ -1339,7 +1339,7 @@ git commit -m "feat(editor): el documento, su huella y el guardado atómico con 
 ```
 
 ```rust
-// crates/jevalon-tui/src/widgets/flow_graph.rs — dentro de `mod tests`
+// crates/jevalan-tui/src/widgets/flow_graph.rs — dentro de `mod tests`
     #[test]
     fn los_identificadores_son_los_del_pintor() {
         assert_eq!(caja(&FlowNodeId::Node("risks".into())), "n:risks");
@@ -1375,7 +1375,7 @@ git commit -m "feat(editor): el documento, su huella y el guardado atómico con 
 ```
 
 ```rust
-// crates/jevalon-tui/src/flow_layout.rs — dentro de `mod tests`
+// crates/jevalan-tui/src/flow_layout.rs — dentro de `mod tests`
     /// Un flujo de dibujo con un nodo suelto, como el que arma el editor desde un borrador a medias.
     fn con_suelto() -> Flow {
         let flow = guard();
@@ -1401,11 +1401,11 @@ git commit -m "feat(editor): el documento, su huella y el guardado atómico con 
 ```
 
 ```rust
-// crates/jevalon-edit/src/grafo.rs — al final del fichero
+// crates/jevalan-edit/src/grafo.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_flow::FlowDef;
+    use jevalan_flow::FlowDef;
 
     const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
 
@@ -1492,13 +1492,13 @@ mod tests {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test -p jevalon-flow answer_ports; cargo test -p jevalon-tui flow_graph:: flow_layout::; cargo test -p jevalon-edit grafo::`
+Run: `cargo test -p jevalan-flow answer_ports; cargo test -p jevalan-tui flow_graph:: flow_layout::; cargo test -p jevalan-edit grafo::`
 Expected: FAIL de compilación: `cannot find function 'answer_ports'`, `cannot find function 'caja' in this scope`, `no method named 'select'`, `no function 'paradas'` (la columna del nodo inalcanzable tampoco existe aún).
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-tui/src/widgets/flow_graph.rs — bajo `edge_id`, y en `FlowGraph`
+// crates/jevalan-tui/src/widgets/flow_graph.rs — bajo `edge_id`, y en `FlowGraph`
 /// Identificador de una caja, tal como lo usa el pintor: `n:<nodo>` u `o:<salida>`.
 pub fn caja(id: &FlowNodeId) -> String {
     key(id)
@@ -1511,7 +1511,7 @@ pub fn arista(from: &FlowNodeId, port: &str) -> String {
 ```
 
 ```rust
-// crates/jevalon-tui/src/widgets/flow_graph.rs — el struct y sus métodos
+// crates/jevalan-tui/src/widgets/flow_graph.rs — el struct y sus métodos
 pub struct FlowGraph {
     graph: Graph<NodeBox, FlowEdge>,
     built: Option<(Arc<Flow>, u16, u16)>,
@@ -1538,7 +1538,7 @@ pub struct FlowGraph {
 ```
 
 ```rust
-// crates/jevalon-tui/src/widgets/flow_graph.rs — al final de `build`, tras el bucle de aristas
+// crates/jevalan-tui/src/widgets/flow_graph.rs — al final de `build`, tras el bucle de aristas
         // La selección se vuelve a aplicar: `build` acaba de rehacer el grafo entero.
         if let Some(id) = self.selected.clone() {
             if self.graph.node(&id).is_some() {
@@ -1551,7 +1551,7 @@ pub struct FlowGraph {
 ```
 
 ```rust
-// crates/jevalon-tui/src/flow_layout.rs — `columns`, de la recolección del recorrido en adelante
+// crates/jevalan-tui/src/flow_layout.rs — `columns`, de la recolección del recorrido en adelante
     let mut post = Vec::new();
     dfs(&flow.start, flow, &mut BTreeSet::new(), &mut post);
     let alcanzables: Vec<&str> = post.into_iter().rev().collect();
@@ -1593,28 +1593,28 @@ pub struct FlowGraph {
 ```
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod documento;
 pub mod grafo;
 pub mod patch;
 ```
 
 ```rust
-// crates/jevalon-edit/src/grafo.rs
+// crates/jevalan-edit/src/grafo.rs
 //! Grafo del editor: el flujo que se pinta, las paradas del cursor y la selección.
 
-use jevalon_flow::{
+use jevalan_flow::{
     DEFAULT_MIN_CONFIDENCE, DEFAULT_THRESHOLD, Defaults, ERROR, Flow, FlowDef, LOW_CONFIDENCE, Node, NodeDef, NodeType,
     answer_ports,
 };
-use jevalon_tui::flow_layout::{FlowNodeId, columns};
-use jevalon_tui::widgets::flow_graph;
+use jevalan_tui::flow_layout::{FlowNodeId, columns};
+use jevalan_tui::widgets::flow_graph;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// El flujo que se pinta, armado desde el borrador **sin juzgarlo**: mientras el flujo no valide, el
 /// grafo sigue enseñando lo que hay —y lo que se acaba de añadir—. Quien juzga es
-/// `jevalon_flow::parse` (D6), no esto.
+/// `jevalan_flow::parse` (D6), no esto.
 pub fn dibujo(nombre: &str, def: &FlowDef) -> Flow {
     Flow {
         name: nombre.to_string(),
@@ -1793,7 +1793,7 @@ fn flujo_vacio() -> Flow {
 ```
 
 ```rust
-// crates/jevalon-flow/src/validate.rs — junto a `exists`, y `question_ports` se va: es esta misma
+// crates/jevalan-flow/src/validate.rs — junto a `exists`, y `question_ports` se va: es esta misma
 /// Puertos de respuesta que un nodo de esta forma admite: los que `validate` exige cablear, sin
 /// contar `error` ni `low-confidence`, que son comunes. Un `batch` no cablea puertos de respuesta:
 /// enrutan sus reglas `route`. El editor los ofrece para poder cablearlos (D6: una sola autoridad).
@@ -1816,60 +1816,60 @@ pub fn answer_ports(d: &NodeDef) -> Vec<String> {
 ```
 
 ```rust
-// crates/jevalon-flow/src/validate.rs — en la rama de `rule` de `node()`, y en `batch()`
+// crates/jevalan-flow/src/validate.rs — en la rama de `rule` de `node()`, y en `batch()`
         check_ports(name, d, def, &answer_ports(d), false)?;
 ```
 
 ```rust
-// crates/jevalon-flow/src/validate.rs — borra `question_ports` entera y usa `answer_ports` en `batch`
+// crates/jevalan-flow/src/validate.rs — borra `question_ports` entera y usa `answer_ports` en `batch`
         let wired: BTreeMap<String, String> = answer_ports(qd).into_iter().map(|p| (p, name.to_string())).collect();
 ```
 
 ```rust
-// crates/jevalon-flow/src/lib.rs
+// crates/jevalan-flow/src/lib.rs
 pub use validate::{Flow, FlowError, Node, answer_ports, parse, validate};
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-flow; cargo test -p jevalon-tui; cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-flow; cargo test -p jevalan-tui; cargo test -p jevalan-edit`
 Expected: PASS — las pruebas nuevas en verde y las viejas también: las de `validate` (el refactor de `question_ports` a `answer_ports` no cambia ninguna decisión, porque a `batch` nunca le llega una pregunta `rule` ni `batch`) y las del pintor (`agent_guard_with_activity_snapshot` es un `insta` y no cambia: con un flujo válido no hay nodos inalcanzables).
 
 - [ ] **Step 5: Run the three crates whole, sin filtros**
 
-Run: `cargo test -p jevalon-flow -p jevalon-tui -p jevalon-edit`
+Run: `cargo test -p jevalan-flow -p jevalan-tui -p jevalan-edit`
 Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-tui/src/widgets/flow_graph.rs crates/jevalon-tui/src/flow_layout.rs crates/jevalon-flow/src/validate.rs crates/jevalon-flow/src/lib.rs crates/jevalon-edit/src/grafo.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-tui/src/widgets/flow_graph.rs crates/jevalan-tui/src/flow_layout.rs crates/jevalan-flow/src/validate.rs crates/jevalan-flow/src/lib.rs crates/jevalan-edit/src/grafo.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): el grafo del borrador, con selección de nodos y puertos"
 ```
 
 ### Task 6: El inspector y la edición de campos
 
 **Files:**
-- Create: `crates/jevalon-edit/src/inspector.rs`
-- Create: `crates/jevalon-edit/src/edicion.rs`
-- Modify: `crates/jevalon-edit/src/lib.rs`
-- Test: pruebas de `crates/jevalon-edit/src/inspector.rs` y `crates/jevalon-edit/src/edicion.rs`
+- Create: `crates/jevalan-edit/src/inspector.rs`
+- Create: `crates/jevalan-edit/src/edicion.rs`
+- Modify: `crates/jevalan-edit/src/lib.rs`
+- Test: pruebas de `crates/jevalan-edit/src/inspector.rs` y `crates/jevalan-edit/src/edicion.rs`
 
 **Interfaces:**
-- Consumes: `crate::documento::{Documento, huella}`; `jevalon_flow::{parse, FlowError, NodeDef, NodeType, Criteria}`.
+- Consumes: `crate::documento::{Documento, huella}`; `jevalan_flow::{parse, FlowError, NodeDef, NodeType, Criteria}`.
 - Produces: `inspector::{Campo, Fila, filas, Inspector}` con `Campo::{Instructions, When, Threshold, MinConfidence, Backend, Model, RouteWhen(usize), RouteTo(usize), Else, Opcion(String), Nivel(usize)}`, `filas(&NodeDef) -> Vec<Fila>` y `Inspector { cursor: usize, edicion: Option<String> }` con `nuevo()`, `ajustar(usize)`, `bajar(usize)`, `subir()`, `empezar(&str)`, `cancelar()`, `escribir(char)`, `borrar()`, `texto() -> Option<&str>`; y en `edicion`: `Borrador { doc: Documento, validez: Validez }` con `nuevo(Documento)`, `catalogo(Vec<String>, String)`, `revisar()`, `nombre() -> String`, `campo(&str, &Campo, &str) -> Result<(), String>`, `valor(&str, &Campo) -> Option<String>`, `anadir_opcion(&str, &str) -> Result<(), String>`, `quitar_opcion(&str, &str) -> Result<(), String>`, `guardar() -> Result<usize, String>`, `recargar() -> Result<(), String>`, más `Validez { ok: bool, error: Option<String>, nodo: Option<String> }` y `nodo_de(&FlowError) -> Option<String>`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-edit/src/inspector.rs — al final del fichero
+// crates/jevalan-edit/src/inspector.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
 
-    fn defs() -> jevalon_flow::FlowDef {
+    fn defs() -> jevalan_flow::FlowDef {
         serde_yaml::from_str(LOCAL).unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -1930,7 +1930,7 @@ mod tests {
 ```
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — al final del fichero
+// crates/jevalan-edit/src/edicion.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1957,7 +1957,7 @@ outputs:
 
     impl Tmp {
         fn new() -> Self {
-            let nombre = format!("jevalon-edicion-{}-{}", std::process::id(), crate::documento::huella("t"));
+            let nombre = format!("jevalan-edicion-{}-{}", std::process::id(), crate::documento::huella("t"));
             let dir = std::env::temp_dir().join(nombre);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -2053,16 +2053,16 @@ outputs:
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'; cargo test -p jevalon-edit inspector:: edicion::`
+Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'; cargo test -p jevalan-edit inspector:: edicion::`
 Expected: FAIL de compilación: `use of undeclared crate or module 'inspector'` / `'edicion'`.
 
 - [ ] **Step 3: Write the inspector**
 
 ```rust
-// crates/jevalon-edit/src/inspector.rs
+// crates/jevalan-edit/src/inspector.rs
 //! Inspector: las filas editables del nodo seleccionado y el campo que se está escribiendo.
 
-use jevalon_flow::{Criteria, NodeDef, NodeType};
+use jevalan_flow::{Criteria, NodeDef, NodeType};
 
 /// Campo editable de un nodo, tal como lo recorre el inspector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2212,7 +2212,7 @@ impl Inspector {
 - [ ] **Step 4: Write the draft operations**
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod documento;
 pub mod edicion;
 pub mod grafo;
@@ -2221,12 +2221,12 @@ pub mod patch;
 ```
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs
+// crates/jevalan-edit/src/edicion.rs
 //! Borrador: las operaciones de edición sobre el `FlowDef` en curso y su validación con el parser real.
 
 use crate::documento::Documento;
 use crate::inspector::Campo;
-use jevalon_flow::{Criteria, FlowError, NodeDef, NodeType, parse};
+use jevalan_flow::{Criteria, FlowError, NodeDef, NodeType, parse};
 
 /// El veredicto de la validación en curso.
 #[derive(Debug, Clone, PartialEq)]
@@ -2458,30 +2458,30 @@ fn numero_texto(valor: Option<f64>) -> String {
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 20 passed`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/inspector.rs crates/jevalon-edit/src/edicion.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-edit/src/inspector.rs crates/jevalan-edit/src/edicion.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): inspeccionar y editar los campos de un nodo con el parser como juez"
 ```
 
 ### Task 7: Añadir, borrar y recablear nodos
 
 **Files:**
-- Modify: `crates/jevalon-edit/src/edicion.rs`
-- Test: pruebas de `crates/jevalon-edit/src/edicion.rs`
+- Modify: `crates/jevalan-edit/src/edicion.rs`
+- Test: pruebas de `crates/jevalan-edit/src/edicion.rs`
 
 **Interfaces:**
-- Consumes: `crate::edicion::{Borrador, Validez}`; `jevalon_flow::{NodeDef, NodeType, Criteria, RouteDef, ERROR, LOW_CONFIDENCE}`.
+- Consumes: `crate::edicion::{Borrador, Validez}`; `jevalan_flow::{NodeDef, NodeType, Criteria, RouteDef, ERROR, LOW_CONFIDENCE}`.
 - Produces: `edicion::TIPOS: [NodeType; 5]`, y en `Borrador`: `anadir(NodeType) -> Result<String, String>`, `borrar(&str) -> Result<(), String>`, `referencias(&str) -> Vec<String>`, `cablear(&str, &str, &str) -> Result<(), String>`, `destinos() -> Vec<String>`; más `edicion::nodo_nuevo(NodeType) -> NodeDef`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — añade a `mod tests`
+// crates/jevalan-edit/src/edicion.rs — añade a `mod tests`
     #[test]
     fn un_nodo_nuevo_nace_sin_cablear_y_el_parser_lo_dice() {
         let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
@@ -2541,7 +2541,7 @@ git commit -m "feat(editor): inspeccionar y editar los campos de un nodo con el 
         assert_eq!(borrador.guardar().unwrap(), 2, "el puerto recableado y el nodo borrado");
 
         let texto = std::fs::read_to_string(borrador.doc.ruta()).unwrap();
-        let leido: jevalon_flow::FlowDef = serde_yaml::from_str(&texto).unwrap();
+        let leido: jevalan_flow::FlowDef = serde_yaml::from_str(&texto).unwrap();
         assert!(!leido.nodes.contains_key("risks"), "el borrado se llevó su tramo: {texto}");
         assert_eq!(leido.nodes["pipe_sh"].out["false"], "allow", "y el puerto recableado quedó escrito");
         assert!(texto.contains("# tool.risk servido en local"), "y los comentarios siguen: {texto}");
@@ -2550,14 +2550,14 @@ git commit -m "feat(editor): inspeccionar y editar los campos de un nodo con el 
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test -p jevalon-edit edicion::`
+Run: `cargo test -p jevalan-edit edicion::`
 Expected: FAIL de compilación: `no method named 'anadir' found for struct 'Borrador'`.
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — añade a los `use` y al `impl Borrador`
-use jevalon_flow::RouteDef;
+// crates/jevalan-edit/src/edicion.rs — añade a los `use` y al `impl Borrador`
+use jevalan_flow::RouteDef;
 use std::collections::BTreeMap;
 
 /// Los tipos que el motor ya soporta, y por tanto los que el editor puede añadir.
@@ -2641,7 +2641,7 @@ pub const TIPOS: [NodeType; 5] = [NodeType::Rule, NodeType::Noul, NodeType::Choi
 ```
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — al final
+// crates/jevalan-edit/src/edicion.rs — al final
 /// Un nodo nuevo del tipo pedido, con lo mínimo para que el parser lo juzgue. Nace **sin cablear** a
 /// propósito: sus puertos se ven en el grafo y el parser pide que se cableen. Un `batch` nace con una
 /// pregunta y una regla, vacías, porque sin ellas no habría nada que editar en el inspector.
@@ -2680,39 +2680,39 @@ pub fn nodo_nuevo(tipo: NodeType) -> NodeDef {
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 24 passed`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/edicion.rs
+git add crates/jevalan-edit/src/edicion.rs
 git commit -m "feat(editor): añadir, borrar y recablear nodos sin romper el flujo"
 ```
 
 ### Task 8: La telemetría en vivo
 
 **Files:**
-- Create: `crates/jevalon-edit/src/telemetria.rs`
-- Modify: `crates/jevalon-edit/src/lib.rs`
-- Test: pruebas de `crates/jevalon-edit/src/telemetria.rs`
+- Create: `crates/jevalan-edit/src/telemetria.rs`
+- Modify: `crates/jevalan-edit/src/lib.rs`
+- Test: pruebas de `crates/jevalan-edit/src/telemetria.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_tui::live::spawn(String, Option<String>) -> Receiver<Feed>`; `jevalon_tui::screen::{Feed, SourceStatus}`; `jevalon_tui::flow_activity::FlowActivity`; `jevalon_events::{Event, EventKind}`.
+- Consumes: `jevalan_tui::live::spawn(String, Option<String>) -> Receiver<Feed>`; `jevalan_tui::screen::{Feed, SourceStatus}`; `jevalan_tui::flow_activity::FlowActivity`; `jevalan_events::{Event, EventKind}`.
 - Produces: `telemetria::Telemetria { activity: FlowActivity, estado: Estado, ultimo: Option<String>, backends: Vec<String> }` con `conectar(url: &str, token: Option<&str>, nombre: &str) -> Self`, `apagada(nombre: &str) -> Self`, `latir(Instant) -> bool`; `telemetria::Estado::{Conectando, Conectado, Caido(String), Apagado}`; `telemetria::BORRADOR: &str` y `telemetria::es_borrador(&str) -> bool`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-edit/src/telemetria.rs — al final del fichero
+// crates/jevalan-edit/src/telemetria.rs — al final del fichero
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_events::new_event;
+    use jevalan_events::new_event;
     use serde_json::json;
 
     fn flujo() -> Flow {
-        jevalon_flow::parse("tool-risk-local", include_str!("../../../flows/tool-risk-local.yaml"), &["kev"], "kev")
+        jevalan_flow::parse("tool-risk-local", include_str!("../../../flows/tool-risk-local.yaml"), &["kev"], "kev")
             .unwrap()
     }
 
@@ -2785,13 +2785,13 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-edit telemetria::`
+Run: `cargo test -p jevalan-edit telemetria::`
 Expected: FAIL de compilación: `use of undeclared crate or module 'telemetria'`.
 
 - [ ] **Step 3: Write minimal implementation**
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod documento;
 pub mod edicion;
 pub mod grafo;
@@ -2801,14 +2801,14 @@ pub mod telemetria;
 ```
 
 ```rust
-// crates/jevalon-edit/src/telemetria.rs
+// crates/jevalan-edit/src/telemetria.rs
 //! Telemetría en vivo: el bus del daemon, para ver qué está decidiendo el flujo publicado.
 
-use jevalon_events::{Event, EventKind};
-use jevalon_flow::Flow;
-use jevalon_tui::flow_activity::FlowActivity;
-use jevalon_tui::live;
-use jevalon_tui::screen::{Feed, SourceStatus};
+use jevalan_events::{Event, EventKind};
+use jevalan_flow::Flow;
+use jevalan_tui::flow_activity::FlowActivity;
+use jevalan_tui::live;
+use jevalan_tui::screen::{Feed, SourceStatus};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -2933,32 +2933,32 @@ impl Telemetria {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 27 passed`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/telemetria.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-edit/src/telemetria.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): la telemetría del bus, sin confundir el borrador con el flujo publicado"
 ```
 
 ### Task 9: El cliente del daemon y la caída al parser local
 
 **Files:**
-- Create: `crates/jevalon-edit/src/daemon.rs`
-- Modify: `crates/jevalon-edit/src/edicion.rs` (el cliente y el aviso de validación local)
-- Modify: `crates/jevalon-edit/src/lib.rs`
-- Test: pruebas de `crates/jevalon-edit/src/daemon.rs` y `crates/jevalon-edit/src/edicion.rs`
+- Create: `crates/jevalan-edit/src/daemon.rs`
+- Modify: `crates/jevalan-edit/src/edicion.rs` (el cliente y el aviso de validación local)
+- Modify: `crates/jevalan-edit/src/lib.rs`
+- Test: pruebas de `crates/jevalan-edit/src/daemon.rs` y `crates/jevalan-edit/src/edicion.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_flow::{parse, Flow}`; `reqwest`; `tokio::runtime::Runtime`; `crate::documento::Documento`.
+- Consumes: `jevalan_flow::{parse, Flow}`; `reqwest`; `tokio::runtime::Runtime`; `crate::documento::Documento`.
 - Produces: `daemon::{Cliente, Veredicto}` con `Cliente::nuevo(base: &str, token: Option<String>) -> Result<Cliente, String>`, `Cliente::validar(&self, flow: &str, yaml: &str) -> Result<Veredicto, String>`, `Veredicto { ok: bool, error: Option<String>, flow: Option<Flow> }`; en `Borrador`: el campo privado `cliente`, `con_daemon(Option<Cliente>)`, el campo público `aviso_validacion: Option<String>` y un `revisar()` que pregunta al daemon y cae al parser local.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-edit/src/daemon.rs — al final del fichero
+// crates/jevalan-edit/src/daemon.rs — al final del fichero
 /// Servidor de mentira y puerto muerto, para las pruebas de este módulo y de quien usa el cliente.
 #[cfg(test)]
 pub(crate) mod pruebas {
@@ -3012,7 +3012,7 @@ mod tests {
 
     #[test]
     fn validar_trae_el_flujo_cuando_el_daemon_lo_aprueba() {
-        let flujo = jevalon_flow::parse("tool-risk-local", LOCAL, &["kev"], "kev").unwrap();
+        let flujo = jevalan_flow::parse("tool-risk-local", LOCAL, &["kev"], "kev").unwrap();
         let cuerpo = format!(r#"{{"ok":true,"flow":{}}}"#, serde_json::to_string(&flujo).unwrap());
         let cliente = Cliente::nuevo(&servidor(Box::leak(cuerpo.into_boxed_str())), None).unwrap();
         let veredicto = cliente.validar("tool-risk-local", LOCAL).unwrap();
@@ -3030,7 +3030,7 @@ mod tests {
 ```
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — añade a `mod tests`
+// crates/jevalan-edit/src/edicion.rs — añade a `mod tests`
     use crate::daemon::pruebas::{puerto_muerto, servidor};
 
     #[test]
@@ -3069,13 +3069,13 @@ mod tests {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test -p jevalon-edit daemon:: edicion::`
+Run: `cargo test -p jevalan-edit daemon:: edicion::`
 Expected: FAIL de compilación: `use of undeclared crate or module 'daemon'` / `no method named 'con_daemon'`.
 
 - [ ] **Step 3: Write the client**
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod daemon;
 pub mod documento;
 pub mod edicion;
@@ -3086,10 +3086,10 @@ pub mod telemetria;
 ```
 
 ```rust
-// crates/jevalon-edit/src/daemon.rs
+// crates/jevalan-edit/src/daemon.rs
 //! Cliente del daemon: validar el borrador sin publicarlo, con el parser local como caída.
 
-use jevalon_flow::Flow;
+use jevalan_flow::Flow;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -3118,7 +3118,7 @@ pub struct Cliente {
 }
 
 impl Cliente {
-    /// `base` es `http://<addr>`, como lo lee `jevalon_daemon::discovery::read`.
+    /// `base` es `http://<addr>`, como lo lee `jevalan_daemon::discovery::read`.
     pub fn nuevo(base: &str, token: Option<String>) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -3165,7 +3165,7 @@ impl Cliente {
 - [ ] **Step 4: Wire the client into the draft**
 
 ```rust
-// crates/jevalon-edit/src/edicion.rs — añade a los `use` y al struct
+// crates/jevalan-edit/src/edicion.rs — añade a los `use` y al struct
 use crate::daemon::Cliente;
 
 pub struct Borrador {
@@ -3226,33 +3226,33 @@ pub struct Borrador {
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 32 passed`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/daemon.rs crates/jevalon-edit/src/edicion.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-edit/src/daemon.rs crates/jevalan-edit/src/edicion.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): validar contra el daemon y caer al parser local cuando no responde"
 ```
 
 ### Task 10: La pantalla, el estado y el bucle de terminal
 
 **Files:**
-- Create: `crates/jevalon-edit/src/vista.rs`
-- Create: `crates/jevalon-edit/src/app.rs`
-- Create: `crates/jevalon-edit/src/run.rs`
-- Modify: `crates/jevalon-edit/src/lib.rs`
-- Test: pruebas de `crates/jevalon-edit/src/vista.rs` y `crates/jevalon-edit/src/app.rs`
+- Create: `crates/jevalan-edit/src/vista.rs`
+- Create: `crates/jevalan-edit/src/app.rs`
+- Create: `crates/jevalan-edit/src/run.rs`
+- Modify: `crates/jevalan-edit/src/lib.rs`
+- Test: pruebas de `crates/jevalan-edit/src/vista.rs` y `crates/jevalan-edit/src/app.rs`
 
 **Interfaces:**
-- Consumes: `crate::edicion::Borrador`; `crate::grafo::{Grafo, Parada}`; `crate::inspector::{Campo, Fila, Inspector}`; `crate::telemetria::{Estado, Telemetria}`; `jevalon_tui::widgets::flow_graph::FlowGraph`; `jevalon_tui::theme`; `ratatui`.
-- Produces: `vista::{dibujar(&mut Frame, &mut App), banda(&App) -> String, MIN_ANCHO, MIN_ALTO}`; `app::{App, Foco, Aviso, Menu, Fin}` con `App::nuevo(Borrador, Telemetria)`, `nodo() -> Option<(&str, &NodeDef)>`, `filas() -> Vec<Fila>`, `rehacer()`, `tecla(KeyEvent)`, `latir()`, `draw(&mut Frame)` y los campos públicos `borrador`, `grafo`, `inspector`, `telemetria`, `pintor`, `foco`, `aviso`, `aviso_banda`, `salir`, `redibujar`, `ahora`; y `run::run(App) -> io::Result<()>` (reexportado como `jevalon_edit::run`).
+- Consumes: `crate::edicion::Borrador`; `crate::grafo::{Grafo, Parada}`; `crate::inspector::{Campo, Fila, Inspector}`; `crate::telemetria::{Estado, Telemetria}`; `jevalan_tui::widgets::flow_graph::FlowGraph`; `jevalan_tui::theme`; `ratatui`.
+- Produces: `vista::{dibujar(&mut Frame, &mut App), banda(&App) -> String, MIN_ANCHO, MIN_ALTO}`; `app::{App, Foco, Aviso, Menu, Fin}` con `App::nuevo(Borrador, Telemetria)`, `nodo() -> Option<(&str, &NodeDef)>`, `filas() -> Vec<Fila>`, `rehacer()`, `tecla(KeyEvent)`, `latir()`, `draw(&mut Frame)` y los campos públicos `borrador`, `grafo`, `inspector`, `telemetria`, `pintor`, `foco`, `aviso`, `aviso_banda`, `salir`, `redibujar`, `ahora`; y `run::run(App) -> io::Result<()>` (reexportado como `jevalan_edit::run`).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-edit/src/app.rs — al final del fichero (las pruebas de la pantalla van aquí: usan el editor entero)
+// crates/jevalan-edit/src/app.rs — al final del fichero (las pruebas de la pantalla van aquí: usan el editor entero)
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3269,7 +3269,7 @@ mod tests {
 
     impl Tmp {
         fn new() -> Self {
-            let nombre = format!("jevalon-app-{}-{}", std::process::id(), crate::documento::huella("a"));
+            let nombre = format!("jevalan-app-{}-{}", std::process::id(), crate::documento::huella("a"));
             let dir = std::env::temp_dir().join(nombre);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -3384,13 +3384,13 @@ mod tests {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'; cargo test -p jevalon-edit app::`
+Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'; cargo test -p jevalan-edit app::`
 Expected: FAIL de compilación: `use of undeclared crate or module 'app'`.
 
 - [ ] **Step 3: Write the screen**
 
 ```rust
-// crates/jevalon-edit/src/lib.rs
+// crates/jevalan-edit/src/lib.rs
 pub mod app;
 pub mod daemon;
 pub mod documento;
@@ -3406,14 +3406,14 @@ pub use run::run;
 ```
 
 ```rust
-// crates/jevalon-edit/src/vista.rs
+// crates/jevalan-edit/src/vista.rs
 //! Pantalla del editor: cabecera, grafo, inspector y banda inferior.
 
 use crate::app::{App, Aviso, Foco};
 use crate::grafo::Parada;
 use crate::telemetria::Estado;
-use jevalon_flow::NodeType;
-use jevalon_tui::theme;
+use jevalan_flow::NodeType;
+use jevalan_tui::theme;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -3612,7 +3612,7 @@ fn recorta(texto: &str, n: usize) -> String {
 - [ ] **Step 4: Write the state and the loop**
 
 ```rust
-// crates/jevalon-edit/src/app.rs
+// crates/jevalan-edit/src/app.rs
 //! Estado del editor: el foco, el documento abierto, su grafo y lo que se está confirmando.
 
 use crate::edicion::Borrador;
@@ -3620,8 +3620,8 @@ use crate::grafo::Grafo;
 use crate::inspector::{Fila, Inspector};
 use crate::telemetria::Telemetria;
 use crate::vista;
-use jevalon_flow::NodeDef;
-use jevalon_tui::widgets::flow_graph::FlowGraph;
+use jevalan_flow::NodeDef;
+use jevalan_tui::widgets::flow_graph::FlowGraph;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use std::time::Instant;
@@ -3787,8 +3787,8 @@ impl App {
 ```
 
 ```rust
-// crates/jevalon-edit/src/run.rs
-//! Bucle de terminal del editor. Copia el patrón de `jevalon_tui::run`, que está atado al dashboard.
+// crates/jevalan-edit/src/run.rs
+//! Bucle de terminal del editor. Copia el patrón de `jevalan_tui::run`, que está atado al dashboard.
 
 use crate::app::App;
 use ratatui::crossterm::event::{self, Event as TermEvent};
@@ -3833,33 +3833,33 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> io::Res
 
 - [ ] **Step 5: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 39 passed`.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/vista.rs crates/jevalon-edit/src/app.rs crates/jevalon-edit/src/run.rs crates/jevalon-edit/src/lib.rs
+git add crates/jevalan-edit/src/vista.rs crates/jevalan-edit/src/app.rs crates/jevalan-edit/src/run.rs crates/jevalan-edit/src/lib.rs
 git commit -m "feat(editor): la pantalla de tres zonas y su bucle de terminal"
 ```
 
 ### Task 11: Editar y guardar con el teclado
 
 **Files:**
-- Modify: `crates/jevalon-edit/src/app.rs` (teclas de edición, menús y confirmaciones)
-- Modify: `crates/jevalon-edit/src/vista.rs` (el menú de una línea y el aviso de guardar aparte)
-- Test: pruebas de `crates/jevalon-edit/src/app.rs`
+- Modify: `crates/jevalan-edit/src/app.rs` (teclas de edición, menús y confirmaciones)
+- Modify: `crates/jevalan-edit/src/vista.rs` (el menú de una línea y el aviso de guardar aparte)
+- Test: pruebas de `crates/jevalan-edit/src/app.rs`
 
 **Interfaces:**
-- Consumes: todo lo anterior, más `jevalon_flow::NodeType`, `crate::edicion::TIPOS`, `crate::inspector::Campo`, `crate::documento::Documento::{guardar_como, cambio_por_debajo}`.
+- Consumes: todo lo anterior, más `jevalan_flow::NodeType`, `crate::edicion::TIPOS`, `crate::inspector::Campo`, `crate::documento::Documento::{guardar_como, cambio_por_debajo}`.
 - Produces: `Aviso` gana `Recargar`, `Borrar(String)` y `Ajena { ruta: PathBuf }`; `app::{Menu, Fin}` con `Menu { titulo, opciones, cursor, fin }`, `Menu::nuevo(String, Vec<String>, Fin)` y `Fin::{AnadirTipo, Cablear { nodo: String, puerto: String }}`; y en `App` los campos públicos `menu: Option<Menu>` y los métodos privados `tecla_edicion`, `confirmar_campo`, `pedir_guardar`, `pedir_recargar`, `pedir_anadir`, `pedir_borrar`, `pedir_cablear`, `tecla_menu`, `elegir`, `editado`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// crates/jevalon-edit/src/app.rs — añade a `mod tests`
+// crates/jevalan-edit/src/app.rs — añade a `mod tests`
     use crate::inspector::Campo;
-    use jevalon_flow::NodeType;
+    use jevalan_flow::NodeType;
 
     #[test]
     fn la_e_edita_el_campo_y_el_enter_lo_confirma_en_el_borrador() {
@@ -4048,13 +4048,13 @@ git commit -m "feat(editor): la pantalla de tres zonas y su bucle de terminal"
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test -p jevalon-edit app::`
+Run: `cargo test -p jevalan-edit app::`
 Expected: FAIL de compilación: `no variant named 'Recargar' found for enum 'Aviso'` / `no field 'menu' on struct 'App'`.
 
 - [ ] **Step 3: Write the keyboard**
 
 ```rust
-// crates/jevalon-edit/src/app.rs — añade a los `use`
+// crates/jevalan-edit/src/app.rs — añade a los `use`
 use crate::edicion::TIPOS;
 use std::path::PathBuf;
 
@@ -4097,7 +4097,7 @@ impl Menu {
 ```
 
 ```rust
-// crates/jevalon-edit/src/app.rs — el struct, con el campo del menú
+// crates/jevalan-edit/src/app.rs — el struct, con el campo del menú
 /// El estado entero del editor.
 pub struct App {
     pub borrador: Borrador,
@@ -4119,14 +4119,14 @@ pub struct App {
 ```
 
 ```rust
-// crates/jevalon-edit/src/app.rs — `nuevo` gana el campo
+// crates/jevalan-edit/src/app.rs — `nuevo` gana el campo
             foco: Foco::Grafo,
             menu: None,
             aviso: None,
 ```
 
 ```rust
-// crates/jevalon-edit/src/app.rs — sustituye el cuerpo de `tecla`
+// crates/jevalan-edit/src/app.rs — sustituye el cuerpo de `tecla`
     pub fn tecla(&mut self, k: KeyEvent) {
         if !matches!(k.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return;
@@ -4300,7 +4300,7 @@ pub struct App {
 ```
 
 ```rust
-// crates/jevalon-edit/src/app.rs — sustituye `confirmar`
+// crates/jevalan-edit/src/app.rs — sustituye `confirmar`
     /// Una tecla con confirmación pendiente. `esc` cancela siempre; `enter` o `s` confirman las que
     /// se confirman así; el cambio por debajo se atiende con `r` o con `g`.
     fn confirmar(&mut self, code: KeyCode) {
@@ -4342,7 +4342,7 @@ pub struct App {
 ```
 
 ```rust
-// crates/jevalon-edit/src/app.rs — al final, junto a las funciones libres
+// crates/jevalan-edit/src/app.rs — al final, junto a las funciones libres
 /// El fichero aparte que se ofrece cuando el original cambió por debajo: `<nombre>.editado.yaml`.
 fn editado(ruta: &std::path::Path) -> PathBuf {
     let tallo = ruta.file_stem().and_then(|n| n.to_str()).unwrap_or("flujo");
@@ -4351,7 +4351,7 @@ fn editado(ruta: &std::path::Path) -> PathBuf {
 ```
 
 ```rust
-// crates/jevalon-edit/src/vista.rs — `banda` tiene en cuenta los avisos nuevos
+// crates/jevalan-edit/src/vista.rs — `banda` tiene en cuenta los avisos nuevos
     let confirmacion = match &app.aviso {
         Some(Aviso::Salir) => "¿salir con cambios sin guardar? (enter) · ".to_string(),
         Some(Aviso::Recargar) => "¿recargar del disco y descartar el borrador? (enter) · ".to_string(),
@@ -4364,7 +4364,7 @@ fn editado(ruta: &std::path::Path) -> PathBuf {
 ```
 
 ```rust
-// crates/jevalon-edit/src/vista.rs — dentro de `dibujar`, tras pintar el inspector
+// crates/jevalan-edit/src/vista.rs — dentro de `dibujar`, tras pintar el inspector
     if app.menu.is_some() {
         pinta_menu(f, app, banda);
     } else {
@@ -4373,7 +4373,7 @@ fn editado(ruta: &std::path::Path) -> PathBuf {
 ```
 
 ```rust
-// crates/jevalon-edit/src/vista.rs — una línea que sustituye a la banda mientras hay menú
+// crates/jevalan-edit/src/vista.rs — una línea que sustituye a la banda mientras hay menú
 /// El menú de una línea: el título y sus opciones, con la elegida marcada.
 fn pinta_menu(f: &mut Frame, app: &App, area: Rect) {
     let Some(menu) = &app.menu else { return };
@@ -4394,7 +4394,7 @@ fn pinta_menu(f: &mut Frame, app: &App, area: Rect) {
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo test -p jevalon-edit`
+Run: `cargo test -p jevalan-edit`
 Expected: PASS — `test result: ok. 51 passed`.
 
 - [ ] **Step 5: Run the whole workspace**
@@ -4405,60 +4405,60 @@ Expected: PASS —  el editor no rompe a nadie.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/jevalon-edit/src/app.rs crates/jevalon-edit/src/vista.rs
+git add crates/jevalan-edit/src/app.rs crates/jevalan-edit/src/vista.rs
 git commit -m "feat(editor): editar campos, nodos y puertos, y guardar por parches con aviso"
 ```
 
-### Task 12: El subcomando `jevalon edit`, la documentación y el guion manual
+### Task 12: El subcomando `jevalan edit`, la documentación y el guion manual
 
 **Files:**
-- Create: `crates/jevalon/src/edit.rs`
-- Modify: `crates/jevalon/src/main.rs` (el `mod`, la variante de `Cmd` y su despacho)
-- Modify: `crates/jevalon/Cargo.toml`
-- Modify: `crates/jevalon/tests/cli.rs`
+- Create: `crates/jevalan/src/edit.rs`
+- Modify: `crates/jevalan/src/main.rs` (el `mod`, la variante de `Cmd` y su despacho)
+- Modify: `crates/jevalan/Cargo.toml`
+- Modify: `crates/jevalan/tests/cli.rs`
 - Modify: `docs/local-development.md` (sección nueva del editor, con atajos y guion)
 
 **Interfaces:**
-- Consumes: `jevalon_edit::{run, app::App, daemon::Cliente, documento::Documento, edicion::Borrador, telemetria::Telemetria}`; `jevalon_daemon::discovery::read() -> Option<(String, Option<String>)>`.
-- Produces: `jevalon edit <FICHERO> [--url <URL>] [--token <TOKEN>] [--no-events]`, y `crates/jevalon/src/edit.rs` con `Opts { file: PathBuf, url: Option<String>, token: Option<String>, no_events: bool }` y `run(Opts) -> ExitCode`.
+- Consumes: `jevalan_edit::{run, app::App, daemon::Cliente, documento::Documento, edicion::Borrador, telemetria::Telemetria}`; `jevalan_daemon::discovery::read() -> Option<(String, Option<String>)>`.
+- Produces: `jevalan edit <FICHERO> [--url <URL>] [--token <TOKEN>] [--no-events]`, y `crates/jevalan/src/edit.rs` con `Opts { file: PathBuf, url: Option<String>, token: Option<String>, no_events: bool }` y `run(Opts) -> ExitCode`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon/tests/cli.rs — añade al final
+// crates/jevalan/tests/cli.rs — añade al final
 #[test]
 fn edit_help_lists_the_file_and_the_daemon_options() {
-    let help = String::from_utf8_lossy(&jevalon(&["edit", "--help"]).stdout).into_owned();
+    let help = String::from_utf8_lossy(&jevalan(&["edit", "--help"]).stdout).into_owned();
     assert!(help.contains("FICHERO") || help.contains("FILE") || help.contains("<file>"), "{help}");
     assert!(help.contains("--url") && help.contains("--no-events"), "{help}");
 }
 
 #[test]
 fn edit_without_a_file_is_refused() {
-    let out = jevalon(&["edit"]);
+    let out = jevalan(&["edit"]);
     assert!(!out.status.success(), "sin fichero no hay nada que abrir");
 }
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-edit-target'; cargo test -p jevalon --test cli edit`
+Run: `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-edit-target'; cargo test -p jevalan --test cli edit`
 Expected: FAIL — `error: unrecognized subcommand 'edit'`, de modo que el `--help` no trae `--url` y el test falla.
 
 - [ ] **Step 3: Write the subcommand**
 
 ```toml
-# crates/jevalon/Cargo.toml — junto a los demás crates del workspace
-jevalon-edit = { path = "../jevalon-edit" }
+# crates/jevalan/Cargo.toml — junto a los demás crates del workspace
+jevalan-edit = { path = "../jevalan-edit" }
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — con los demás `mod`
+// crates/jevalan/src/main.rs — con los demás `mod`
 mod edit;
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — en `enum Cmd`, tras `Serve`
+// crates/jevalan/src/main.rs — en `enum Cmd`, tras `Serve`
     /// Editor visual de flujos: abre un `flows/*.yaml` y lo edita sin publicarlo.
     Edit {
         /// Fichero del flujo que se abre.
@@ -4467,7 +4467,7 @@ mod edit;
         #[arg(long)]
         url: Option<String>,
         /// Token del daemon, si exige autenticación.
-        #[arg(long, env = "JEVALON_TOKEN", hide_env_values = true)]
+        #[arg(long, env = "JEVALAN_TOKEN", hide_env_values = true)]
         token: Option<String>,
         /// No escuchar el bus de eventos (solo se pierde la telemetría).
         #[arg(long)]
@@ -4476,20 +4476,20 @@ mod edit;
 ```
 
 ```rust
-// crates/jevalon/src/main.rs — en `main`, tras `Cmd::Serve`
+// crates/jevalan/src/main.rs — en `main`, tras `Cmd::Serve`
         Cmd::Edit { file, url, token, no_events } => edit::run(edit::Opts { file, url, token, no_events }),
 ```
 
 ```rust
-// crates/jevalon/src/edit.rs
-//! `jevalon edit`: abre un flujo con el editor visual, sin publicarlo.
+// crates/jevalan/src/edit.rs
+//! `jevalan edit`: abre un flujo con el editor visual, sin publicarlo.
 
-use jevalon_daemon::discovery;
-use jevalon_edit::app::App;
-use jevalon_edit::daemon::Cliente;
-use jevalon_edit::documento::Documento;
-use jevalon_edit::edicion::Borrador;
-use jevalon_edit::telemetria::Telemetria;
+use jevalan_daemon::discovery;
+use jevalan_edit::app::App;
+use jevalan_edit::daemon::Cliente;
+use jevalan_edit::documento::Documento;
+use jevalan_edit::edicion::Borrador;
+use jevalan_edit::telemetria::Telemetria;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -4539,7 +4539,7 @@ pub fn run(opts: Opts) -> ExitCode {
 
     let mut app = App::nuevo(borrador, telemetria);
     app.aviso_banda = aviso;
-    match jevalon_edit::run(app) {
+    match jevalan_edit::run(app) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -4551,7 +4551,7 @@ pub fn run(opts: Opts) -> ExitCode {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon --test cli`
+Run: `cargo test -p jevalan --test cli`
 Expected: PASS — los dos tests nuevos y los que ya había.
 
 - [ ] **Step 5: Document the editor and the manual script**
@@ -4561,7 +4561,7 @@ En `docs/local-development.md`, tras la sección `## Dashboard` y antes de `## V
 ````markdown
 ## Editor visual de flujos
 
-`jevalon edit flows/tool-risk-local.yaml` abre un flujo en un banco de trabajo que edita **el YAML tal
+`jevalan edit flows/tool-risk-local.yaml` abre un flujo en un banco de trabajo que edita **el YAML tal
 cual**: al guardar se reescriben solo los nodos tocados, así que los comentarios, el orden y las
 calibraciones escritas a mano sobreviven. Nada se publica: el borrador no entra en el registro del
 daemon, y el fichero es el que el vigilante recarga cuando se guarda. Un YAML que no parsea se abre en
@@ -4573,7 +4573,7 @@ Design: [`docs/superpowers/specs/2026-10-10-flow-editor-design.md`](superpowers/
 |---|---|---|
 | `<FICHERO>` | Flujo que se abre | (obligatorio) |
 | `--url` | Daemon whose verdict validates the draft | `daemon.json`, if any |
-| `--token` | Daemon token (also `JEVALON_TOKEN`) | none |
+| `--token` | Daemon token (also `JEVALAN_TOKEN`) | none |
 | `--no-events` | Do not listen to the event bus: only telemetry is lost | off |
 
 ### Editor keys
@@ -4594,7 +4594,7 @@ Design: [`docs/superpowers/specs/2026-10-10-flow-editor-design.md`](superpowers/
 
 While the parser reports an error the save is disabled, the guilty node is named in the bottom band,
 and the band goes red. If the daemon does not answer, validation falls back to the local parser —the
-same `jevalon_flow::parse`— and the band says so.
+same `jevalan_flow::parse`— and the band says so.
 
 ### Guion manual, con la copia y no con el flujo que sirve
 
@@ -4603,10 +4603,10 @@ consultan, y el vigilante del daemon recarga en caliente cuanto se guarda. Por e
 sobre una copia y comprueba al final que el original no se ha tocado:
 
 ```powershell
-$guion = Join-Path $env:TEMP 'jevalon-editor-guion'
+$guion = Join-Path $env:TEMP 'jevalan-editor-guion'
 New-Item -ItemType Directory -Force $guion | Out-Null
 Copy-Item flows/tool-risk-local.yaml (Join-Path $guion 'tool-risk-local.yaml') -Force
-cargo run -p jevalon -- edit (Join-Path $guion 'tool-risk-local.yaml')
+cargo run -p jevalan -- edit (Join-Path $guion 'tool-risk-local.yaml')
 ```
 
 1. Con `→` se recorre `rm_root`, sus puertos `true` y `false`, `pipe_sh`, y así hasta `risks`; con `tab`
@@ -4620,8 +4620,8 @@ cargo run -p jevalon -- edit (Join-Path $guion 'tool-risk-local.yaml')
 5. `q` sale. Después, el banco sigue en verde y el flujo que sirve sigue siendo el de `flows/`:
 
 ```powershell
-cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml
-cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab check --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab offline --lab-dir lab --config lab/config.yaml
 git status --porcelain flows/     # sin salida: intacto
 ```
 ````
@@ -4631,15 +4631,15 @@ git status --porcelain flows/     # sin salida: intacto
 Run: `cargo fmt --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace`
 Expected: PASS — sin avisos de `clippy` y la suite entera en verde.
 
-Run: `cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml`
+Run: `cargo run -p jevalan -- lab check --lab-dir lab --config lab/config.yaml`
 Expected: `lab check` sin problemas (salida 0). El editor no toca `lab/`, pero el flujo local es el que
 sirve a `tool.risk` y conviene probar que el banco sigue cuadrado.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/jevalon/src/edit.rs crates/jevalon/src/main.rs crates/jevalon/Cargo.toml crates/jevalon/tests/cli.rs docs/local-development.md
-git commit -m "feat(cli): el subcomando «jevalon edit» y su guion manual"
+git add crates/jevalan/src/edit.rs crates/jevalan/src/main.rs crates/jevalan/Cargo.toml crates/jevalan/tests/cli.rs docs/local-development.md
+git commit -m "feat(cli): el subcomando «jevalan edit» y su guion manual"
 ```
 
 ---
@@ -4652,7 +4652,7 @@ git commit -m "feat(cli): el subcomando «jevalon edit» y su guion manual"
 |---|---|
 | 2 — D1 el YAML es el documento | Tareas 3 y 4: parcheador por tramos, `guardar` con `.bak` y comprobación de relectura; prueba `los_comentarios_y_el_orden_sobreviven_al_parche` |
 | 2 — D2 el borrador no se publica | Tareas 1 y 2: las dos rutas no tocan `state.flows`; pruebas `validate_never_touches_the_registry` y `draft_run_walks_the_borrador_and_leaves_the_registry_untouched` |
-| 2 — D3 subcomando propio | Tarea 12: `jevalon edit` |
+| 2 — D3 subcomando propio | Tarea 12: `jevalan edit` |
 | 2 — D4 teclado, sin ratón | Tareas 10 y 11: `run` no captura el ratón; todas las teclas de la sección 7 |
 | 2 — D5 guardado manual, con aviso | Tareas 4, 10 y 11: `pedir_guardar`, `cambio_por_debajo`, `Aviso::Ajena`, `.bak` |
 | 2 — D6 el parser real es la autoridad | Tareas 6 y 9: `Borrador::revisar` llama a `parse` (y al daemon, que llama al mismo); el editor no copia ni una regla de `validate` |
@@ -4707,8 +4707,8 @@ Comprobado nombre por nombre contra las tareas que los definen:
 - `daemon::{Cliente, Veredicto}` y `Veredicto { ok, error, flow }`: tareas 9 y 12.
 - `telemetria::{Telemetria, Estado, BORRADOR, es_borrador}` con los campos `activity`, `estado`, `ultimo`, `backends`: tareas 8 y 10.
 - `app::{App, Foco, Aviso, Menu, Fin}`: `Aviso` nace con `Salir` en la tarea 10 y gana `Recargar`, `Borrar` y `Ajena` en la 11; el emparejamiento de la banda se amplía en esa misma tarea, para que no se le escape ningún aviso al usuario.
-- `vista::{dibujar, banda, MIN_ANCHO, MIN_ALTO}` y `run::run` reexportado como `jevalon_edit::run`: tareas 10 y 12.
-- `flow_graph::{caja, arista}` y `FlowGraph::select` (tarea 5) los usa `grafo` (tarea 5) y `vista` (tarea 10). `jevalon_flow::answer_ports` (tarea 5) lo usa `grafo::puertos`.
+- `vista::{dibujar, banda, MIN_ANCHO, MIN_ALTO}` y `run::run` reexportado como `jevalan_edit::run`: tareas 10 y 12.
+- `flow_graph::{caja, arista}` y `FlowGraph::select` (tarea 5) los usa `grafo` (tarea 5) y `vista` (tarea 10). `jevalan_flow::answer_ports` (tarea 5) lo usa `grafo::puertos`.
 - Las dos rutas del daemon usan los nombres de la spec y del código existente: `POST /v1/flows/validate`, `POST /v1/flows/draft/run`, `{flow, yaml}`, `{flow, yaml, input, transport, cassette?}`, `{ok, flow?, error?}`.
 
 ### 4. Review Focus

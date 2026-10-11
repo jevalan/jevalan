@@ -46,7 +46,7 @@ Consequences:
 
 - Point cargo at the session temp, or the build fails with *Access denied*:
   ```powershell
-  $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-target'
+  $env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-target'
   cargo test --workspace
   ```
 - Such a target directory is thrown away with the session.
@@ -86,7 +86,7 @@ PATH="$(dirname "$(command -v cargo)"):/c/Windows/System32:/c/Windows" cargo bui
 
 ## 6. Orientation
 
-- [`README.md`](README.md) — what jevalon is, what is alive and what is not.
+- [`README.md`](README.md) — what jevalan is, what is alive and what is not.
 - [`docs/architecture.md`](docs/architecture.md) — how the pieces fit.
 - [`docs/local-development.md`](docs/local-development.md) — running it, configuration, and the
   flow editor's keys and manual script.
@@ -95,7 +95,7 @@ PATH="$(dirname "$(command -v cargo)"):/c/Windows/System32:/c/Windows" cargo bui
 To confirm your toolchain is healthy, and to see the thing work right now:
 
 ```bash
-cargo run -p jevalon -- tui --fake
+cargo run -p jevalan -- tui --fake
 ```
 
 `--fake` drives the TUI from a deterministic in-process generator — no daemon, no
@@ -113,16 +113,16 @@ are Spanish. Match the file you are editing rather than converting it.
 Before you trust any test run or demo, know this: the capability loader **rejects any
 manifest that is not `manifest_version: "2"` with a non-empty `namespace`**, and that check
 is unconditional — it does not depend on the `strict` flag
-([`capability.rs:229-237`](crates/jevalon-hub/src/capability.rs#L229-L237)).
+([`capability.rs:229-237`](crates/jevalan-hub/src/capability.rs#L229-L237)).
 
 Four producers still emit v1 and were never migrated:
 
 | Site | What breaks |
 |---|---|
-| [`crates/jevalon-hub/src/capability.rs:363`](crates/jevalon-hub/src/capability.rs#L363) — the `EXEC` test const | 14 of that module's 16 unit tests fail on `.unwrap()` |
-| [`crates/jevalon-daemon/tests/hub.rs:30-56`](crates/jevalon-daemon/tests/hub.rs#L30-L56) — `exec_yaml`/`http_yaml` | 16 call sites; the whole hub integration suite panics while parsing |
+| [`crates/jevalan-hub/src/capability.rs:363`](crates/jevalan-hub/src/capability.rs#L363) — the `EXEC` test const | 14 of that module's 16 unit tests fail on `.unwrap()` |
+| [`crates/jevalan-daemon/tests/hub.rs:30-56`](crates/jevalan-daemon/tests/hub.rs#L30-L56) — `exec_yaml`/`http_yaml` | 16 call sites; the whole hub integration suite panics while parsing |
 | [`capabilities-local/tool.risk.yaml`](capabilities-local/tool.risk.yaml) | the local `tool.risk` resolves to `unknown_capability` |
-| [`crates/jevalon-daemon/src/mock.rs:99-127`](crates/jevalon-daemon/src/mock.rs#L99-L127) — the demo manifests | `jevalon tui --demo` loads **no** valid capability |
+| [`crates/jevalan-daemon/src/mock.rs:99-127`](crates/jevalan-daemon/src/mock.rs#L99-L127) — the demo manifests | `jevalan tui --demo` loads **no** valid capability |
 
 So `cargo test --workspace` does not pass right now, and `--demo` starts up with nothing to
 serve. Both are pre-existing, and neither is caused by whatever you are about to change —
@@ -130,7 +130,7 @@ compare a baseline before and after rather than assuming you broke it.
 
 The fix is mechanical: add `manifest_version: "2"` and a `namespace` to each of the four.
 Use `io.github.prueba` in tests (the convention the already-migrated fixture at
-[`crates/jevalon-daemon/tests/capabilities.rs:235`](crates/jevalon-daemon/tests/capabilities.rs#L235)
+[`crates/jevalan-daemon/tests/capabilities.rs:235`](crates/jevalan-daemon/tests/capabilities.rs#L235)
 uses) and `local.jev` for the local and demo ones, matching
 [`capabilities/agent.wakeup.yaml`](capabilities/agent.wakeup.yaml), which is served by the
 hub's own flow and is deliberately not publishable.
@@ -139,13 +139,13 @@ This is uncommitted work in flight. The ledger is
 `.superpowers/sdd/2026-10-10-hub-profile-and-manifest-v2/progress.md`; note that it
 understates the blast radius (it says two tests, not thirty).
 
-## 9. Editing a flow: `jevalon edit`, and never on the flow that serves
+## 9. Editing a flow: `jevalan edit`, and never on the flow that serves
 
 The flow editor is a TUI over one `flows/*.yaml`, and it is the only supported way to
 change a flow without hand-editing YAML:
 
 ```bash
-cargo run -p jevalon -- edit flows/<flujo>.yaml          # --url/--token/--no-events, see --help
+cargo run -p jevalan -- edit flows/<flujo>.yaml          # --url/--token/--no-events, see --help
 ```
 
 What matters before you run it:
@@ -162,4 +162,4 @@ What matters before you run it:
 - With no daemon it validates against the local parser and says in the band that the
   **backends could not be checked**. Everything else — CEL, ports, cycles, models — still is.
 - It needs a real terminal: do not launch it from a test or a script. `cargo test -p
-  jevalon-edit` covers it headlessly.
+  jevalan-edit` covers it headlessly.

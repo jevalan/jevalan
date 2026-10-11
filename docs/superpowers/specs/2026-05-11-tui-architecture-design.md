@@ -1,8 +1,8 @@
-# Arquitectura de la TUI de jevalon — Diseño
+# Arquitectura de la TUI de jevalan — Diseño
 
 Fecha: 2026-05-11
 Estado: aprobado en conversación, pendiente de revisión de spec
-Spec previa: `docs/superpowers/specs/2026-05-10-jevalon-design.md` (Hito 1)
+Spec previa: `docs/superpowers/specs/2026-05-10-jevalan-design.md` (Hito 1)
 
 ## 1. Propósito
 
@@ -32,7 +32,7 @@ cmd  ──▶  internal/tui  ──▶  internal/{store,daemon,events,pipeline,
 
 Consecuencia inmediata: la lógica de ciclo de vida del daemon
 (`startServer`/`probeDaemon`/`resolveDaemon`), hoy mal ubicada en
-`cmd/jevalon/serve.go`, se mueve a `internal/daemon`.
+`cmd/jevalan/serve.go`, se mueve a `internal/daemon`.
 
 ## 3. Estructura de paquetes
 
@@ -109,7 +109,7 @@ type Handle interface {
 // arranca uno (con fallback a puerto efímero si la dirección está ocupada).
 func Resolve(ctx context.Context, cfg config.Config, bus *events.Bus) (Handle, error)
 
-// Probe indica si un daemon jevalon responde en addr.
+// Probe indica si un daemon jevalan responde en addr.
 func Probe(ctx context.Context, addr string) bool
 ```
 

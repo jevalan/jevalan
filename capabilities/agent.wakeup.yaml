@@ -9,5 +9,5 @@ version: "1"
 description: "¿Merece la pena despertar a un agente dormido? (Wakegate como flujo)"
 input_schema: { $file: "schemas/agent.wakeup.input.json" }
 decision_schema: { $file: "schemas/agent.wakeup.decision.json" }
-provider: { id: jevalon-flow, flow: agent-wakeup }
+provider: { id: jevalan-flow, flow: agent-wakeup }
 defaults: { deadline_ms: 3000 }

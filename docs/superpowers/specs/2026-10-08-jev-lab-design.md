@@ -90,12 +90,12 @@ expect:
 
 | Comando | Qué hace |
 |---|---|
-| `jevalon lab check` | Valida `lab.yaml` y todos los fixtures: esquema del fixture, `input` contra la capacidad, CEL compila, claves de `replay` existen (nodo o proveedor). Sin red. Código 1 si algo falla. |
-| `jevalon lab offline [capacidad] [--fixture id]` | Ejecuta cada fixture con `replay` o, si no lo tiene, con la cassette de su primer target. Si un nodo Jev no tiene grabación, el fixture queda `skipped` con el nodo que falta. Código 1 si alguna aserción falla. `skipped` no falla, pero se informa. |
-| `jevalon lab record [capacidad] [--target t] [--yes]` | Ejecuta en live y escribe cassettes. Presupuesto obligatorio; antes de empezar muestra el número de llamadas previsto y pide confirmación salvo `--yes`. |
-| `jevalon lab live [capacidad] [--target t] [--repeat n] [--yes]` | Fixtures × targets × repeticiones contra backends reales. Mismo presupuesto y confirmación. Escribe `runs/<run-id>/` e imprime el resumen. |
+| `jevalan lab check` | Valida `lab.yaml` y todos los fixtures: esquema del fixture, `input` contra la capacidad, CEL compila, claves de `replay` existen (nodo o proveedor). Sin red. Código 1 si algo falla. |
+| `jevalan lab offline [capacidad] [--fixture id]` | Ejecuta cada fixture con `replay` o, si no lo tiene, con la cassette de su primer target. Si un nodo Jev no tiene grabación, el fixture queda `skipped` con el nodo que falta. Código 1 si alguna aserción falla. `skipped` no falla, pero se informa. |
+| `jevalan lab record [capacidad] [--target t] [--yes]` | Ejecuta en live y escribe cassettes. Presupuesto obligatorio; antes de empezar muestra el número de llamadas previsto y pide confirmación salvo `--yes`. |
+| `jevalan lab live [capacidad] [--target t] [--repeat n] [--yes]` | Fixtures × targets × repeticiones contra backends reales. Mismo presupuesto y confirmación. Escribe `runs/<run-id>/` e imprime el resumen. |
 
-- La configuración del daemon (backends, flujos, capacidades, `allow_exec`) se carga como en `serve`: `--config`, `JEVALON_*` y `.env`.
+- La configuración del daemon (backends, flujos, capacidades, `allow_exec`) se carga como en `serve`: `--config`, `JEVALAN_*` y `.env`.
 - `record` y `live` respetan `hub.allow_exec`; si una capacidad `exec` está desactivada, sus fixtures salen `skipped` con el motivo.
 
 ## 4. Ejecución
@@ -119,7 +119,7 @@ Una línea por fixture × target × repetición:
 
 ### 5.2 Manifiesto (`manifest.json`)
 
-`run_id`, `mode` (`offline`/`live`), `started_at_utc`, `git_commit` (o `unknown`), `jevalon_version`, `lab_yaml_sha256`, por target `backend`/`model` y el `model` que devolvió el backend si lo devuelve (o `unknown`), `budget` y llamadas o coste consumidos.
+`run_id`, `mode` (`offline`/`live`), `started_at_utc`, `git_commit` (o `unknown`), `jevalan_version`, `lab_yaml_sha256`, por target `backend`/`model` y el `model` que devolvió el backend si lo devuelve (o `unknown`), `budget` y llamadas o coste consumidos.
 
 ### 5.3 Informe (`report.md` y resumen en la terminal)
 
@@ -155,10 +155,10 @@ Offline: solo pasa, `skipped` y fallos (sin latencia, coste ni calibración).
 
 | Lugar | Contenido |
 |---|---|
-| `jevalon-hub` (puro) | `lab::Fixture`, `lab::Expect`, `parse_fixture`, `check_fixture(&Fixture, &Capability, replay_keys_ok)`, `assert(&Fixture, &response) -> Vec<Failure>`, `metrics` (pasa, estable, p50/p95, Brier, tramos, coste con precios), `LabConfig` y `parse_lab_config`. |
-| `jevalon-daemon` | `hub::execute` + `Transport` (`Live`/`Replay`/`Record`) + `Recordings`; la ruta `/v1/hub` usa `execute` con `Live`. |
-| `jevalon-lab` (nuevo) | Carga `lab/`, monta la matriz, aplica targets y presupuesto, ejecuta, escribe `runs/` y el informe. Usa el daemon como librería, sin servidor. |
-| `jevalon` (binario) | Subcomando `lab {check, offline, record, live}`. |
+| `jevalan-hub` (puro) | `lab::Fixture`, `lab::Expect`, `parse_fixture`, `check_fixture(&Fixture, &Capability, replay_keys_ok)`, `assert(&Fixture, &response) -> Vec<Failure>`, `metrics` (pasa, estable, p50/p95, Brier, tramos, coste con precios), `LabConfig` y `parse_lab_config`. |
+| `jevalan-daemon` | `hub::execute` + `Transport` (`Live`/`Replay`/`Record`) + `Recordings`; la ruta `/v1/hub` usa `execute` con `Live`. |
+| `jevalan-lab` (nuevo) | Carga `lab/`, monta la matriz, aplica targets y presupuesto, ejecuta, escribe `runs/` y el informe. Usa el daemon como librería, sin servidor. |
+| `jevalan` (binario) | Subcomando `lab {check, offline, record, live}`. |
 | `lab/` | `lab.yaml` de ejemplo y unos 8 fixtures por capacidad con `replay` manual: las 7 razones de `agent.wakeup` más un caso de evento normal, y casos claros (`rm -rf`, `curl \| sh`, lectura inocua) y dudosos de `tool.risk`. |
 
 ## 8. Pruebas
@@ -172,7 +172,7 @@ Offline: solo pasa, `skipped` y fallos (sin latencia, coste ni calibración).
   - `live` contra los mocks de la demo escribe `manifest`, `results` e informe con la tabla;
   - presupuesto que corta (`stopped: budget`) y que aborta antes de empezar;
   - `check` detecta un `replay` con un nodo inexistente.
-- **CI:** `jevalon lab check` y `jevalon lab offline` entran en la verificación de cada tarea.
+- **CI:** `jevalan lab check` y `jevalan lab offline` entran en la verificación de cada tarea.
 
 ## 9. Fases siguientes (documentadas, no implementadas)
 

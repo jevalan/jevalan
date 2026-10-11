@@ -1372,15 +1372,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
-name = "jevalon"
+name = "jevalan"
 version = "0.1.0"
 dependencies = [
  "clap",
- "jevalon-daemon",
- "jevalon-edit",
- "jevalon-hub",
- "jevalon-lab",
- "jevalon-tui",
+ "jevalan-daemon",
+ "jevalan-edit",
+ "jevalan-hub",
+ "jevalan-lab",
+ "jevalan-tui",
  "regex",
  "reqwest",
  "serde_json",
@@ -1388,14 +1388,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-daemon"
+name = "jevalan-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
- "jevalon-events",
- "jevalon-flow",
- "jevalon-hub",
+ "jevalan-events",
+ "jevalan-flow",
+ "jevalan-hub",
  "notify",
  "reqwest",
  "serde",
@@ -1406,12 +1406,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-edit"
+name = "jevalan-edit"
 version = "0.1.0"
 dependencies = [
- "jevalon-events",
- "jevalon-flow",
- "jevalon-tui",
+ "jevalan-events",
+ "jevalan-flow",
+ "jevalan-tui",
  "ratatui",
  "reqwest",
  "serde",
@@ -1421,7 +1421,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-events"
+name = "jevalan-events"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1429,7 +1429,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-flow"
+name = "jevalan-flow"
 version = "0.1.0"
 dependencies = [
  "cel",
@@ -1439,7 +1439,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-hub"
+name = "jevalan-hub"
 version = "0.1.0"
 dependencies = [
  "cel",
@@ -1450,12 +1450,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-lab"
+name = "jevalan-lab"
 version = "0.1.0"
 dependencies = [
- "jevalon-daemon",
- "jevalon-flow",
- "jevalon-hub",
+ "jevalan-daemon",
+ "jevalan-flow",
+ "jevalan-hub",
  "regex",
  "serde",
  "serde_json",
@@ -1464,22 +1464,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "jevalon-servers"
+name = "jevalan-servers"
 version = "0.1.0"
 dependencies = [
- "jevalon-daemon",
+ "jevalan-daemon",
  "serde",
  "serde_yaml",
 ]
 
 [[package]]
-name = "jevalon-tui"
+name = "jevalan-tui"
 version = "0.1.0"
 dependencies = [
  "insta",
- "jevalon-events",
- "jevalon-flow",
- "jevalon-hub",
+ "jevalan-events",
+ "jevalan-flow",
+ "jevalan-hub",
  "rataflow",
  "ratatui",
  "serde_json",

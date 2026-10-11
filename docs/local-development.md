@@ -1,14 +1,14 @@
 # Local Development Guide
 
-jevalon is a local hub for System One decisions: a daemon (`jevalon serve`) that proxies
-`/v1/systemone` calls and runs decision flows, and a terminal dashboard (`jevalon tui`)
+jevalan is a local hub for System One decisions: a daemon (`jevalan serve`) that proxies
+`/v1/systemone` calls and runs decision flows, and a terminal dashboard (`jevalan tui`)
 that watches it live. The design lives in
 [`docs/superpowers/specs/2026-10-07-system-one-core-design.md`](superpowers/specs/2026-10-07-system-one-core-design.md).
 
 ## Quick demo
 
 ```bash
-cargo run -p jevalon -- tui --demo
+cargo run -p jevalan -- tui --demo
 ```
 
 If a daemon is already listening at `--url`, the dashboard uses it. Otherwise it starts an
@@ -22,9 +22,9 @@ in the topology (`n` / `N`) and press `x`. The mock then answers `500` at once, 
 `down` after three failed responses and flows take their `error` port; press `x` again to bring
 it back. With an already-running daemon (or `--fake`) the key is absent.
 
-Plain `jevalon tui` (without `--demo`) also auto-starts a daemon when none answers, loading
+Plain `jevalan tui` (without `--demo`) also auto-starts a daemon when none answers, loading
 `--config` or the defaults and `.env` just like `serve`, but sends no traffic and uses real
-backends. If the port answers but is not jevalon, it exits with code 2.
+backends. If the port answers but is not jevalan, it exits with code 2.
 
 ## Requirements
 
@@ -44,10 +44,10 @@ PATH="$(dirname "$(command -v cargo)"):/c/Windows/System32:/c/Windows" cargo bui
 ## Running the daemon
 
 ```bash
-cargo run -p jevalon -- serve --config config.example.yaml
+cargo run -p jevalan -- serve --config config.example.yaml
 ```
 
-Without `--config` the daemon uses `JEVALON_CONFIG` if set, or built-in defaults.
+Without `--config` the daemon uses `JEVALAN_CONFIG` if set, or built-in defaults.
 
 ### Where the build artifacts go, and the sandbox trap
 
@@ -72,7 +72,7 @@ rolled back rather than left widening permissions for nothing.
 For an agent session, point the build at the session temp instead:
 
 ```powershell
-$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalon-target'   # writable by confined children
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'jevalan-target'   # writable by confined children
 cargo test --workspace
 ```
 
@@ -83,20 +83,20 @@ is why `cargo fmt` (a child process) fails where the file tools succeed.
 
 ### Configuration
 
-Precedence: flags, then `JEVALON_*` environment variables, then the file, then defaults.
+Precedence: flags, then `JEVALAN_*` environment variables, then the file, then defaults.
 `./.env` is read at startup and never overrides variables already defined in the environment.
 Copy [`.env.example`](../.env.example) to `.env` for local secrets.
 
 | Setting | File key | Environment variable | Default |
 |---|---|---|---|
-| Listen address | `server.addr` | `JEVALON_ADDR` | `127.0.0.1:8080` |
-| Auth token variable name | `server.token_env` | (the variable it names) | `JEVALON_TOKEN` |
+| Listen address | `server.addr` | `JEVALAN_ADDR` | `127.0.0.1:8080` |
+| Auth token variable name | `server.token_env` | (the variable it names) | `JEVALAN_TOKEN` |
 | Backends | `backends.<name>` | (see below) | only `ollama` |
-| Default backend | `default_backend` | `JEVALON_DEFAULT_BACKEND` | `ollama` |
-| Flows directory | `flows_dir` | `JEVALON_FLOWS_DIR` | `./flows` |
-| Capabilities directory | `hub.capabilities_dir` | `JEVALON_CAPABILITIES_DIR` | `./capabilities` |
-| Allow `exec` providers | `hub.allow_exec` | `JEVALON_ALLOW_EXEC` | `false` |
-| Config file path | `--config` | `JEVALON_CONFIG` | none |
+| Default backend | `default_backend` | `JEVALAN_DEFAULT_BACKEND` | `ollama` |
+| Flows directory | `flows_dir` | `JEVALAN_FLOWS_DIR` | `./flows` |
+| Capabilities directory | `hub.capabilities_dir` | `JEVALAN_CAPABILITIES_DIR` | `./capabilities` |
+| Allow `exec` providers | `hub.allow_exec` | `JEVALAN_ALLOW_EXEC` | `false` |
+| Config file path | `--config` | `JEVALAN_CONFIG` | none |
 
 Each backend takes `url` (http or https), optional `api_key_env` (the name of an environment
 variable holding the key, sent as `Authorization: Bearer <key>`), optional `timeout_ms`
@@ -113,7 +113,7 @@ The daemon fails fast if `default_backend` is not defined, a `url` is not http(s
 - `openrouter`: OpenRouter's Decisions API, `url: https://openrouter.ai` with `path: /api/alpha/decisions`, needs
   `OPENROUTER_API_KEY`. Same body as System One (`model: typesafe/jev-1.13`). Two differences: a `noul` question
   must carry `criteria` with `"true"` and `"false"` keys (`flows/agent-wakeup.yaml` does), and `noul` answers
-  carry no `confidence` (jevalon derives it). It is the default backend of `flows/agent-wakeup.yaml`, so every config
+  carry no `confidence` (jevalan derives it). It is the default backend of `flows/agent-wakeup.yaml`, so every config
   that loads `flows/` must define it (`config.example.yaml` and `lab/config.yaml` do; the latter without a key).
   `default_backend` stays `ollama` (local, keyless, for unprefixed passthrough); the flow names its backend itself.
 
@@ -123,7 +123,7 @@ reported as invalid (see `GET /v1/flows`, and the startup log) until you run wit
 export their keys. `config.example.yaml` defines all three backends:
 
 ```bash
-TYPESAFE_API_KEY=your-key OPENROUTER_API_KEY=your-key cargo run -p jevalon -- serve --config config.example.yaml
+TYPESAFE_API_KEY=your-key OPENROUTER_API_KEY=your-key cargo run -p jevalan -- serve --config config.example.yaml
 ```
 
 #### The local configuration reports three flows as invalid, and that is expected
@@ -145,7 +145,7 @@ local](local-models.md) for the local setup.
 
 ### Token authentication
 
-If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every route except
+If `JEVALAN_TOKEN` (or the variable named by `server.token_env`) is set, every route except
 `/healthz` requires `Authorization: Bearer <token>`. `/events` also accepts `?token=<token>`.
 
 ## Routes
@@ -165,19 +165,19 @@ If `JEVALON_TOKEN` (or the variable named by `server.token_env`) is set, every r
 
 ### Passthrough
 
-The client identifies itself with the `X-Jevalon-Client` header (default `unknown`).
+The client identifies itself with the `X-Jevalan-Client` header (default `unknown`).
 
 ```bash
 curl -s http://127.0.0.1:8080/ollama/v1/systemone \
   -H 'Content-Type: application/json' \
-  -H 'X-Jevalon-Client: crush' \
+  -H 'X-Jevalan-Client: crush' \
   -d '{"model":"nimble","state":"ls -la","questions":{"q":{"type":"noul","instructions":"Is it destructive?"}}}'
 ```
 
 ```bash
 curl -s http://127.0.0.1:8080/typesafe/v1/systemone \
   -H 'Content-Type: application/json' \
-  -H 'X-Jevalon-Client: crush' \
+  -H 'X-Jevalan-Client: crush' \
   -d '{"model":"jev-latest","state":"ls -la","questions":{"q":{"type":"noul","instructions":"Is it destructive?"}}}'
 ```
 
@@ -235,10 +235,10 @@ file keeps the previous version and is listed with its reason by `GET /v1/flows`
 a file stops serving that flow (`404`).
 
 A draft never enters the registry: `POST /v1/flows/validate` and `POST /v1/flows/draft/run` parse the
-text with the same `jevalon_flow::parse` and the daemon's backend catalogue, and run it with the same
+text with the same `jevalan_flow::parse` and the daemon's backend catalogue, and run it with the same
 `Run` and `hub::execute` path, but nothing is published and no `FLOW_LOADED` is emitted. The events of
 a draft sign as `flow: "<name> (borrador)"` so the dashboard never mistakes them for a reload. This is
-what lets the visual editor (`jevalon edit`) measure a work-in-progress flow without putting the one
+what lets the visual editor (`jevalan edit`) measure a work-in-progress flow without putting the one
 serving `tool.risk` at risk.
 
 ```bash
@@ -273,7 +273,7 @@ Requests and replies are validated against the schemas, and the reply `status` i
 `abstain` or `error` (with a stable `error.code` such as `unknown_capability`, `provider_failed`
 or `deadline_exceeded`).
 
-`exec` providers are off by default: set `hub.allow_exec: true` (or `JEVALON_ALLOW_EXEC=1`) to run
+`exec` providers are off by default: set `hub.allow_exec: true` (or `JEVALAN_ALLOW_EXEC=1`) to run
 them. The process gets an empty environment plus `PATH`, `SystemRoot` and the names in its `env`
 list, resolved from the daemon's environment first and then from `./.env`.
 
@@ -304,7 +304,7 @@ curl -s http://127.0.0.1:8080/v1/hub   -H 'Content-Type: application/json'   -d 
 ```
 
 ```json
-{"capability":"agent.wakeup","capability_version":"1","decision":{"reason":"user-message","wake":true},"protocol_version":"jev-hub/0.1","provider":{"id":"jevalon-flow","version":"0.1.0"},"request_id":"r1","status":"ok","trace":{"cost":"not_measured","elapsed_ms":0,"path":[{"answer":true,"backend":"-","confidence":1.0,"duration_ms":0,"model":"-","node":"user","port":"true"}],"trace_id":"18dc8a7fc5ebc55c0001"}}
+{"capability":"agent.wakeup","capability_version":"1","decision":{"reason":"user-message","wake":true},"protocol_version":"jev-hub/0.1","provider":{"id":"jevalan-flow","version":"0.1.0"},"request_id":"r1","status":"ok","trace":{"cost":"not_measured","elapsed_ms":0,"path":[{"answer":true,"backend":"-","confidence":1.0,"duration_ms":0,"model":"-","node":"user","port":"true"}],"trace_id":"18dc8a7fc5ebc55c0001"}}
 ```
 
 Without `from_user` the flow asks its System One backend (`openrouter` by default) whether the
@@ -358,12 +358,12 @@ echo "TOOLGATE_CLI=$(npm root -g)/@riskaverse/toolgate/dist/cli.js" >> .env   # 
 
 ### Claude Code hook
 
-`jevalon hook claude-code` is a `PreToolUse` hook: it asks the daemon for `tool.risk` before every tool call.
+`jevalan hook claude-code` is a `PreToolUse` hook: it asks the daemon for `tool.risk` before every tool call.
 
-1. Start the daemon (`jevalon serve`). Once listening it writes `daemon.json` (`addr`, `token`, `pid`) in `%LOCALAPPDATA%/jevalon` (Windows) or `$HOME/.jevalon`, and removes it on a graceful shutdown. The token is stored there because the hook runs from any directory without a `.env`; the file lives in your user profile. If the daemon is not running, the hook finds no file and does not even try to connect.
+1. Start the daemon (`jevalan serve`). Once listening it writes `daemon.json` (`addr`, `token`, `pid`) in `%LOCALAPPDATA%/jevalan` (Windows) or `$HOME/.jevalan`, and removes it on a graceful shutdown. The token is stored there because the hook runs from any directory without a `.env`; the file lives in your user profile. If the daemon is not running, the hook finds no file and does not even try to connect.
 2. Pick a mode with `--mode`:
    - `shadow` (default): prints nothing and always exits 0. It only records each decision.
-   - `enforce`: `deny` blocks with Toolgate's reason, `ask` makes Claude ask you, `allow` stays silent (Claude's own permissions still apply). If jevalon cannot decide (no daemon, abstain, error, timeout, bad input) it answers `ask`, never `allow`.
+   - `enforce`: `deny` blocks with Toolgate's reason, `ask` makes Claude ask you, `allow` stays silent (Claude's own permissions still apply). If jevalan cannot decide (no daemon, abstain, error, timeout, bad input) it answers `ask`, never `allow`.
 3. Every call is appended to `shadow.jsonl` in the same directory, with secrets of known shapes (`sk-...`, `ghp_...`, `AKIA...`, `Bearer ...`, `key=value`) replaced by `[REDACTED]`.
 
 Add it to `~/.claude/settings.json`, with the absolute path to the binary:
@@ -375,7 +375,7 @@ Add it to `~/.claude/settings.json`, with the absolute path to the binary:
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "E:/workspace/personal/jevalon/target/release/jevalon.exe hook claude-code --mode shadow" }
+          { "type": "command", "command": "E:/workspace/personal/jevalan/target/release/jevalan.exe hook claude-code --mode shadow" }
         ]
       }
     ]
@@ -385,7 +385,7 @@ Add it to `~/.claude/settings.json`, with the absolute path to the binary:
 
 ### Shadow log report
 
-`jevalon shadow report [--log <path>] [--since <RFC3339 or YYYY-MM-DD>] [--out <file.md>] [--with-inputs]` aggregates
+`jevalan shadow report [--log <path>] [--since <RFC3339 or YYYY-MM-DD>] [--out <file.md>] [--with-inputs]` aggregates
 `shadow.jsonl` into a Markdown report (Spanish headings): overview by status/verdict/source, per-tool verdict mix and
 latency (nearest-rank p50/p95, as in the lab), the anatomy of `ask` (truncated context, static rule, dominant risk,
 other, and how many asks had every risk below 0.55), probability statistics, latency and errors, and up to 10 example
@@ -395,7 +395,7 @@ skipped and counted under "líneas ignoradas". `--since` compares against the UT
 
 ### Shadow fixtures
 
-`jevalon shadow fixtures [--log <path>] [--since <RFC3339 or YYYY-MM-DD>] [--lab-dir <dir>] [--max <n>]` turns real
+`jevalan shadow fixtures [--log <path>] [--since <RFC3339 or YYYY-MM-DD>] [--lab-dir <dir>] [--max <n>]` turns real
 decisions from `shadow.jsonl` into lab fixtures, so the bench grows out of what actually happened. `--log` and
 `--since` behave as in `shadow report`; `--lab-dir` defaults to `lab-fixtures-batch`; `--max` keeps the `n` cases with
 the highest risk first, which is what `lab live` should spend budget on.
@@ -409,7 +409,7 @@ with the same formula the flow applies to a `noul` that arrives without one. `ex
 `decision.probabilities.<deciding question> == <probability>`, the last one proving that the `batch` replay reaches
 the decision. A fixture already on disk is never overwritten: identical content is reported as already present,
 different content gets `-2` … `-9`, and a full house counts as a failure. Every discard is counted in the output: no
-verdict, `status != ok`, a tool jevalon does not judge (`Agent`, `SubagentHandback`, `Skill`), an `input too large`
+verdict, `status != ok`, a tool jevalan does not judge (`Agent`, `SubagentHandback`, `Skill`), an `input too large`
 reason, no input or not all four probabilities, cases the current flow no longer reproduces (the recorded verdict
 would differ when replayed, or a fixed rule decides before the `batch`), and repeated cases (same tool and same
 command; the highest risk survives).
@@ -421,13 +421,13 @@ neither a node nor a provider, so each set runs with its own configuration:
 
 ```bash
 # hand-written fixtures, served by Toolgate
-cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml
-cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab check --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab offline --lab-dir lab --config lab/config.yaml
 
 # imported fixtures, served by the local flow (Kev, and Laya to compare)
-cargo run -p jevalon -- shadow fixtures --lab-dir lab-fixtures-batch --max 20
-cargo run -p jevalon -- lab check --lab-dir lab-fixtures-batch --config lab/config.local.yaml
-cargo run -p jevalon -- lab offline --lab-dir lab-fixtures-batch --config lab/config.local.yaml
+cargo run -p jevalan -- shadow fixtures --lab-dir lab-fixtures-batch --max 20
+cargo run -p jevalan -- lab check --lab-dir lab-fixtures-batch --config lab/config.local.yaml
+cargo run -p jevalan -- lab offline --lab-dir lab-fixtures-batch --config lab/config.local.yaml
 ```
 
 The importer writes `<lab-dir>/lab.yaml` (targets `kev` and `laya`) the first time, so the bench runs out of the box;
@@ -442,13 +442,13 @@ Use it as a deterministic regression guard, which is what it is; to measure the 
 
 ### Hook decisions view
 
-In `jevalon tui` (live or `--fake`), press `H` to open a live view of the Claude Code hook decisions: verdict counters with p50/p95 latency and the "ask sospechosos" count, a scrolling list of the latest calls, and, for the selected one, its eight probabilities as bars with ticks at 0.55 and 0.85 plus the reason. It tails `shadow.jsonl` locally (polling every 500 ms and re-reading from the start if the file shrinks) and never shows `tool_input`, so it is safe to screenshot. It works without the daemon; `esc` goes back.
+In `jevalan tui` (live or `--fake`), press `H` to open a live view of the Claude Code hook decisions: verdict counters with p50/p95 latency and the "ask sospechosos" count, a scrolling list of the latest calls, and, for the selected one, its eight probabilities as bars with ticks at 0.55 and 0.85 plus the reason. It tails `shadow.jsonl` locally (polling every 500 ms and re-reading from the start if the file shrinks) and never shows `tool_input`, so it is safe to screenshot. It works without the daemon; `esc` goes back.
 
 ### In the demo
 
-`jevalon tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary
+`jevalan tui --demo` needs no Node: it registers `agent.wakeup` and `tool.risk` in a temporary
 directory, with `allow_exec` on, and serves `tool.risk` with a simulated specialist (a hidden
-`jevalon mock-specialist` subcommand that mimics Toolgate with dumb rules over `tool_input`).
+`jevalan mock-specialist` subcommand that mimics Toolgate with dumb rules over `tool_input`).
 Select the `toolgate` chip in the topology (`n` / `N`) and press `x` to make it fail on the spot;
 the capability answers `error`; press `x` again to bring it back. Open the capability card with
 `enter` on its port to see its description, fields and latest responses.
@@ -476,7 +476,7 @@ lab/
 runs/<run-id>/                          # manifest.json, results.jsonl, report.md (git-ignored)
 ```
 
-Without `--config` or `JEVALON_CONFIG`, the lab reads `lab/config.yaml` (flows and capabilities as in
+Without `--config` or `JEVALAN_CONFIG`, the lab reads `lab/config.yaml` (flows and capabilities as in
 `serve`). Its backends carry no API key, which is enough offline; for `record`/`live` copy it, add
 `api_key_env: TYPESAFE_API_KEY` to the `typesafe` backend (and `OPENROUTER_API_KEY` to `openrouter`) and pass `--config`. Use `--lab-dir` for
 another directory.
@@ -484,7 +484,7 @@ another directory.
 To run against OpenRouter, put `OPENROUTER_API_KEY=...` in `.env` (the lab reads it) and run:
 
 ```bash
-cargo run -p jevalon -- lab live --target openrouter --config lab/config.openrouter.yaml
+cargo run -p jevalan -- lab live --target openrouter --config lab/config.openrouter.yaml
 ```
 
 The `openrouter` target in `lab.yaml` is only validated when the active config defines that backend: with
@@ -519,7 +519,7 @@ being protected.
   node of the flow) it is `{ answer, confidence }`, as the typed System One reply for that node
   (`worth: { answer: 0.08, confidence: 0.9 }`). For a specialist (`exec`/`http`) it is the JSON the
   specialist would return, keyed by `provider.id` (`toolgate`).
-- **Cassette** is written by `jevalon lab record`, one file per fixture and target, holding only
+- **Cassette** is written by `jevalan lab record`, one file per fixture and target, holding only
   `{status, body}` per node (never headers, keys or the request). A manual `replay` completes or overrides
   it. A cassette can express what `replay` cannot, such as an HTTP failure; see
   `lab/cassettes/agent.wakeup/backend-down/jev.json` (`{"status": 500, ...}` for node `worth`).
@@ -564,12 +564,12 @@ Partial sums are never reported.
 
 | Command | What it does |
 |---|---|
-| `jevalon lab check` | Validates `lab.yaml` (a target whose backend is not in the daemon config is reported as a note, not an error) and every fixture (schema, `input`, CEL, `replay` keys and a manual node replay `confidence` within [0, 1]). No network. Exit 1 on any problem. |
-| `jevalon lab offline [capability] [--fixture id]` | Runs the fixtures from `replay` or cassette. Exit 1 if an assertion fails, a cassette is unreadable or nothing ran. |
-| `jevalon lab record [capability] [--fixture id] [--target t] [--yes] [--force]` | Runs live and writes cassettes (overwrites that fixture and target; never touches `replay`). |
-| `jevalon lab live [capability] [--fixture id] [--target t] [--repeat n] [--yes]` | Fixtures x targets x repetitions against real backends; writes `runs/<run-id>/` and prints the summary. |
+| `jevalan lab check` | Validates `lab.yaml` (a target whose backend is not in the daemon config is reported as a note, not an error) and every fixture (schema, `input`, CEL, `replay` keys and a manual node replay `confidence` within [0, 1]). No network. Exit 1 on any problem. |
+| `jevalan lab offline [capability] [--fixture id]` | Runs the fixtures from `replay` or cassette. Exit 1 if an assertion fails, a cassette is unreadable or nothing ran. |
+| `jevalan lab record [capability] [--fixture id] [--target t] [--yes] [--force]` | Runs live and writes cassettes (overwrites that fixture and target; never touches `replay`). |
+| `jevalan lab live [capability] [--fixture id] [--target t] [--repeat n] [--yes]` | Fixtures x targets x repetitions against real backends; writes `runs/<run-id>/` and prints the summary. |
 
-The lab reads `JEVALON_CONFIG` from the environment or from `.env`, as `serve` does.
+The lab reads `JEVALAN_CONFIG` from the environment or from `.env`, as `serve` does.
 
 **Exit codes of `record` and `live`.** A broken assertion is data there, not a failure: both exit 0 and
 the report shows what failed. They exit 1 only if they could not start (no `budget`, unknown target,
@@ -635,20 +635,20 @@ tests (`live_report_has_one_row_per_target`).
 Against a running daemon:
 
 ```bash
-cargo run -p jevalon -- tui --url ws://127.0.0.1:8080/events
+cargo run -p jevalan -- tui --url ws://127.0.0.1:8080/events
 ```
 
 With simulated traffic and no daemon:
 
 ```bash
-cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
+cargo run -p jevalan -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 ```
 
 | Flag | Meaning | Default |
 |---|---|---|
 | `--url` | Daemon events WebSocket | `ws://127.0.0.1:8080/events` |
-| `--token` | Daemon token (also `JEVALON_TOKEN`) | none |
-| `--fx` | Effects: `off`, `events`, `full` (also `JEVALON_FX`) | `events` |
+| `--token` | Daemon token (also `JEVALAN_TOKEN`) | none |
+| `--fx` | Effects: `off`, `events`, `full` (also `JEVALAN_FX`) | `events` |
 | `--fake` | Feed the TUI with simulated traces | off |
 | `--fake-rate` | Simulated requests per second | `2.0` |
 | `--fake-seed` | Generator seed; omit for a different run each time | random |
@@ -699,7 +699,7 @@ cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 
 ## Editor visual de flujos
 
-`jevalon edit flows/tool-risk-local.yaml` abre un flujo en un banco de trabajo que edita **el YAML tal
+`jevalan edit flows/tool-risk-local.yaml` abre un flujo en un banco de trabajo que edita **el YAML tal
 cual**: al guardar se reescriben solo los nodos tocados, así que los comentarios, el orden y las
 calibraciones escritas a mano sobreviven. Nada se publica: el borrador no entra en el registro del
 daemon, y el fichero es el que el vigilante recarga cuando se guarda. Un YAML que no parsea se abre en
@@ -711,7 +711,7 @@ Design: [`docs/superpowers/specs/2026-10-10-flow-editor-design.md`](superpowers/
 |---|---|---|
 | `<FICHERO>` | Flujo que se abre | (obligatorio) |
 | `--url` | Daemon whose verdict validates the draft | `daemon.json`, if any |
-| `--token` | Daemon token (also `JEVALON_TOKEN`) | none |
+| `--token` | Daemon token (also `JEVALAN_TOKEN`) | none |
 | `--no-events` | Do not listen to the event bus: only telemetry is lost | off |
 
 ### Editor keys
@@ -736,7 +736,7 @@ with `enter` alone, which is what the band announces; `s` saves and nothing else
 
 While the parser reports an error the save is disabled, the guilty node is named in the bottom band,
 and the band goes red. If the daemon does not answer, validation falls back to the local parser —the
-same `jevalon_flow::parse`— and the band says so. That fallback has one honest limit: without the
+same `jevalan_flow::parse`— and the band says so. That fallback has one honest limit: without the
 daemon nobody knows which backends exist (the `BACKENDS` event never arrives, and the daemon's default
 backend does not travel in it), so **the backends are not checked** and the band says so. Everything
 else —the CEL, the ports, the cycles, the models— is still checked locally.
@@ -748,10 +748,10 @@ consultan, y el vigilante del daemon recarga en caliente cuanto se guarda. Por e
 sobre una copia y comprueba al final que el original no se ha tocado:
 
 ```powershell
-$guion = Join-Path $env:TEMP 'jevalon-editor-guion'
+$guion = Join-Path $env:TEMP 'jevalan-editor-guion'
 New-Item -ItemType Directory -Force $guion | Out-Null
 Copy-Item flows/tool-risk-local.yaml (Join-Path $guion 'tool-risk-local.yaml') -Force
-cargo run -p jevalon -- edit (Join-Path $guion 'tool-risk-local.yaml')
+cargo run -p jevalan -- edit (Join-Path $guion 'tool-risk-local.yaml')
 ```
 
 1. Con `→` se recorre `rm_root`, sus puertos `true` y `false`, `pipe_sh`, y así hasta `risks`; con `tab`
@@ -766,8 +766,8 @@ cargo run -p jevalon -- edit (Join-Path $guion 'tool-risk-local.yaml')
 5. `q` sale. Después, el banco sigue en verde y el flujo que sirve sigue siendo el de `flows/`:
 
 ```powershell
-cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml
-cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab check --lab-dir lab --config lab/config.yaml
+cargo run -p jevalan -- lab offline --lab-dir lab --config lab/config.yaml
 git status --porcelain flows/     # sin salida: intacto
 ```
 
@@ -777,8 +777,8 @@ git status --porcelain flows/     # sin salida: intacto
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-jevalon lab check
-jevalon lab offline
+jevalan lab check
+jevalan lab offline
 ```
 
 All of them must pass cleanly before committing.

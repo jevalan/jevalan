@@ -64,7 +64,7 @@ su propio bucle de eventos, así que no encajan con nuestra arquitectura
 
 **Nada de esto reinventa la rueda**: el lienzo es de `ntcharts`, la animación es
 el bucle estándar de `bubbletea`, y solo escribimos la capa de dominio (nodos,
-aristas, paquetes), que es específica de jevalon.
+aristas, paquetes), que es específica de jevalan.
 
 ## El hueco real: hacen falta eventos de motor
 

@@ -1,0 +1,16 @@
+[package]
+name = "jevalan-lab"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jevalan-daemon = { path = "../jevalan-daemon" }
+jevalan-flow = { path = "../jevalan-flow" }
+jevalan-hub = { path = "../jevalan-hub" }
+# Las reglas fijas del flujo local se comprueban con la misma expresión regular que el flujo declara.
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

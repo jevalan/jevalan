@@ -1,6 +1,6 @@
-# Arquitectura de jevalon
+# Arquitectura de jevalan
 
-Este documento explica, con diagramas, cómo encajan las piezas de jevalon y por qué. Las especificaciones con todo el detalle están en `docs/superpowers/specs/`:
+Este documento explica, con diagramas, cómo encajan las piezas de jevalan y por qué. Las especificaciones con todo el detalle están en `docs/superpowers/specs/`:
 
 - `2026-10-07-system-one-core-design.md` — núcleo System One, flujos y TUI.
 - `2026-10-08-decision-hub-design.md` — hub de decisiones `jev-hub/0.1`.
@@ -8,7 +8,7 @@ Este documento explica, con diagramas, cómo encajan las piezas de jevalon y por
 
 ## 1. Vista general
 
-jevalon es un **hub local de decisiones**. Los agentes (Claude Code, Crush, scripts…) le preguntan; jevalon decide —o hace que decida un especialista— y devuelve una respuesta tipada. Nunca ejecuta el efecto: eso queda en manos de quien pregunta.
+jevalan es un **hub local de decisiones**. Los agentes (Claude Code, Crush, scripts…) le preguntan; jevalan decide —o hace que decida un especialista— y devuelve una respuesta tipada. Nunca ejecuta el efecto: eso queda en manos de quien pregunta.
 
 ```
             ┌───────────── agentes, hooks, scripts ─────────────┐
@@ -17,7 +17,7 @@ jevalon es un **hub local de decisiones**. Los agentes (Claude Code, Crush, scri
    (pregunta System One cruda)    (un flujo concreto)       (por capacidad, jev-hub/0.1)
             │                          │                         │
 ╔═══════════▼══════════════════════════▼═════════════════════════▼══════════════╗
-║                                   JEVALON                                   ║
+║                                   JEVALAN                                   ║
 ║                                                                             ║
 ║   passthrough ──────────────┐    motor de flujos ◄──────── registro de      ║
 ║   (reenvía sin tocar)       │    (rule · noul · choice ·   capacidades      ║
@@ -33,7 +33,7 @@ jevalon es un **hub local de decisiones**. Los agentes (Claude Code, Crush, scri
 ╚═════════════════════════════════════════════════════════════════════════════╝
                                   ▲
                                   │ mismo camino, en proceso, sin HTTP
-                         jevalon lab (offline / record / live)
+                         jevalan lab (offline / record / live)
 ```
 
 Tres principios atraviesan todo:
@@ -44,13 +44,13 @@ Tres principios atraviesan todo:
 
 ## 2. Una capacidad servida por un especialista ajeno: `tool.risk` con Toolgate
 
-Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como **especialista**: jevalon lo lanza como proceso, le pasa la entrada y clasifica su respuesta. El comando sale de la configuración, con `${VAR}` resuelto al cargar la capacidad (entorno o `.env`): `node ${TOOLGATE_CLI} decide`.
+Toolgate es un cortafuegos de herramientas para agentes. En jevalan actúa como **especialista**: jevalan lo lanza como proceso, le pasa la entrada y clasifica su respuesta. El comando sale de la configuración, con `${VAR}` resuelto al cargar la capacidad (entorno o `.env`): `node ${TOOLGATE_CLI} decide`.
 
 ```
  TU AGENTE (Claude Code, Crush, un script…)
    │  POST /v1/hub  { capability: "tool.risk", input: {tool_name: "Bash", command: "git status"} }
    ▼
-╔══════════════════════════ JEVALON (nuestro hub) ═══════════════════════════╗
+╔══════════════════════════ JEVALAN (nuestro hub) ═══════════════════════════╗
 ║  1. envoltura jev-hub/0.1 ok?          4. plazo = min(pedido, 5000 ms)    ║
 ║  2. capacidad "tool.risk" v1 existe?   5. ¿qué proveedor la sirve?        ║
 ║  3. input cumple su JSON Schema?          → capabilities/tool.risk.yaml   ║
@@ -77,7 +77,7 @@ Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como 
       │  stdout: {verdict, reason, source, probabilities}                     │
       └──────────────────────────────────────┬────────────────────────────────┘
                                              ▼
-╔════════════════════════════════ JEVALON ═══════════════════════════════════╗
+╔════════════════════════════════ JEVALAN ═══════════════════════════════════╗
 ║  6. ¿source = no-opinion? → ABSTAIN   ¿source = fail-mode? → ERROR       ║
 ║  7. la decisión cumple su JSON Schema? si no → ERROR invalid_decision    ║
 ║  8. eventos al bus: HUB_REQUEST, BACKEND_*, HUB_RESPONSE ──► TUI en vivo ║
@@ -88,16 +88,16 @@ Toolgate es un cortafuegos de herramientas para agentes. En jevalon actúa como 
              y él decide qué hacer: ejecutar, preguntarte o no hacerlo
 ```
 
-Garantías del lado de jevalon: el proceso nunca pasa por una shell, no hereda el entorno del daemon, se mata con todo su árbol si agota el plazo, su salida se limita a 1 MiB, y `exec` está desactivado salvo `hub.allow_exec: true`. `abstain` y `error` nunca llevan `decision`.
+Garantías del lado de jevalan: el proceso nunca pasa por una shell, no hereda el entorno del daemon, se mata con todo su árbol si agota el plazo, su salida se limita a 1 MiB, y `exec` está desactivado salvo `hub.allow_exec: true`. `abstain` y `error` nunca llevan `decision`.
 
 ## 3. Una capacidad servida por un flujo propio
 
 ### 3.1 `agent.wakeup` (hoy)
 
-Reimplementa Wakegate dentro de jevalon: tres reglas y una sola pregunta a Jev.
+Reimplementa Wakegate dentro de jevalan: tres reglas y una sola pregunta a Jev.
 
 ```
- TU AGENTE ─► JEVALON ─ capacidad agent.wakeup ─ provider: flow "agent-wakeup"
+ TU AGENTE ─► JEVALAN ─ capacidad agent.wakeup ─ provider: flow "agent-wakeup"
                  │
                  ├─ rule  "input.from_user"                         ─ true ─► despierta (user-message)
                  ├─ rule  "!has(input.event) && !has(input.observation)" ─ true ─► despierta (nothing-to-judge)
@@ -117,7 +117,7 @@ El umbral de dormir pasó de 0.2 a 0.3 tras el primer ensayo real del laboratori
 Toolgate es, por dentro, otro «decide»: reglas fijas, preguntas a Jev y umbrales. El flujo propio ya está escrito y es el que sirve `tool.risk` en local: `flows/tool-risk-local.yaml`, con la capacidad apuntándolo por `flow` en `capabilities-local/tool.risk.yaml`.
 
 ```
- TU AGENTE ─► JEVALON ─ capacidad tool.risk ─ provider: flow "tool-risk-local"
+ TU AGENTE ─► JEVALAN ─ capacidad tool.risk ─ provider: flow "tool-risk-local"
                  │
                  ├─ rule  "rm -rf /"                          ─ true ─► deny
                  ├─ rule  "curl … | sh"                       ─ true ─► ask
@@ -151,7 +151,7 @@ Las dos formas son intercambiables para el agente: la capacidad se pide igual y 
  (entrada + aserciones CEL con su `why`)                │
           │                                             │
           ▼                                             ▼
- ┌─────────────────────────── jevalon lab ───────────────────────────┐
+ ┌─────────────────────────── jevalan lab ───────────────────────────┐
  │  offline: respuestas grabadas (replay a mano o cassette), sin red │
  │  record:  llamadas reales que se graban como cassettes            │
  │  live:    llamadas reales, fixtures × targets × repeticiones      │
@@ -169,26 +169,26 @@ Las dos formas son intercambiables para el agente: la capacidad se pide igual y 
 
 ## 6. Claude Code como cliente: el hook `PreToolUse`
 
-Claude Code avisa a jevalon **antes** de cada herramienta. El hook es un subcomando del propio binario, `jevalon hook claude-code`, instalado en la configuración global de Claude Code; pide la capacidad `tool.risk` al daemon y, según el modo, calla o responde.
+Claude Code avisa a jevalan **antes** de cada herramienta. El hook es un subcomando del propio binario, `jevalan hook claude-code`, instalado en la configuración global de Claude Code; pide la capacidad `tool.risk` al daemon y, según el modo, calla o responde.
 
 ```
  CLAUDE CODE (cualquier sesión)
    │  va a usar una herramienta → hook PreToolUse
    │  stdin: {tool_name, tool_input, cwd, session_id, tool_use_id, transcript_path}
    ▼
- jevalon hook claude-code [--mode shadow|enforce]        (proceso corto, sin estado)
+ jevalan hook claude-code [--mode shadow|enforce]        (proceso corto, sin estado)
    │  ¿hay daemon? → fichero de descubrimiento que deja `serve` al arrancar
    │     no hay  ─► sombra: calla y sale 0      activo: responde ASK
    │
    │  POST /v1/hub { capability: "tool.risk", input: {…, transcript_path} }
    ▼
-╔══════════════════ JEVALON (daemon) ══════════════════╗
+╔══════════════════ JEVALAN (daemon) ══════════════════╗
 ║  capacidad tool.risk ─► exec Toolgate ─► Jev          ║──► eventos ──► TUI en vivo
 ║  con transcript_path, Toolgate ve la tarea y hace     ║
 ║  las 7 preguntas + «¿autorizado?» (sin ella, solo 4)  ║
 ╚════════════════════════╤══════════════════════════════╝
                          ▼
- jevalon hook claude-code
+ jevalan hook claude-code
    │  apunta la decisión en el registro sombra (local, secretos con forma conocida tachados)
    │  ──► más adelante: de ahí salen fixtures reales para el laboratorio
    │
@@ -199,6 +199,6 @@ Claude Code avisa a jevalon **antes** de cada herramienta. El hook es un subcoma
                                    error/abstain/plazo → ASK, jamás un allow a ciegas
 ```
 
-La TUI (`jevalon tui`, tecla `H`) lee `shadow.jsonl` en local para mostrar estas decisiones en vivo: el bus de eventos nunca transporta la entrada ni la decisión.
+La TUI (`jevalan tui`, tecla `H`) lee `shadow.jsonl` en local para mostrar estas decisiones en vivo: el bus de eventos nunca transporta la entrada ni la decisión.
 
 El hook solo puede **endurecer** los permisos de Claude Code, nunca relajarlos: en el peor caso pregunta de más.

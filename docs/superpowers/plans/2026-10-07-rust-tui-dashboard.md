@@ -2,13 +2,13 @@
 
 > **Estado real (2026-10-10):** las 13 tareas están hechas y verificadas con la suite del workspace. Las casillas de
 > este documento **nunca se marcaron** durante la ejecución (0 de 83), así que no las uses como estado: la evidencia
-> está en el código — `crates/jevalon-tui/` (store, topología, pantallas, efectos) y sus snapshots — y en sus tests.
+> está en el código — `crates/jevalan-tui/` (store, topología, pantallas, efectos) y sus snapshots — y en sus tests.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `jevalon tui --fake` muestra un dashboard de terminal en Rust con la topología animada (clientes → hooks → motores), métricas en vivo, feed de decisiones y la línea de tiempo de cada traza, alimentado por un generador de trazas ficticias.
+**Goal:** `jevalan tui --fake` muestra un dashboard de terminal en Rust con la topología animada (clientes → hooks → motores), métricas en vivo, feed de decisiones y la línea de tiempo de cada traza, alimentado por un generador de trazas ficticias.
 
-**Architecture:** Workspace Cargo con tres crates: `jevalon-events` (contrato), `jevalon-tui` (librería: lógica pura + widgets + pantallas) y `jevalon` (binario). La TUI sigue el estilo Elm (`Msg` → `update` → `draw`) con pantallas en pila; recibe los eventos por un `mpsc::Receiver<Event>` sin saber quién los produce. Store, topología y generador son puros y reciben `now` como parámetro.
+**Architecture:** Workspace Cargo con tres crates: `jevalan-events` (contrato), `jevalan-tui` (librería: lógica pura + widgets + pantallas) y `jevalan` (binario). La TUI sigue el estilo Elm (`Msg` → `update` → `draw`) con pantallas en pila; recibe los eventos por un `mpsc::Receiver<Event>` sin saber quién los produce. Store, topología y generador son puros y reciben `now` como parámetro.
 
 **Tech Stack:** Rust 1.89 (edition 2024), ratatui 0.30 (crossterm vía `ratatui::crossterm`), rataflow 0.1, tachyonfx 0.25, serde/serde_json, clap 4, insta (snapshots).
 
@@ -57,13 +57,13 @@
 
 **Files:**
 - Create: `Cargo.toml`, `rustfmt.toml`
-- Create: `crates/jevalon-events/Cargo.toml`, `crates/jevalon-events/src/lib.rs`
+- Create: `crates/jevalan-events/Cargo.toml`, `crates/jevalan-events/src/lib.rs`
 - Create: `schema/fixtures/{request_received,hook_start,routed,confidence_score,hook_end,engine_request,engine_response,error,lagged}.json`
 - Modify: `.gitignore` (añadir `/target`)
 
 **Interfaces:**
 - Consumes: `schema/fixtures/decision_made.json` (ya existe).
-- Produces: `jevalon_events::{Event, EventKind, Verdict, SCHEMA_VERSION}` — los campos y variantes exactos están en el código de abajo; todas las tareas siguientes los usan.
+- Produces: `jevalan_events::{Event, EventKind, Verdict, SCHEMA_VERSION}` — los campos y variantes exactos están en el código de abajo; todas las tareas siguientes los usan.
 
 No crees directorios vacíos dentro de `crates/`: el workspace usa `members = ["crates/*"]` y un directorio sin `Cargo.toml` rompe la compilación.
 
@@ -80,7 +80,7 @@ edition = "2024"
 rust-version = "1.89"
 
 [workspace.dependencies]
-jevalon-events = { path = "crates/jevalon-events" }
+jevalan-events = { path = "crates/jevalan-events" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ```
@@ -91,10 +91,10 @@ max_width = 120
 use_small_heuristics = "Max"
 ```
 
-`crates/jevalon-events/Cargo.toml`:
+`crates/jevalan-events/Cargo.toml`:
 ```toml
 [package]
-name = "jevalon-events"
+name = "jevalan-events"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -242,7 +242,7 @@ Un archivo por tipo en `schema/fixtures/`, mismo formato que `decision_made.json
 
 - [ ] **Step 3: Escribir los tests que fallan**
 
-`crates/jevalon-events/src/lib.rs` (de momento, solo el módulo de tests):
+`crates/jevalan-events/src/lib.rs` (de momento, solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
@@ -332,14 +332,14 @@ mod tests {
 
 - [ ] **Step 4: Ejecutar para verlos fallar**
 
-Run: `cargo test -p jevalon-events`
+Run: `cargo test -p jevalan-events`
 Expected: error de compilación (`cannot find type Event`).
 
 - [ ] **Step 5: Implementar el contrato**
 
-Añade **encima** del módulo de tests en `crates/jevalon-events/src/lib.rs`:
+Añade **encima** del módulo de tests en `crates/jevalan-events/src/lib.rs`:
 ```rust
-//! Contrato de eventos de jevalon (envelope v1); su JSON coincide con el del daemon Go.
+//! Contrato de eventos de jevalan (envelope v1); su JSON coincide con el del daemon Go.
 
 use serde::{Deserialize, Serialize};
 
@@ -418,7 +418,7 @@ pub enum EventKind {
 
 - [ ] **Step 6: Ejecutar para verlos pasar**
 
-Run: `cargo test -p jevalon-events`
+Run: `cargo test -p jevalan-events`
 Expected: `5 passed`.
 
 - [ ] **Step 7: Lint y formato**
@@ -429,7 +429,7 @@ Expected: sin salida de error.
 - [ ] **Step 8: Commit**
 
 ```bash
-git add Cargo.toml Cargo.lock rustfmt.toml .gitignore crates/jevalon-events schema/fixtures
+git add Cargo.toml Cargo.lock rustfmt.toml .gitignore crates/jevalan-events schema/fixtures
 git commit -m "Instaurar el espacio de trabajo en Rust y su contrato de eventos" -m "Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```
 
@@ -438,11 +438,11 @@ git commit -m "Instaurar el espacio de trabajo en Rust y su contrato de eventos"
 ## Task 2: Generador de trazas ficticias (parte pura) — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-tui/Cargo.toml`, `crates/jevalon-tui/src/lib.rs`, `crates/jevalon-tui/src/fake.rs`
+- Create: `crates/jevalan-tui/Cargo.toml`, `crates/jevalan-tui/src/lib.rs`, `crates/jevalan-tui/src/fake.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_events::{Event, EventKind, Verdict, SCHEMA_VERSION}`.
-- Produces (en `jevalon_tui::fake`):
+- Consumes: `jevalan_events::{Event, EventKind, Verdict, SCHEMA_VERSION}`.
+- Produces (en `jevalan_tui::fake`):
   - `pub const HOOKS: [&str; 3]`, `pub const ENGINES: [&str; 2]`
   - `pub struct Rng` con `new(seed: u64)`, `next_u64()`, `unit() -> f64`, `range(lo, hi) -> u64`, `chance(p) -> bool`
   - `pub fn engine_for(hook: &str) -> &'static str`
@@ -453,26 +453,26 @@ git commit -m "Instaurar el espacio de trabajo en Rust y su contrato de eventos"
 
 - [ ] **Step 1: Crear la crate**
 
-`crates/jevalon-tui/Cargo.toml`:
+`crates/jevalan-tui/Cargo.toml`:
 ```toml
 [package]
-name = "jevalon-tui"
+name = "jevalan-tui"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalon-events.workspace = true
+jevalan-events.workspace = true
 ```
 
-`crates/jevalon-tui/src/lib.rs`:
+`crates/jevalan-tui/src/lib.rs`:
 ```rust
 pub mod fake;
 ```
 
 - [ ] **Step 2: Escribir los tests que fallan**
 
-`crates/jevalon-tui/src/fake.rs` (de momento, solo el módulo de tests):
+`crates/jevalan-tui/src/fake.rs` (de momento, solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
@@ -591,7 +591,7 @@ mod tests {
 
 - [ ] **Step 3: Ejecutar para verlos fallar**
 
-Run: `cargo test -p jevalon-tui`
+Run: `cargo test -p jevalan-tui`
 Expected: error de compilación (`cannot find function trace`).
 
 - [ ] **Step 4: Implementar**
@@ -600,7 +600,7 @@ Añade **encima** del módulo de tests:
 ```rust
 //! Generador de trazas ficticias: una parte pura y determinista, y otra con hilo.
 
-use jevalon_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
+use jevalan_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
 use std::time::Duration;
 
 pub const HOOKS: [&str; 3] = ["is-malicious", "jev-skill-router", "jev-belay"];
@@ -778,7 +778,7 @@ pub fn trace(rng: &mut Rng, trace_id: &str, client: &str, down: Option<&str>) ->
 
 - [ ] **Step 5: Ejecutar para verlos pasar**
 
-Run: `cargo test -p jevalon-tui`
+Run: `cargo test -p jevalan-tui`
 Expected: `8 passed`.
 
 - [ ] **Step 6: Lint y formato**
@@ -788,7 +788,7 @@ Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings`
 - [ ] **Step 7: Commit**
 
 ```bash
-git add Cargo.lock crates/jevalon-tui
+git add Cargo.lock crates/jevalan-tui
 git commit -m "Dotar a la TUI de un generador de trazas ficticias, determinista y bien educado" -m "Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```
 
@@ -797,12 +797,12 @@ git commit -m "Dotar a la TUI de un generador de trazas ficticias, determinista 
 ## Task 3: Store de trazas y métricas — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/store.rs`
-- Modify: `crates/jevalon-tui/src/lib.rs`
+- Create: `crates/jevalan-tui/src/store.rs`
+- Modify: `crates/jevalan-tui/src/lib.rs`
 
 **Interfaces:**
-- Consumes: `jevalon_events::{Event, EventKind, Verdict}`.
-- Produces (en `jevalon_tui::store`):
+- Consumes: `jevalan_events::{Event, EventKind, Verdict}`.
+- Produces (en `jevalan_tui::store`):
   - `MAX_TRACES = 500`, `MAX_DECISIONS = 200`, `RATE_WINDOW = 60 s`
   - `struct TraceRecord { trace_id, client: Option<String>, events: Vec<(Instant, Event)> }`
   - `struct Decision { trace_id, ts, at: Instant, verdict, client, hook, confidence }`
@@ -813,7 +813,7 @@ git commit -m "Dotar a la TUI de un generador de trazas ficticias, determinista 
 
 - [ ] **Step 1: Registrar el módulo**
 
-`crates/jevalon-tui/src/lib.rs`:
+`crates/jevalan-tui/src/lib.rs`:
 ```rust
 pub mod fake;
 pub mod store;
@@ -821,12 +821,12 @@ pub mod store;
 
 - [ ] **Step 2: Escribir los tests que fallan**
 
-`crates/jevalon-tui/src/store.rs` (solo el módulo de tests):
+`crates/jevalan-tui/src/store.rs` (solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_events::SCHEMA_VERSION;
+    use jevalan_events::SCHEMA_VERSION;
 
     fn ev(trace: &str, seq: u64, kind: EventKind) -> Event {
         Event {
@@ -973,7 +973,7 @@ mod tests {
 
 - [ ] **Step 3: Ejecutar para verlos fallar**
 
-Run: `cargo test -p jevalon-tui store`
+Run: `cargo test -p jevalan-tui store`
 Expected: error de compilación (`cannot find type Store`).
 
 - [ ] **Step 4: Implementar**
@@ -982,7 +982,7 @@ Añade **encima** del módulo de tests:
 ```rust
 //! Estado derivado de los eventos: trazas completas y métricas. Lógica pura.
 
-use jevalon_events::{Event, EventKind, Verdict};
+use jevalan_events::{Event, EventKind, Verdict};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -1232,7 +1232,7 @@ impl Store {
 
 - [ ] **Step 5: Ejecutar para verlos pasar**
 
-Run: `cargo test -p jevalon-tui store`
+Run: `cargo test -p jevalan-tui store`
 Expected: `8 passed`.
 
 - [ ] **Step 6: Lint y formato**
@@ -1242,7 +1242,7 @@ Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings`
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/jevalon-tui
+git add crates/jevalan-tui
 git commit -m "Custodiar trazas y métricas en un almacén de lógica impecable" -m "Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```
 
@@ -1251,13 +1251,13 @@ git commit -m "Custodiar trazas y métricas en un almacén de lógica impecable"
 ## Task 4: Topología — modelo y reducer — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/topology/mod.rs`, `crates/jevalon-tui/src/topology/model.rs`, `crates/jevalon-tui/src/topology/reducer.rs`
-- Modify: `crates/jevalon-tui/src/lib.rs`
+- Create: `crates/jevalan-tui/src/topology/mod.rs`, `crates/jevalan-tui/src/topology/model.rs`, `crates/jevalan-tui/src/topology/reducer.rs`
+- Modify: `crates/jevalan-tui/src/lib.rs`
 - Modify: `docs/superpowers/specs/2026-10-07-rust-tui-dashboard-design.md` (§6.2, ver Step 7)
 
 **Interfaces:**
-- Consumes: `jevalon_events::{Event, EventKind, Verdict}`.
-- Produces (en `jevalon_tui::topology`):
+- Consumes: `jevalan_events::{Event, EventKind, Verdict}`.
+- Produces (en `jevalan_tui::topology`):
   - Constantes `PACKET_TTL` (600 ms), `CLIENT_IDLE` (10 s), `CLIENT_GONE` (30 s), `MAX_VISIBLE_CLIENTS` (5)
   - `enum NodeId { Client(String), Overflow, Hub, Hook(String), Engine(String) }`
   - `enum PacketStatus { Ok, Failed, Denied, Abstain }`, `struct Packet { trace_id, from: NodeId, to: NodeId, started: Instant, status }`
@@ -1268,14 +1268,14 @@ git commit -m "Custodiar trazas y métricas en un almacén de lógica impecable"
 
 - [ ] **Step 1: Registrar el módulo**
 
-`crates/jevalon-tui/src/lib.rs`:
+`crates/jevalan-tui/src/lib.rs`:
 ```rust
 pub mod fake;
 pub mod store;
 pub mod topology;
 ```
 
-`crates/jevalon-tui/src/topology/mod.rs` (el `layout` llega en la Tarea 5):
+`crates/jevalan-tui/src/topology/mod.rs` (el `layout` llega en la Tarea 5):
 ```rust
 //! Topología animada: modelo, reducer y layout. Lógica pura, sin ratatui.
 
@@ -1290,7 +1290,7 @@ pub use model::{
 
 - [ ] **Step 2: Escribir el modelo**
 
-El modelo son tipos y accesores sin lógica de eventos; sus tests están en el reducer. `crates/jevalon-tui/src/topology/model.rs`:
+El modelo son tipos y accesores sin lógica de eventos; sus tests están en el reducer. `crates/jevalan-tui/src/topology/model.rs`:
 ```rust
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
@@ -1435,13 +1435,13 @@ impl Topology {
 
 - [ ] **Step 3: Escribir los tests del reducer que fallan**
 
-`crates/jevalon-tui/src/topology/reducer.rs` (solo el módulo de tests):
+`crates/jevalan-tui/src/topology/reducer.rs` (solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::topology::{CLIENT_IDLE, ClientState, MAX_VISIBLE_CLIENTS, PACKET_TTL};
-    use jevalon_events::SCHEMA_VERSION;
+    use jevalan_events::SCHEMA_VERSION;
     use std::time::Duration;
 
     const HOOKS: [&str; 3] = ["is-malicious", "jev-skill-router", "jev-belay"];
@@ -1638,7 +1638,7 @@ mod tests {
 
 - [ ] **Step 4: Ejecutar para verlos fallar**
 
-Run: `cargo test -p jevalon-tui topology`
+Run: `cargo test -p jevalan-tui topology`
 Expected: error de compilación (`no method named reduce`).
 
 - [ ] **Step 5: Implementar el reducer**
@@ -1646,7 +1646,7 @@ Expected: error de compilación (`no method named reduce`).
 Añade **encima** del módulo de tests:
 ```rust
 use super::model::{CLIENT_GONE, Cue, EngineState, NodeId, Packet, PacketStatus, Topology, progress};
-use jevalon_events::{Event, EventKind, Verdict};
+use jevalan_events::{Event, EventKind, Verdict};
 use std::time::Instant;
 
 impl Topology {
@@ -1728,7 +1728,7 @@ impl Topology {
 
 - [ ] **Step 6: Ejecutar para verlos pasar**
 
-Run: `cargo test -p jevalon-tui topology`
+Run: `cargo test -p jevalan-tui topology`
 Expected: `9 passed`.
 
 - [ ] **Step 7: Alinear la spec con la implementación**
@@ -1748,7 +1748,7 @@ Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings`
 - [ ] **Step 9: Commit**
 
 ```bash
-git add crates/jevalon-tui docs/superpowers/specs/2026-10-07-rust-tui-dashboard-design.md
+git add crates/jevalan-tui docs/superpowers/specs/2026-10-07-rust-tui-dashboard-design.md
 git commit -m "Modelar la topología y su reducer con exquisita pureza" -m "Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```
 
@@ -1757,8 +1757,8 @@ git commit -m "Modelar la topología y su reducer con exquisita pureza" -m "Co-A
 ## Task 5: Topología — layout — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/topology/layout.rs`
-- Modify: `crates/jevalon-tui/src/topology/mod.rs`
+- Create: `crates/jevalan-tui/src/topology/layout.rs`
+- Modify: `crates/jevalan-tui/src/topology/mod.rs`
 
 **Interfaces:**
 - Consumes: `Topology` (`visible_clients()`, `overflow()`, `hooks()`, `engines()`), `NodeId`.
@@ -1766,7 +1766,7 @@ git commit -m "Modelar la topología y su reducer con exquisita pureza" -m "Co-A
 
 - [ ] **Step 1: Registrar el submódulo**
 
-`crates/jevalon-tui/src/topology/mod.rs` queda así:
+`crates/jevalan-tui/src/topology/mod.rs` queda así:
 ```rust
 //! Topología animada: modelo, reducer y layout. Lógica pura, sin ratatui.
 
@@ -1783,12 +1783,12 @@ pub use model::{
 
 - [ ] **Step 2: Escribir los tests que fallan**
 
-`crates/jevalon-tui/src/topology/layout.rs` (solo el módulo de tests):
+`crates/jevalan-tui/src/topology/layout.rs` (solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use jevalan_events::{Event, EventKind, SCHEMA_VERSION};
     use std::time::{Duration, Instant};
 
     fn topo_with_clients(n: usize) -> Topology {
@@ -1885,7 +1885,7 @@ mod tests {
 
 - [ ] **Step 3: Ejecutar para verlos fallar**
 
-Run: `cargo test -p jevalon-tui layout`
+Run: `cargo test -p jevalan-tui layout`
 Expected: error de compilación (`cannot find function layout`).
 
 - [ ] **Step 4: Implementar**
@@ -1963,7 +1963,7 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
 
 - [ ] **Step 5: Ejecutar para verlos pasar**
 
-Run: `cargo test -p jevalon-tui`
+Run: `cargo test -p jevalan-tui`
 Expected: todos en verde (`30 passed` en la crate).
 
 - [ ] **Step 6: Lint y formato**
@@ -1973,7 +1973,7 @@ Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings`
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/jevalon-tui
+git add crates/jevalan-tui
 git commit -m "Disponer los nodos de la topología con orden y compostura" -m "Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
 ```
 
@@ -1984,21 +1984,21 @@ git commit -m "Disponer los nodos de la topología con orden y compostura" -m "C
 Prueba rápida: su resultado es **una decisión escrita en la spec**, no código de producto. Lo único que se queda es `widgets/geometry.rs`, que sirve con rataflow y con el plan B.
 
 **Files:**
-- Create: `crates/jevalon-tui/src/widgets/mod.rs`, `crates/jevalon-tui/src/widgets/geometry.rs`
-- Create (temporal, se borra en el Step 6): `crates/jevalon-tui/examples/rataflow_spike.rs`, `crates/jevalon-tui/tests/rataflow_spike.rs`
-- Modify: `crates/jevalon-tui/Cargo.toml`, `crates/jevalon-tui/src/lib.rs`, spec §11
+- Create: `crates/jevalan-tui/src/widgets/mod.rs`, `crates/jevalan-tui/src/widgets/geometry.rs`
+- Create (temporal, se borra en el Step 6): `crates/jevalan-tui/examples/rataflow_spike.rs`, `crates/jevalan-tui/tests/rataflow_spike.rs`
+- Modify: `crates/jevalan-tui/Cargo.toml`, `crates/jevalan-tui/src/lib.rs`, spec §11
 
 **Interfaces:**
-- Produces: `jevalon_tui::widgets::geometry::point_along(points: &[(f64, f64)], t: f64) -> Option<(f64, f64)>` y la decisión **rataflow** o **plan B** anotada en la spec §11, que manda en la Tarea 9.
+- Produces: `jevalan_tui::widgets::geometry::point_along(points: &[(f64, f64)], t: f64) -> Option<(f64, f64)>` y la decisión **rataflow** o **plan B** anotada en la spec §11, que manda en la Tarea 9.
 
 - [ ] **Step 1: Geometría de paquetes (TDD)**
 
-`crates/jevalon-tui/src/lib.rs` añade `pub mod widgets;`. `crates/jevalon-tui/src/widgets/mod.rs`:
+`crates/jevalan-tui/src/lib.rs` añade `pub mod widgets;`. `crates/jevalan-tui/src/widgets/mod.rs`:
 ```rust
 pub mod geometry;
 ```
 
-Tests primero en `crates/jevalon-tui/src/widgets/geometry.rs`:
+Tests primero en `crates/jevalan-tui/src/widgets/geometry.rs`:
 ```rust
 #[cfg(test)]
 mod tests {
@@ -2021,7 +2021,7 @@ mod tests {
 }
 ```
 
-Run: `cargo test -p jevalon-tui geometry` → FAIL (`cannot find function point_along`). Después, encima de los tests:
+Run: `cargo test -p jevalan-tui geometry` → FAIL (`cannot find function point_along`). Después, encima de los tests:
 ```rust
 //! Geometría pura para dibujar paquetes sobre aristas.
 
@@ -2046,11 +2046,11 @@ pub fn point_along(points: &[(f64, f64)], t: f64) -> Option<(f64, f64)> {
 }
 ```
 
-Run: `cargo test -p jevalon-tui geometry` → `2 passed`.
+Run: `cargo test -p jevalan-tui geometry` → `2 passed`.
 
 - [ ] **Step 2: Añadir rataflow y leer su API**
 
-Añade `rataflow = "0.1"` y `ratatui = "0.30"` a `[dependencies]` de `crates/jevalon-tui/Cargo.toml`. Los ejemplos **no** vienen en el paquete de crates.io: léelos en GitHub (`https://github.com/furkankly/rataflow/tree/main/examples`: `basic.rs`, `custom_nodes.rs`, `custom_edges.rs`, `custom_layout.rs`). Del código fuente de la 0.1.0 ya sabemos esto:
+Añade `rataflow = "0.1"` y `ratatui = "0.30"` a `[dependencies]` de `crates/jevalan-tui/Cargo.toml`. Los ejemplos **no** vienen en el paquete de crates.io: léelos en GitHub (`https://github.com/furkankly/rataflow/tree/main/examples`: `basic.rs`, `custom_nodes.rs`, `custom_edges.rs`, `custom_layout.rs`). Del código fuente de la 0.1.0 ya sabemos esto:
 - `Node::new(id, position, dimensions, content)` y `.with_parent("hub")` (posición relativa al padre).
 - `Edge::new(id, source, target)`; `Flow::with_graph(nodes, edges)?`; `flow.add_node(node)?`; `flow.remove_node(id)`; `flow.set_node_positions(iter)`; `flow.edge_content_mut(id) -> Option<&mut E>`; `flow.nodes_content_mut()`.
 - Vista: `pan(dx, dy)`, `zoom_in()`, `zoom_out()`, `request_fit_view()`, `select_next_node()`, `select_prev_node()`, `selected_nodes()`; entrada: `handle_key_event`, `handle_mouse_event`.
@@ -2059,18 +2059,18 @@ Añade `rataflow = "0.1"` y `ratatui = "0.30"` a `[dependencies]` de `crates/jev
 
 - [ ] **Step 3: Escribir el ejemplo de prueba**
 
-`crates/jevalon-tui/examples/rataflow_spike.rs`, un programa que:
+`crates/jevalan-tui/examples/rataflow_spike.rs`, un programa que:
 1. Crea un nodo `hub` con tres hijos (`is-malicious`, `jev-skill-router`, `jev-belay`) usando `.with_parent("hub")`, dos clientes a la izquierda y `jev`/`laya` debajo.
 2. Define `#[derive(Debug, Default)] struct PacketEdge { packets: Vec<(f64, ratatui::style::Color)> }` cuyo `render` llama a `ctx.render_path(...)` y luego, para cada paquete, usa `point_along` sobre `ctx.path.points` (convertidos a `(f64, f64)`), `ctx.world_to_terminal` e `is_in_bounds`, y escribe `●` con su color en esa celda del `buf`.
 3. Cada 16 ms avanza el progreso de un paquete en una arista cliente→hub con `edge_content_mut`.
 4. `a` añade un cliente (nodo + arista) y `d` quita el último (`remove_node`); flechas = `pan`, `+`/`-` = zoom, `0` = `request_fit_view`, `n` = `select_next_node`, `q` = salir.
 5. Dibuja el `Flow` en el 70 % izquierdo del terminal y un `Paragraph` con el nodo seleccionado en el 30 % derecho.
 
-Ejecútalo: `cargo run -p jevalon-tui --example rataflow_spike`.
+Ejecútalo: `cargo run -p jevalan-tui --example rataflow_spike`.
 
 - [ ] **Step 4: Comprobar con TestBackend**
 
-`crates/jevalon-tui/tests/rataflow_spike.rs`: construye el mismo grafo con un paquete a mitad de una arista, dibújalo en un `TestBackend` de 80×20 dentro de un sub-`Rect` y comprueba que el texto del buffer contiene `●`, `is-malicious` y `laya`. Run: `cargo test -p jevalon-tui --test rataflow_spike`.
+`crates/jevalan-tui/tests/rataflow_spike.rs`: construye el mismo grafo con un paquete a mitad de una arista, dibújalo en un `TestBackend` de 80×20 dentro de un sub-`Rect` y comprueba que el texto del buffer contiene `●`, `is-malicious` y `laya`. Run: `cargo test -p jevalan-tui --test rataflow_spike`.
 
 - [ ] **Step 5: Anotar la decisión en la spec**
 
@@ -2082,7 +2082,7 @@ Borra `examples/rataflow_spike.rs` y `tests/rataflow_spike.rs`. Si la decisión 
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 ```bash
-git add Cargo.lock crates/jevalon-tui docs/superpowers/specs/2026-10-07-rust-tui-dashboard-design.md
+git add Cargo.lock crates/jevalan-tui docs/superpowers/specs/2026-10-07-rust-tui-dashboard-design.md
 git commit -m "Dejar constancia del veredicto sobre rataflow y de la geometría de los paquetes" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
@@ -2091,8 +2091,8 @@ git commit -m "Dejar constancia del veredicto sobre rataflow y de la geometría 
 ## Task 7: Tema, modo de efectos, contrato de pantalla y App — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/theme.rs`, `crates/jevalon-tui/src/fx.rs`, `crates/jevalon-tui/src/screen.rs`, `crates/jevalon-tui/src/app.rs`
-- Modify: `crates/jevalon-tui/src/lib.rs`, `crates/jevalon-tui/Cargo.toml` (si la Tarea 6 quitó `ratatui`, vuelve a ponerlo: `ratatui = "0.30"`)
+- Create: `crates/jevalan-tui/src/theme.rs`, `crates/jevalan-tui/src/fx.rs`, `crates/jevalan-tui/src/screen.rs`, `crates/jevalan-tui/src/app.rs`
+- Modify: `crates/jevalan-tui/src/lib.rs`, `crates/jevalan-tui/Cargo.toml` (si la Tarea 6 quitó `ratatui`, vuelve a ponerlo: `ratatui = "0.30"`)
 
 **Interfaces:**
 - Consumes: `Store`, `Topology`, `Cue`, `PacketStatus`, `fake::{HOOKS, ENGINES}`.
@@ -2105,7 +2105,7 @@ git commit -m "Dejar constancia del veredicto sobre rataflow y de la geometría 
 
 - [ ] **Step 1: Registrar módulos**
 
-`crates/jevalon-tui/src/lib.rs` (mantén `widgets`):
+`crates/jevalan-tui/src/lib.rs` (mantén `widgets`):
 ```rust
 pub mod app;
 pub mod fake;
@@ -2119,12 +2119,12 @@ pub mod widgets;
 
 - [ ] **Step 2: Tema**
 
-`crates/jevalon-tui/src/theme.rs`:
+`crates/jevalan-tui/src/theme.rs`:
 ```rust
 //! Paleta y estilos: la única fuente de colores de la TUI.
 
 use crate::topology::PacketStatus;
-use jevalon_events::Verdict;
+use jevalan_events::Verdict;
 use ratatui::style::{Color, Modifier, Style};
 
 pub const ALLOW: Color = Color::Green;
@@ -2175,7 +2175,7 @@ pub fn error() -> Style {
 
 - [ ] **Step 3: Modo de efectos (TDD)**
 
-Tests primero en `crates/jevalon-tui/src/fx.rs`:
+Tests primero en `crates/jevalan-tui/src/fx.rs`:
 ```rust
 #[cfg(test)]
 mod tests {
@@ -2192,7 +2192,7 @@ mod tests {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui fx` → FAIL. Luego, encima:
+Run: `cargo test -p jevalan-tui fx` → FAIL. Luego, encima:
 ```rust
 //! Modo de efectos visuales.
 
@@ -2244,11 +2244,11 @@ impl FromStr for FxMode {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui fx` → `1 passed`.
+Run: `cargo test -p jevalan-tui fx` → `1 passed`.
 
 - [ ] **Step 4: Contrato de pantalla**
 
-`crates/jevalon-tui/src/screen.rs`:
+`crates/jevalan-tui/src/screen.rs`:
 ```rust
 //! Contrato de pantalla y contexto compartido.
 
@@ -2256,7 +2256,7 @@ use crate::fake;
 use crate::fx::FxMode;
 use crate::store::Store;
 use crate::topology::{Cue, Topology};
-use jevalon_events::Event;
+use jevalan_events::Event;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::layout::Rect;
@@ -2325,13 +2325,13 @@ pub trait Screen {
 
 - [ ] **Step 5: Tests de la App que fallan**
 
-`crates/jevalon-tui/src/app.rs` (solo el módulo de tests):
+`crates/jevalan-tui/src/app.rs` (solo el módulo de tests):
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::topology::Cue;
-    use jevalon_events::{EventKind, SCHEMA_VERSION};
+    use jevalan_events::{EventKind, SCHEMA_VERSION};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyModifiers;
@@ -2487,7 +2487,7 @@ mod tests {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui app` → FAIL (`cannot find type App`).
+Run: `cargo test -p jevalan-tui app` → FAIL (`cannot find type App`).
 
 - [ ] **Step 6: Implementar la App**
 
@@ -2498,7 +2498,7 @@ Encima de los tests:
 use crate::fx::FxMode;
 use crate::screen::{Ctx, KeyHint, Msg, Nav, Screen};
 use crate::theme;
-use jevalon_events::Event;
+use jevalan_events::Event;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::layout::{Alignment, Rect};
@@ -2679,13 +2679,13 @@ fn draw_help(f: &mut Frame, area: Rect, keys: &[KeyHint]) {
     f.render_widget(Paragraph::new(lines).block(Block::bordered().title(" ayuda ").title_style(theme::title())), popup);
 }
 ```
-Run: `cargo test -p jevalon-tui app` → `8 passed`.
+Run: `cargo test -p jevalan-tui app` → `8 passed`.
 
 - [ ] **Step 7: Suite, lint y commit**
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 ```bash
-git add crates/jevalon-tui
+git add crates/jevalan-tui
 git commit -m "Erigir el armazón de la TUI: tema, pantallas y aplicación al estilo Elm" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
@@ -2693,13 +2693,13 @@ git commit -m "Erigir el armazón de la TUI: tema, pantallas y aplicación al es
 
 ## Task 8: Hilo del generador, bucle de terminal, binario y esqueleto del dashboard — Sonnet 5.5
 
-Al terminar esta tarea, `jevalon tui --fake` arranca y enseña la cabecera viva, los tres paneles vacíos y el pie.
+Al terminar esta tarea, `jevalan tui --fake` arranca y enseña la cabecera viva, los tres paneles vacíos y el pie.
 
 **Files:**
-- Modify: `crates/jevalon-tui/src/fake.rs` (imports + `rfc3339`, `spawn`, `emit` + 2 tests)
-- Create: `crates/jevalon-tui/src/run.rs`, `crates/jevalon-tui/src/screens/mod.rs`, `crates/jevalon-tui/src/screens/dashboard.rs`
-- Create: `crates/jevalon/Cargo.toml`, `crates/jevalon/src/main.rs`, `crates/jevalon/tests/cli.rs`
-- Modify: `crates/jevalon-tui/src/lib.rs`, `crates/jevalon-tui/Cargo.toml` (dev-dependency `insta`)
+- Modify: `crates/jevalan-tui/src/fake.rs` (imports + `rfc3339`, `spawn`, `emit` + 2 tests)
+- Create: `crates/jevalan-tui/src/run.rs`, `crates/jevalan-tui/src/screens/mod.rs`, `crates/jevalan-tui/src/screens/dashboard.rs`
+- Create: `crates/jevalan/Cargo.toml`, `crates/jevalan/src/main.rs`, `crates/jevalan/tests/cli.rs`
+- Modify: `crates/jevalan-tui/src/lib.rs`, `crates/jevalan-tui/Cargo.toml` (dev-dependency `insta`)
 
 **Interfaces:**
 - Consumes: todo lo de las Tareas 2–7.
@@ -2707,11 +2707,11 @@ Al terminar esta tarea, `jevalon tui --fake` arranca y enseña la cabecera viva,
   - `fake::rfc3339(SystemTime) -> String`, `fake::spawn(rate: f64, seed: u64) -> Receiver<Event>`.
   - `run::run(rx: Receiver<Event>, fx: FxMode) -> io::Result<()>`.
   - `screens::dashboard::{Dashboard, Focus, header(&Ctx) -> Line, footer(&[KeyHint]) -> Line, areas(Rect) -> [Rect; 5]}`; `Dashboard::new()`, campo público `focus`. Orden de `areas`: cabecera (1), topología (mín. 8), métricas (3), feed (7), pie (1).
-  - Binario `jevalon tui --fake [--fx off|events|full] [--fake-rate N] [--fake-seed N]`; `JEVALON_FX` equivale a `--fx`; sin `--fake` sale con código 2.
+  - Binario `jevalan tui --fake [--fx off|events|full] [--fake-rate N] [--fake-seed N]`; `JEVALAN_FX` equivale a `--fx`; sin `--fake` sale con código 2.
 
 - [ ] **Step 1: Tests del hilo que fallan**
 
-En `crates/jevalon-tui/src/fake.rs`, añade estos dos tests al final del módulo `tests`:
+En `crates/jevalan-tui/src/fake.rs`, añade estos dos tests al final del módulo `tests`:
 ```rust
     #[test]
     fn rfc3339_formats_utc() {
@@ -2732,7 +2732,7 @@ En `crates/jevalon-tui/src/fake.rs`, añade estos dos tests al final del módulo
         }
     }
 ```
-Run: `cargo test -p jevalon-tui fake` → FAIL (`cannot find function rfc3339`).
+Run: `cargo test -p jevalan-tui fake` → FAIL (`cannot find function rfc3339`).
 
 - [ ] **Step 2: Implementar el hilo**
 
@@ -2800,20 +2800,20 @@ fn emit(tx: Sender<Event>, rate: f64, seed: u64) {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui fake` → `10 passed`.
+Run: `cargo test -p jevalan-tui fake` → `10 passed`.
 
 - [ ] **Step 3: Esqueleto del dashboard (TDD)**
 
-`crates/jevalon-tui/Cargo.toml`, añade al final:
+`crates/jevalan-tui/Cargo.toml`, añade al final:
 ```toml
 [dev-dependencies]
 insta = "1"
 ```
-`crates/jevalon-tui/src/screens/mod.rs`:
+`crates/jevalan-tui/src/screens/mod.rs`:
 ```rust
 pub mod dashboard;
 ```
-Añade `pub mod screens;` a `crates/jevalon-tui/src/lib.rs`. Escribe `crates/jevalon-tui/src/screens/dashboard.rs` completo (tests incluidos):
+Añade `pub mod screens;` a `crates/jevalan-tui/src/lib.rs`. Escribe `crates/jevalan-tui/src/screens/dashboard.rs` completo (tests incluidos):
 ```rust
 //! Pantalla principal: topología, métricas y feed de decisiones.
 
@@ -2859,7 +2859,7 @@ impl Default for Dashboard {
 /// Cabecera: fuente, ritmo, modo de efectos y avisos.
 pub fn header(ctx: &Ctx) -> Line<'static> {
     let mut spans = vec![
-        Span::styled("jevalon", theme::title()),
+        Span::styled("jevalan", theme::title()),
         Span::styled(
             format!(" · {} · {:.1} req/s · fx:{}", ctx.source, ctx.store.rate(ctx.now), ctx.fx),
             theme::text(),
@@ -2954,13 +2954,13 @@ mod tests {
     fn header_shows_source_rate_and_warnings() {
         let mut ctx = Ctx::new(FxMode::Full, Instant::now());
         let text = |l: Line| l.spans.iter().map(|s| s.content.to_string()).collect::<String>();
-        assert_eq!(text(header(&ctx)), "jevalon · fake · 0.0 req/s · fx:full");
+        assert_eq!(text(header(&ctx)), "jevalan · fake · 0.0 req/s · fx:full");
         ctx.paused = true;
         ctx.source_closed = true;
         ctx.store.note_dropped();
         assert_eq!(
             text(header(&ctx)),
-            "jevalon · fake · 0.0 req/s · fx:full · PAUSA · fuente: cerrada · descartados: 1"
+            "jevalan · fake · 0.0 req/s · fx:full · PAUSA · fuente: cerrada · descartados: 1"
         );
     }
 
@@ -2982,7 +2982,7 @@ mod tests {
         assert!(small.backend().to_string().contains("terminal demasiado pequeño"));
         let mut big = Terminal::new(TestBackend::new(80, 24)).unwrap();
         big.draw(|f| app.draw(f)).unwrap();
-        assert!(big.backend().to_string().contains("jevalon · fake"));
+        assert!(big.backend().to_string().contains("jevalan · fake"));
     }
 
     #[test]
@@ -2992,11 +2992,11 @@ mod tests {
     }
 }
 ```
-Run: `INSTA_UPDATE=always cargo test -p jevalon-tui dashboard` → `4 passed`. Abre `crates/jevalon-tui/src/screens/snapshots/jevalon_tui__screens__dashboard__tests__skeleton_snapshot.snap` y comprueba que tiene, de arriba abajo: la línea `jevalon · fake · 0.0 req/s · fx:events`, el panel `Topología` (borde de acento), `Métricas`, `Decisiones` y el pie `tab foco topología / feed · ? ayuda · q salir`.
+Run: `INSTA_UPDATE=always cargo test -p jevalan-tui dashboard` → `4 passed`. Abre `crates/jevalan-tui/src/screens/snapshots/jevalan_tui__screens__dashboard__tests__skeleton_snapshot.snap` y comprueba que tiene, de arriba abajo: la línea `jevalan · fake · 0.0 req/s · fx:events`, el panel `Topología` (borde de acento), `Métricas`, `Decisiones` y el pie `tab foco topología / feed · ? ayuda · q salir`.
 
 - [ ] **Step 4: Bucle de terminal**
 
-`crates/jevalon-tui/src/run.rs`:
+`crates/jevalan-tui/src/run.rs`:
 ```rust
 //! Bucle de terminal: lee teclado, ratón y eventos, y pinta solo cuando hace falta.
 
@@ -3004,7 +3004,7 @@ use crate::app::App;
 use crate::fx::FxMode;
 use crate::screen::Msg;
 use crate::screens::dashboard::Dashboard;
-use jevalon_events::Event;
+use jevalan_events::Event;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event as TermEvent};
 use ratatui::crossterm::execute;
@@ -3063,7 +3063,7 @@ fn event_loop(terminal: &mut DefaultTerminal, rx: &Receiver<Event>, fx: FxMode) 
     }
 }
 ```
-`crates/jevalon-tui/src/lib.rs` queda así:
+`crates/jevalan-tui/src/lib.rs` queda así:
 ```rust
 pub mod app;
 pub mod fake;
@@ -3079,49 +3079,49 @@ pub mod widgets;
 
 - [ ] **Step 5: Binario (TDD)**
 
-`crates/jevalon/Cargo.toml`:
+`crates/jevalan/Cargo.toml`:
 ```toml
 [package]
-name = "jevalon"
+name = "jevalan"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalon-tui = { path = "../jevalon-tui" }
+jevalan-tui = { path = "../jevalan-tui" }
 clap = { version = "4", features = ["derive", "env"] }
 ```
-Test primero, `crates/jevalon/tests/cli.rs`:
+Test primero, `crates/jevalan/tests/cli.rs`:
 ```rust
 use std::process::Command;
 
-fn jevalon(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_jevalon")).args(args).env_remove("JEVALON_FX").output().unwrap()
+fn jevalan(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_jevalan")).args(args).env_remove("JEVALAN_FX").output().unwrap()
 }
 
 #[test]
 fn tui_without_a_source_exits_with_2() {
-    let out = jevalon(&["tui"]);
+    let out = jevalan(&["tui"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--fake"));
 }
 
 #[test]
 fn unknown_fx_mode_is_rejected() {
-    let out = jevalon(&["tui", "--fake", "--fx", "loud"]);
+    let out = jevalan(&["tui", "--fake", "--fx", "loud"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("fx desconocido"));
 }
 ```
-Run: `cargo test -p jevalon` → FAIL (no hay `main`). Luego `crates/jevalon/src/main.rs`:
+Run: `cargo test -p jevalan` → FAIL (no hay `main`). Luego `crates/jevalan/src/main.rs`:
 ```rust
 use clap::{Parser, Subcommand};
-use jevalon_tui::fx::FxMode;
+use jevalan_tui::fx::FxMode;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Parser)]
-#[command(name = "jevalon", version, about = "Hub local de decisiones")]
+#[command(name = "jevalan", version, about = "Hub local de decisiones")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -3135,7 +3135,7 @@ enum Cmd {
         #[arg(long)]
         fake: bool,
         /// Efectos visuales: off, events o full.
-        #[arg(long, env = "JEVALON_FX", default_value = "events")]
+        #[arg(long, env = "JEVALAN_FX", default_value = "events")]
         fx: FxMode,
         /// Peticiones ficticias por segundo.
         #[arg(long, default_value_t = 2.0)]
@@ -3154,7 +3154,7 @@ fn main() -> ExitCode {
     }
     let seed =
         fake_seed.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
-    match jevalon_tui::run::run(jevalon_tui::fake::spawn(fake_rate, seed), fx) {
+    match jevalan_tui::run::run(jevalan_tui::fake::spawn(fake_rate, seed), fx) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -3163,11 +3163,11 @@ fn main() -> ExitCode {
     }
 }
 ```
-Run: `cargo test -p jevalon` → `2 passed`.
+Run: `cargo test -p jevalan` → `2 passed`.
 
 - [ ] **Step 6: Probarlo a mano**
 
-Run (en una terminal real, no en el agente si no tiene TTY): `cargo run -p jevalon -- tui --fake --fake-rate 5`
+Run (en una terminal real, no en el agente si no tiene TTY): `cargo run -p jevalan -- tui --fake --fake-rate 5`
 Expected: la cabecera muestra un ritmo distinto de `0.0 req/s` en unos segundos; `tab` cambia el borde resaltado entre Topología y Decisiones; `?` abre la ayuda y `esc` la cierra; `p` muestra `PAUSA`; `q` sale y deja la consola como estaba. Si el agente no tiene terminal interactiva, dilo en el informe en vez de darlo por comprobado.
 
 - [ ] **Step 7: Suite, lint y commit**
@@ -3185,12 +3185,12 @@ git commit -m "Poner en marcha el binario y el esqueleto del dashboard, alimenta
 Lee primero la decisión de la Tarea 6 en la spec §11. Sigue la variante **A (rataflow)** o la **B (plan B)**; la interfaz pública y los tests son los mismos.
 
 **Files:**
-- Create: `crates/jevalon-tui/src/widgets/topology.rs`
-- Modify: `crates/jevalon-tui/src/widgets/mod.rs` (`pub mod topology;`), `crates/jevalon-tui/src/screens/dashboard.rs`
+- Create: `crates/jevalan-tui/src/widgets/topology.rs`
+- Modify: `crates/jevalan-tui/src/widgets/mod.rs` (`pub mod topology;`), `crates/jevalan-tui/src/screens/dashboard.rs`
 
 **Interfaces:**
 - Consumes: `Topology` (todos sus accesores), `layout`, `Placed`, `NodeId`, `progress`, `PACKET_TTL`, `ClientState`, `EngineState`, `geometry::point_along`, `theme`, `FxMode`, `Msg`.
-- Produces (en `jevalon_tui::widgets::topology`):
+- Produces (en `jevalan_tui::widgets::topology`):
   ```rust
   pub struct TopologyView { /* solo estado de vista: Flow de rataflow o desplazamiento/escala, selección y última caja de cada nodo */ }
   impl TopologyView {
@@ -3205,7 +3205,7 @@ Lee primero la decisión de la Tarea 6 en la spec §11. Sigue la variante **A (r
   }
   ```
 - Aspecto (común a A y B):
-  - Etiquetas: cliente = su nombre; `Overflow` = `+N`; hub = `jevalon`; hook = su nombre; motor = `jev ● up` o `laya ✖ down`. Las etiquetas se recortan al ancho de la caja.
+  - Etiquetas: cliente = su nombre; `Overflow` = `+N`; hub = `jevalan`; hook = su nombre; motor = `jev ● up` o `laya ✖ down`. Las etiquetas se recortan al ancho de la caja.
   - Estilos: cliente `Idle` → `theme::dim()`; motor `Down` → `theme::error()`; nodo seleccionado → borde `theme::accent()` en negrita.
   - Aristas: cliente↔hub (una por cliente visible y otra para `Overflow` si `overflow() > 0`), hook→hook siguiente, y una por cada par de `engine_edges()`.
   - Paquete: `●` con `theme::packet(status)` en `point_along(arista, progress)`. Resuelve los extremos con `topo.display(&p.from)` / `topo.display(&p.to)`. Si la arista recorre el sentido contrario, usa `1 - progress`. Si no existe la arista (por ejemplo, el cliente se acaba de ir), **omite el paquete**.
@@ -3213,14 +3213,14 @@ Lee primero la decisión de la Tarea 6 en la spec §11. Sigue la variante **A (r
 
 - [ ] **Step 1: Tests que fallan**
 
-`crates/jevalon-tui/src/widgets/topology.rs`, módulo de tests (adáptalo solo si cambia algún nombre de la interfaz de arriba):
+`crates/jevalan-tui/src/widgets/topology.rs`, módulo de tests (adáptalo solo si cambia algún nombre de la interfaz de arriba):
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fake::{ENGINES, HOOKS};
     use crate::topology::{NodeId, PACKET_TTL, Topology};
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION};
+    use jevalan_events::{Event, EventKind, SCHEMA_VERSION};
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::layout::Rect;
@@ -3258,7 +3258,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         TopologyView::new().render(&topo, now + PACKET_TTL / 2, FxMode::Events, area, &mut buf);
         let out = text(&buf, area);
-        for label in ["crush", "jevalon", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
+        for label in ["crush", "jevalan", "is-malicious", "jev-belay", "jev ● up", "laya ● up", "●"] {
             assert!(out.contains(label), "falta {label:?} en\n{out}");
         }
     }
@@ -3326,7 +3326,7 @@ mod tests {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui widgets::topology` → FAIL.
+Run: `cargo test -p jevalan-tui widgets::topology` → FAIL.
 
 - [ ] **Step 2A: Implementación con rataflow (si la spec §11 dice «rataflow»)**
 
@@ -3394,7 +3394,7 @@ Mismo `TopologyView`, sin rataflow:
 
 - [ ] **Step 3: Pasar los tests**
 
-Run: `INSTA_UPDATE=always cargo test -p jevalon-tui widgets::topology` → `5 passed`. Revisa el `.snap`: tienen que verse tres clientes a la izquierda, el hub con los tres hooks, `jev`/`laya` debajo y al menos un `●`.
+Run: `INSTA_UPDATE=always cargo test -p jevalan-tui widgets::topology` → `5 passed`. Revisa el `.snap`: tienen que verse tres clientes a la izquierda, el hub con los tres hooks, `jev`/`laya` debajo y al menos un `●`.
 
 - [ ] **Step 4: Meterlo en el dashboard**
 
@@ -3402,17 +3402,17 @@ En `screens/dashboard.rs`:
 - `Dashboard` gana `topo_view: TopologyView` y `topo_area: Rect` (se guarda en `draw`).
 - `draw`: dentro del panel «Topología», `self.topo_view.render(&ctx.topo, ctx.now, ctx.fx, inner, f.buffer_mut())`, donde `inner = panel(...).inner(topo)`. Si `ctx.topo.packets()` está vacío y no hay clientes, pinta centrado `esperando consultas…` con `theme::dim()`.
 - `update`: con `focus == Focus::Topology`, reenvía `Msg::Key` a `self.topo_view.handle(msg, self.topo_area)`. Reenvía siempre `Msg::Mouse` cuando el puntero está dentro de `topo_area`.
-- Actualiza el snapshot del esqueleto: `INSTA_UPDATE=always cargo test -p jevalon-tui dashboard` y revisa que ahora aparecen los nodos y el texto `esperando consultas…`.
+- Actualiza el snapshot del esqueleto: `INSTA_UPDATE=always cargo test -p jevalan-tui dashboard` y revisa que ahora aparecen los nodos y el texto `esperando consultas…`.
 
 - [ ] **Step 5: Probarlo a mano**
 
-`cargo run -p jevalon -- tui --fake --fake-rate 5`: los paquetes viajan cliente → hub → hooks → motores y vuelven; los clientes callados se ponen en gris y se van; aparece `+N` cuando hay más de 5; `jev` o `laya` se ponen en rojo cuando caen (hacia el segundo 40–48 o 90–100 de la ejecución). Si no hay TTY, dilo en el informe.
+`cargo run -p jevalan -- tui --fake --fake-rate 5`: los paquetes viajan cliente → hub → hooks → motores y vuelven; los clientes callados se ponen en gris y se van; aparece `+N` cuando hay más de 5; `jev` o `laya` se ponen en rojo cuando caen (hacia el segundo 40–48 o 90–100 de la ejecución). Si no hay TTY, dilo en el informe.
 
 - [ ] **Step 6: Suite, lint y commit**
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 ```bash
-git add Cargo.lock crates/jevalon-tui
+git add Cargo.lock crates/jevalan-tui
 git commit -m "Animar la topología con paquetes que viajan con la debida fidelidad a la telemetría" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
@@ -3421,8 +3421,8 @@ git commit -m "Animar la topología con paquetes que viajan con la debida fideli
 ## Task 10: Barra de métricas, feed y foco del dashboard — Sonnet 5.5
 
 **Files:**
-- Create: `crates/jevalon-tui/src/widgets/metrics.rs`, `crates/jevalon-tui/src/widgets/feed.rs`
-- Modify: `crates/jevalon-tui/src/widgets/mod.rs`, `crates/jevalon-tui/src/screens/dashboard.rs`
+- Create: `crates/jevalan-tui/src/widgets/metrics.rs`, `crates/jevalan-tui/src/widgets/feed.rs`
+- Modify: `crates/jevalan-tui/src/widgets/mod.rs`, `crates/jevalan-tui/src/screens/dashboard.rs`
 
 **Interfaces:**
 - Consumes: `Ctx`, `Store` (`verdicts`, `errors`, `engine`, `client`, `hook`, `decisions`, `sparkline`, `rate`), `NodeId`, `TopologyView::selected()`, `theme`.
@@ -3440,13 +3440,13 @@ Formatos exactos:
   - cliente → `{name} · {requests} peticiones · visto hace {s}s`
   - hook → `{name} · allow {a} · deny {d} · abstain {b}`
   - motor → `{name} · {calls} llamadas · {failures} fallos · media {avg:.0}ms` (`media —` sin datos)
-  - hub → `jevalon · {total} decisiones`
+  - hub → `jevalan · {total} decisiones`
   - overflow → `+{n} clientes más`
 - `row`: `{hh:mm:ss} {verdict:<7} {client:<10} {hook:<16} {confidence:.2}`. `hh:mm:ss` sale de `ts[11..19]` si `ts.len() >= 19`; si no, `--:--:--`. Los campos se recortan a su ancho.
 
 - [ ] **Step 1: Tests que fallan**
 
-`crates/jevalon-tui/src/widgets/metrics.rs`:
+`crates/jevalan-tui/src/widgets/metrics.rs`:
 ```rust
 #[cfg(test)]
 mod tests {
@@ -3454,7 +3454,7 @@ mod tests {
     use crate::fx::FxMode;
     use crate::screen::Ctx;
     use crate::topology::NodeId;
-    use jevalon_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
+    use jevalan_events::{Event, EventKind, SCHEMA_VERSION, Verdict};
     use std::time::{Duration, Instant};
 
     fn ev(trace: &str, seq: u64, kind: EventKind) -> Event {
@@ -3489,17 +3489,17 @@ mod tests {
         assert_eq!(plain(detail(&c, &NodeId::Hook("is-malicious".into()))), "is-malicious · allow 0 · deny 1 · abstain 0");
         assert_eq!(plain(detail(&c, &NodeId::Engine("jev".into()))), "jev · 1 llamadas · 0 fallos · media 120ms");
         assert_eq!(plain(detail(&c, &NodeId::Engine("laya".into()))), "laya · 0 llamadas · 0 fallos · media —");
-        assert_eq!(plain(detail(&c, &NodeId::Hub)), "jevalon · 1 decisiones");
+        assert_eq!(plain(detail(&c, &NodeId::Hub)), "jevalan · 1 decisiones");
     }
 }
 ```
-`crates/jevalon-tui/src/widgets/feed.rs`:
+`crates/jevalan-tui/src/widgets/feed.rs`:
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::Decision;
-    use jevalon_events::Verdict;
+    use jevalan_events::Verdict;
     use std::time::Instant;
 
     fn plain(l: Line) -> String {
@@ -3528,11 +3528,11 @@ mod tests {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui widgets` → FAIL.
+Run: `cargo test -p jevalan-tui widgets` → FAIL.
 
 - [ ] **Step 2: Implementar `metrics` y `feed`**
 
-Escribe `summary`, `detail`, `row` y los dos `render` según las interfaces y formatos de arriba. El `render` del feed usa `ratatui::widgets::List` con `ListState::default().with_selected(Some(selected))` y resalta la fila con `theme::accent()` invertido **solo** si `focused`. Run: `cargo test -p jevalon-tui widgets` → en verde.
+Escribe `summary`, `detail`, `row` y los dos `render` según las interfaces y formatos de arriba. El `render` del feed usa `ratatui::widgets::List` con `ListState::default().with_selected(Some(selected))` y resalta la fila con `theme::accent()` invertido **solo** si `focused`. Run: `cargo test -p jevalan-tui widgets` → en verde.
 
 - [ ] **Step 3: Tests del foco del dashboard que fallan**
 
@@ -3568,19 +3568,19 @@ Añade a los tests de `screens/dashboard.rs`:
         assert_eq!(d.feed_selected, 0);
     }
 ```
-Run: `cargo test -p jevalon-tui dashboard` → FAIL (`no field feed_selected`).
+Run: `cargo test -p jevalan-tui dashboard` → FAIL (`no field feed_selected`).
 
 - [ ] **Step 4: Conectar el dashboard**
 
 En `Dashboard`: campo `pub feed_selected: usize`. En `update`, con foco en el feed: `↑`/`↓` acotados a `ctx.store.decisions().count().saturating_sub(1)`; antes de usarlo, corrige `feed_selected` si las decisiones han rotado. En `draw`: `metrics::render(ctx, self.topo_view.selected(), inner_metrics, buf)`, `feed::render(ctx, self.feed_selected, self.focus == Focus::Feed, inner_feed, buf)`. El pie muestra `KEYS[..1]` + los atajos del panel con foco (topología: `KEYS[1..5]`; feed: `KEYS[5..]`).
 
-Añade un snapshot de dashboard con tráfico: 3 trazas de `fake::trace` (semilla 3) metidas en `ctx.store` y `ctx.topo` con `now` fijo, renderizado a 100×30. Run: `INSTA_UPDATE=always cargo test -p jevalon-tui dashboard` y revisa el `.snap`: métricas con porcentajes y sparkline, y el feed con 3 filas.
+Añade un snapshot de dashboard con tráfico: 3 trazas de `fake::trace` (semilla 3) metidas en `ctx.store` y `ctx.topo` con `now` fijo, renderizado a 100×30. Run: `INSTA_UPDATE=always cargo test -p jevalan-tui dashboard` y revisa el `.snap`: métricas con porcentajes y sparkline, y el feed con 3 filas.
 
 - [ ] **Step 5: Suite, lint y commit**
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 ```bash
-git add crates/jevalon-tui
+git add crates/jevalan-tui
 git commit -m "Ilustrar las métricas y el feed de decisiones con primoroso detalle" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
@@ -3589,9 +3589,9 @@ git commit -m "Ilustrar las métricas y el feed de decisiones con primoroso deta
 ## Task 11: Pantalla de traza — Sonnet 5.5
 
 **Files:**
-- Modify: `crates/jevalon-events/src/lib.rs` (`EventKind::name`)
-- Create: `crates/jevalon-tui/src/screens/trace.rs`
-- Modify: `crates/jevalon-tui/src/screens/mod.rs`, `crates/jevalon-tui/src/screens/dashboard.rs` (`enter` → `Push`)
+- Modify: `crates/jevalan-events/src/lib.rs` (`EventKind::name`)
+- Create: `crates/jevalan-tui/src/screens/trace.rs`
+- Modify: `crates/jevalan-tui/src/screens/mod.rs`, `crates/jevalan-tui/src/screens/dashboard.rs` (`enter` → `Push`)
 
 **Interfaces:**
 - Consumes: `Store::trace`, `TraceRecord`, `theme`, `Screen`.
@@ -3613,7 +3613,7 @@ git commit -m "Ilustrar las métricas y el feed de decisiones con primoroso deta
 
 - [ ] **Step 1: `EventKind::name` (TDD)**
 
-Test en `crates/jevalon-events/src/lib.rs`, dentro de `tests`:
+Test en `crates/jevalan-events/src/lib.rs`, dentro de `tests`:
 ```rust
     #[test]
     fn name_matches_the_json_type() {
@@ -3625,18 +3625,18 @@ Test en `crates/jevalon-events/src/lib.rs`, dentro de `tests`:
         }
     }
 ```
-Implementa `impl EventKind { pub fn name(&self) -> &'static str { match self { ... } } }` con las 10 variantes. Run: `cargo test -p jevalon-events` → `6 passed`.
+Implementa `impl EventKind { pub fn name(&self) -> &'static str { match self { ... } } }` con las 10 variantes. Run: `cargo test -p jevalan-events` → `6 passed`.
 
 - [ ] **Step 2: Tests de la pantalla que fallan**
 
-`crates/jevalon-tui/src/screens/trace.rs`:
+`crates/jevalan-tui/src/screens/trace.rs`:
 ```rust
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fx::FxMode;
     use crate::screen::Ctx;
-    use jevalon_events::{EventKind, Verdict};
+    use jevalan_events::{EventKind, Verdict};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::time::Instant;
@@ -3683,7 +3683,7 @@ mod tests {
     }
 }
 ```
-Run: `cargo test -p jevalon-tui trace` → FAIL.
+Run: `cargo test -p jevalan-tui trace` → FAIL.
 
 - [ ] **Step 3: Implementar**
 
@@ -3695,7 +3695,7 @@ Run: `cargo test -p jevalon-tui trace` → FAIL.
 
 `update`: `↑`/`↓` mueven `scroll`, acotado al número de eventos. Registra `pub mod trace;` en `screens/mod.rs`. En el dashboard, `enter` con foco en el feed devuelve `Some(Nav::Push(Box::new(TraceScreen::new(trace_id))))` para la decisión seleccionada.
 
-Run: `INSTA_UPDATE=always cargo test -p jevalon-tui trace` y revisa el `.snap`.
+Run: `INSTA_UPDATE=always cargo test -p jevalan-tui trace` y revisa el `.snap`.
 
 - [ ] **Step 4: Test de extremo a extremo con la App**
 
@@ -3715,7 +3715,7 @@ En los tests de `screens/dashboard.rs`:
         assert_eq!(app.depth(), 1);
     }
 ```
-Run: `cargo test -p jevalon-tui` → en verde.
+Run: `cargo test -p jevalan-tui` → en verde.
 
 - [ ] **Step 5: Suite, lint y commit**
 
@@ -3730,7 +3730,7 @@ git commit -m "Ofrecer la crónica pormenorizada de cada traza" -m "Co-Authored-
 ## Task 12: Efectos con tachyonfx — Sonnet 5.5
 
 **Files:**
-- Modify: `crates/jevalon-tui/Cargo.toml` (`tachyonfx = "0.25"`), `crates/jevalon-tui/src/fx.rs`, `crates/jevalon-tui/src/screens/dashboard.rs`, `crates/jevalon-tui/src/widgets/topology.rs` (estela en `Full`, si no la hiciste en la Tarea 9)
+- Modify: `crates/jevalan-tui/Cargo.toml` (`tachyonfx = "0.25"`), `crates/jevalan-tui/src/fx.rs`, `crates/jevalan-tui/src/screens/dashboard.rs`, `crates/jevalan-tui/src/widgets/topology.rs` (estela en `Full`, si no la hiciste en la Tarea 9)
 
 **Interfaces:**
 - Consumes: `Cue`, `NodeId`, `FxMode`, `TopologyView::node_area`, `theme`.
@@ -3797,11 +3797,11 @@ En `fx.rs`, dentro de `tests`:
         assert!(!fx.is_running());
     }
 ```
-Run: `cargo test -p jevalon-tui fx` → FAIL.
+Run: `cargo test -p jevalan-tui fx` → FAIL.
 
 - [ ] **Step 2: Implementar `effect_for` y `FxState`**
 
-Según la tabla de arriba. Run: `cargo test -p jevalon-tui fx` → en verde.
+Según la tabla de arriba. Run: `cargo test -p jevalan-tui fx` → en verde.
 
 - [ ] **Step 3: Conectarlo al dashboard**
 
@@ -3814,7 +3814,7 @@ Según la tabla de arriba. Run: `cargo test -p jevalon-tui fx` → en verde.
 
 - [ ] **Step 4: Probarlo a mano**
 
-`cargo run -p jevalon -- tui --fake --fake-rate 5`:
+`cargo run -p jevalan -- tui --fake --fake-rate 5`:
 - `events`: destello rojo en `is-malicious` con cada deny; fundido al entrar un cliente; disolución al irse; parpadeo del motor caído; transición de entrada al arrancar.
 - `f` cambia a `full`: fondo con un vaivén suave y estela en los paquetes.
 - `f` otra vez, a `off`: nada de efectos, solo paquetes. Y sin tráfico, la CPU en reposo (en `off`/`events`).
@@ -3825,7 +3825,7 @@ Si no hay TTY, dilo en el informe.
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 ```bash
-git add Cargo.lock crates/jevalon-tui
+git add Cargo.lock crates/jevalan-tui
 git commit -m "Engalanar el dashboard con efectos que solo brillan cuando algo acontece" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
 ```
 
@@ -3839,7 +3839,7 @@ git commit -m "Engalanar el dashboard con efectos que solo brillan cuando algo a
 - [ ] **Step 1: Documentar el arranque en Rust**
 
 Añade a `docs/local-development.md` una sección `## Rust TUI (preview)` con:
-- `cargo run -p jevalon -- tui --fake` y los flags `--fx off|events|full`, `--fake-rate N`, `--fake-seed N`, más la variable `JEVALON_FX`.
+- `cargo run -p jevalan -- tui --fake` y los flags `--fx off|events|full`, `--fake-rate N`, `--fake-seed N`, más la variable `JEVALAN_FX`.
 - Las teclas globales (`q`, `?`, `f`, `p`, `esc`) y las del dashboard.
 - La nota de Windows sobre el `link.exe` de Git Bash, con el comando del PATH recortado.
 - Comprobaciones: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
@@ -3848,12 +3848,12 @@ Añade a `docs/local-development.md` una sección `## Rust TUI (preview)` con:
 
 Run: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` → todo en verde. Copia en el informe el resumen `test result` de cada crate.
 
-Run: `cargo tree -p jevalon-tui -e normal --depth 1` y comprueba que solo aparecen `jevalon-events`, `ratatui`, `rataflow` (si se eligió) y `tachyonfx`.
+Run: `cargo tree -p jevalan-tui -e normal --depth 1` y comprueba que solo aparecen `jevalan-events`, `ratatui`, `rataflow` (si se eligió) y `tachyonfx`.
 
-Run: `grep -rnE "ratatui|rataflow|tachyonfx|Instant::now" crates/jevalon-tui/src/topology crates/jevalon-tui/src/store.rs crates/jevalon-tui/src/widgets/geometry.rs`
+Run: `grep -rnE "ratatui|rataflow|tachyonfx|Instant::now" crates/jevalan-tui/src/topology crates/jevalan-tui/src/store.rs crates/jevalan-tui/src/widgets/geometry.rs`
 Expected: sin resultados. En `fake.rs` solo pueden aparecer en `spawn`/`emit`.
 
-Comprobación manual (si hay TTY), `cargo run -p jevalon -- tui --fake`:
+Comprobación manual (si hay TTY), `cargo run -p jevalan -- tui --fake`:
 1. Los paquetes recorren cliente → hub → hooks → motor → vuelta, y los deny, los fallos y la entrada y salida de clientes se ven.
 2. Al cerrar la fuente, el grafo se queda quieto. Para probarlo, cambia temporalmente `--fake-rate` a 0.1 y espera: entre petición y petición no hay movimiento, salvo con `fx=full`.
 3. Con `fx=events` y sin paquetes, la CPU del proceso queda cerca de 0 %.

@@ -1,7 +1,7 @@
-# jevalon
+# jevalan
 
 A local decision hub. Agents (Claude Code, Crush, scripts…) ask it whether to do
-something; jevalon decides — or has a specialist decide — and returns a typed answer.
+something; jevalan decides — or has a specialist decide — and returns a typed answer.
 **It never performs the effect**: that stays with whoever asked.
 
 The full design, with diagrams, is in [`docs/architecture.md`](docs/architecture.md).
@@ -28,11 +28,11 @@ documents the traps that cost real time.
 A deterministic fake feed — no daemon, no capabilities involved, so it works today:
 
 ```bash
-cargo run -p jevalon -- tui --fake
+cargo run -p jevalan -- tui --fake
 ```
 
 The richer demo — embedded daemon, three mock backends, simulated traffic — is
-`cargo run -p jevalon -- tui --demo`. It is **currently degraded**: the demo's capability
+`cargo run -p jevalan -- tui --demo`. It is **currently degraded**: the demo's capability
 manifests are still v1 and the loader now requires v2, so it starts with nothing to serve.
 See [`AGENTS.md`](AGENTS.md) §8.
 
@@ -41,7 +41,7 @@ it starts answering `500`, the chip goes `down` after three failed responses, an
 take their `error` port. Press `x` again to bring it back. Everything dies when the TUI
 exits.
 
-Plain `cargo run -p jevalon -- tui` (no `--demo`) instead attaches to a daemon if one
+Plain `cargo run -p jevalan -- tui` (no `--demo`) instead attaches to a daemon if one
 answers, or starts one against real backends — and sends no traffic of its own.
 
 More detail, including the `--fake` generator and the sandbox caveats:
@@ -51,23 +51,23 @@ More detail, including the `--fake` generator and the sandbox caveats:
 
 | Command | What it is |
 |---|---|
-| `jevalon tui [--demo\|--fake]` | Terminal dashboard: topology, metrics, decision feed, trace view |
-| `jevalon edit <FICHERO> [--url] [--token] [--no-events]` | Flow editor: opens a `flows/*.yaml` as a draft and never publishes it |
-| `jevalon serve [--config]` | The daemon: System One proxy, decision flows, event bus |
-| `jevalon hook claude-code [--mode shadow\|enforce]` | Claude Code `PreToolUse` hook; asks for `tool.risk` |
-| `jevalon lab {check,offline,record,live}` | Fixture lab: regression offline, measurement live |
-| `jevalon shadow {report,fixtures}` | Reports over `shadow.jsonl`, and fixtures mined from it |
+| `jevalan tui [--demo\|--fake]` | Terminal dashboard: topology, metrics, decision feed, trace view |
+| `jevalan edit <FICHERO> [--url] [--token] [--no-events]` | Flow editor: opens a `flows/*.yaml` as a draft and never publishes it |
+| `jevalan serve [--config]` | The daemon: System One proxy, decision flows, event bus |
+| `jevalan hook claude-code [--mode shadow\|enforce]` | Claude Code `PreToolUse` hook; asks for `tool.risk` |
+| `jevalan lab {check,offline,record,live}` | Fixture lab: regression offline, measurement live |
+| `jevalan shadow {report,fixtures}` | Reports over `shadow.jsonl`, and fixtures mined from it |
 
 ## The flow editor
 
 ```powershell
-cargo run -p jevalon -- edit flows/tool-risk-local.yaml
+cargo run -p jevalan -- edit flows/tool-risk-local.yaml
 ```
 
 It opens the flow as a **draft**: nothing is published, the daemon's registry is untouched, and
 saving writes the YAML **by patches**, so comments, order and line endings survive. The draft is
 validated against the daemon when one answers, and against the same local parser
-(`jevalon_flow::parse`) when none does — in that second case the band says the backends could not be
+(`jevalan_flow::parse`) when none does — in that second case the band says the backends could not be
 checked, and everything else (the CEL, the ports, the cycles, the models) still is. A draft that
 does not validate is **never written to disk**, not even with `g` (save aside).
 
@@ -84,14 +84,14 @@ The full key table, and a manual script that works on a **copy**, are in
 
 ```
 crates/
-  jevalon/          binary: tui, edit, serve, hook, lab, shadow
-  jevalon-hub/      capabilities, providers, decision hub (pure)
-  jevalon-daemon/   HTTP daemon, backends, event bus
-  jevalon-flow/     decision flows: rule, noul, choice, score, batch
-  jevalon-events/   event types
-  jevalon-tui/      terminal dashboard
-  jevalon-lab/      the lab
-  jevalon-edit/     flow editor workbench
+  jevalan/          binary: tui, edit, serve, hook, lab, shadow
+  jevalan-hub/      capabilities, providers, decision hub (pure)
+  jevalan-daemon/   HTTP daemon, backends, event bus
+  jevalan-flow/     decision flows: rule, noul, choice, score, batch
+  jevalan-events/   event types
+  jevalan-tui/      terminal dashboard
+  jevalan-lab/      the lab
+  jevalan-edit/     flow editor workbench
 flows/              decision flows as YAML
 capabilities/       capability definitions
 lab/                fixtures and lab.yaml
@@ -119,4 +119,4 @@ it worked.
 
 Its one web frontend was a 19-line event log (`web/src/main.ts`) served by the Go daemon
 at `GET /`. It had no dashboard, no topology and no flow graph — those exist only in the
-TUI. The Rust workspace serves **no** web UI at all: use `jevalon tui`.
+TUI. The Rust workspace serves **no** web UI at all: use `jevalan tui`.

@@ -6,18 +6,18 @@
 
 **Architecture:** Los tres campos nuevos son datos del manifiesto; el digest es una función pura sobre la capacidad **ya resuelta** (esquemas incluidos) y sin el bloque `provider`; y lo único que se publica sigue siendo `summary()`, que nunca lleva comando, entorno ni URL. El binding se queda donde está: en el `exec`/`http` local.
 
-**Tech Stack:** Rust (edición del workspace), `serde`/`serde_yaml`/`serde_json`, `jsonschema`, y `sha2` como **única dependencia nueva**. Los tests de integración viven en `crates/jevalon-daemon/tests/capabilities.rs` y reutilizan sus helpers (`start`, `start_with`, `Daemon::listing`, `copy_schemas`).
+**Tech Stack:** Rust (edición del workspace), `serde`/`serde_yaml`/`serde_json`, `jsonschema`, y `sha2` como **única dependencia nueva**. Los tests de integración viven en `crates/jevalan-daemon/tests/capabilities.rs` y reutilizan sus helpers (`start`, `start_with`, `Daemon::listing`, `copy_schemas`).
 
 **Spec:** `docs/superpowers/specs/2026-10-10-hub-product-and-standard-design.md`
 
 ## Global Constraints
 
-- Repo `E:/workspace/personal/jevalon`. Fuera de él no se toca nada.
-- **Una sola dependencia nueva:** `sha2 = "0.10"` en `[workspace.dependencies]` y `sha2.workspace = true` en `crates/jevalon-hub`. Cualquier otra es una desviación que hay que justificar.
+- Repo `E:/workspace/personal/jevalan`. Fuera de él no se toca nada.
+- **Una sola dependencia nueva:** `sha2 = "0.10"` en `[workspace.dependencies]` y `sha2.workspace = true` en `crates/jevalan-hub`. Cualquier otra es una desviación que hay que justificar.
 - `#[serde(deny_unknown_fields)]` se mantiene: cada campo nuevo se declara o el manifiesto se rechaza. Eso es lo que convierte esto en un bump de versión.
 - Comentarios y textos en castellano sin acentos, como el resto del repo (mira `capability.rs` antes de escribir).
 - Cierre de cada tarea, en este orden: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace`.
-- **Aviso de trabajo en vuelo:** `crates/jevalon-daemon/tests/common/mod.rs` y `Cargo.lock` tienen cambios sin commitear (editor de flujos). Reconcilia antes de tocar `mod.rs`, y no lo revientes: si un fixture hay que migrar, hazlo en la tarea que lo provoque, no por barrido.
+- **Aviso de trabajo en vuelo:** `crates/jevalan-daemon/tests/common/mod.rs` y `Cargo.lock` tienen cambios sin commitear (editor de flujos). Reconcilia antes de tocar `mod.rs`, y no lo revientes: si un fixture hay que migrar, hazlo en la tarea que lo provoque, no por barrido.
 - Los pasos de commit se ejecutan **cuando el humano autorice commits en este repo**. Pídelo al empezar.
 
 ## Review Focus
@@ -36,12 +36,12 @@ Cinco condiciones que la spec implica y que ningún test de tarea ejercita por s
 
 | Fichero | Responsabilidad |
 | --- | --- |
-| `crates/jevalon-hub/src/capability.rs` | Manifiesto v2 (campos, validación), `Capability` con los campos nuevos, `dimension` del digest |
-| `crates/jevalon-hub/Cargo.toml` | `sha2` |
+| `crates/jevalan-hub/src/capability.rs` | Manifiesto v2 (campos, validación), `Capability` con los campos nuevos, `dimension` del digest |
+| `crates/jevalan-hub/Cargo.toml` | `sha2` |
 | `Cargo.toml` (workspace) | `sha2` en `[workspace.dependencies]` |
-| `crates/jevalon-hub/src/lib.rs` | Reexporta lo que necesite el daemon (si hace falta) |
-| `crates/jevalon-daemon/tests/capabilities.rs` | Tests de integración: rechazo de v1, carga de v2, publicación sin binding |
-| `crates/jevalon-hub/tests/profile.rs` | Comprueba que el perfil existe y nombra las cinco capas |
+| `crates/jevalan-hub/src/lib.rs` | Reexporta lo que necesite el daemon (si hace falta) |
+| `crates/jevalan-daemon/tests/capabilities.rs` | Tests de integración: rechazo de v1, carga de v2, publicación sin binding |
+| `crates/jevalan-hub/tests/profile.rs` | Comprueba que el perfil existe y nombra las cinco capas |
 | `capabilities/tool.risk.yaml`, `capabilities/agent.wakeup.yaml` | Manifiestos migrados a v2 |
 | `docs/hub-profile.md` | Perfil de una página |
 | `docs/superpowers/specs/2026-10-10-hub-product-and-standard-design.md` | Se precisa que el digest cubre la capacidad resuelta |
@@ -51,9 +51,9 @@ Cinco condiciones que la spec implica y que ningún test de tarea ejercita por s
 ### Task 1: Manifiesto v2 con rechazo explícito del v1
 
 **Files:**
-- Modify: `crates/jevalon-hub/src/capability.rs` (structs `CapabilityDef`, `Capability`, `CapError`, `parse_capability_with`)
-- Modify: `crates/jevalon-daemon/tests/capabilities.rs` (tests nuevos)
-- Test: `crates/jevalon-daemon/tests/capabilities.rs`
+- Modify: `crates/jevalan-hub/src/capability.rs` (structs `CapabilityDef`, `Capability`, `CapError`, `parse_capability_with`)
+- Modify: `crates/jevalan-daemon/tests/capabilities.rs` (tests nuevos)
+- Test: `crates/jevalan-daemon/tests/capabilities.rs`
 
 **Interfaces:**
 - Consumes: nada nuevo.
@@ -65,7 +65,7 @@ Cinco condiciones que la spec implica y que ningún test de tarea ejercita por s
 
 - [ ] **Step 1: Write the failing test**
 
-Añadir al final de `crates/jevalon-daemon/tests/capabilities.rs` (los helpers `start`, `listing`, `repo_yaml` ya existen arriba):
+Añadir al final de `crates/jevalan-daemon/tests/capabilities.rs` (los helpers `start`, `listing`, `repo_yaml` ya existen arriba):
 
 ```rust
 /// El minimo que hoy es valido: sirve de base para romperlo campo a campo.
@@ -126,7 +126,7 @@ async fn a_v2_manifest_loads() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-daemon --test capabilities v1_manifest`
+Run: `cargo test -p jevalan-daemon --test capabilities v1_manifest`
 Expected: FAIL — el test de v1 pasa en falso (un v1 hoy no es inválido por `manifest_version`, sino porque no existe el campo: el motivo actual dirá otra cosa) y los tres de v2 fallan porque el campo no existe. Anota **qué** dice cada motivo antes de tocar el código: es el punto de partida del criterio 2.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -216,13 +216,13 @@ En `Capability`, añadir los tres campos y poblarlos en el `Ok(Capability { .. }
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-daemon --test capabilities`
+Run: `cargo test -p jevalan-daemon --test capabilities`
 Expected: PASS los cuatro tests nuevos. El resto puede fallar: los fixtures de los tests son v1 y ahora se rechazan — se arreglan en la Task 4. **No** relajes la validación para que pasen.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/jevalon-hub/src/capability.rs crates/jevalon-daemon/tests/capabilities.rs
+git add crates/jevalan-hub/src/capability.rs crates/jevalan-daemon/tests/capabilities.rs
 git commit -m "subir el manifiesto de capacidad a v2 y rechazar el v1 por su nombre"
 ```
 
@@ -231,9 +231,9 @@ git commit -m "subir el manifiesto de capacidad a v2 y rechazar el v1 por su nom
 ### Task 2: Digest canonico sobre la capacidad resuelta
 
 **Files:**
-- Modify: `Cargo.toml` (workspace) y `crates/jevalon-hub/Cargo.toml`
-- Modify: `crates/jevalon-hub/src/capability.rs` (`Capability::digest`)
-- Test: `crates/jevalon-hub/` (test unitario en el propio modulo, junto a los que ya existan)
+- Modify: `Cargo.toml` (workspace) y `crates/jevalan-hub/Cargo.toml`
+- Modify: `crates/jevalan-hub/src/capability.rs` (`Capability::digest`)
+- Test: `crates/jevalan-hub/` (test unitario en el propio modulo, junto a los que ya existan)
 
 **Interfaces:**
 - Consumes: `Capability` (Task 1) con sus esquemas **ya resueltos**.
@@ -266,7 +266,7 @@ En `capability.rs`, un test unitario con los esquemas en linea (sin `$file`, par
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-hub digest`
+Run: `cargo test -p jevalan-hub digest`
 Expected: FAIL — `no method named digest`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -277,7 +277,7 @@ Workspace `Cargo.toml`:
 sha2 = "0.10"
 ```
 
-`crates/jevalon-hub/Cargo.toml`:
+`crates/jevalan-hub/Cargo.toml`:
 
 ```toml
 sha2.workspace = true
@@ -329,13 +329,13 @@ impl Capability {
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-hub`
+Run: `cargo test -p jevalan-hub`
 Expected: PASS, incluidos los dos casos de estabilidad (binding aparte, contenido dentro).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add Cargo.toml crates/jevalon-hub/Cargo.toml crates/jevalon-hub/src/capability.rs
+git add Cargo.toml crates/jevalan-hub/Cargo.toml crates/jevalan-hub/src/capability.rs
 git commit -m "identificar una capacidad por su contrato y no por su binding"
 ```
 
@@ -344,8 +344,8 @@ git commit -m "identificar una capacidad por su contrato y no por su binding"
 ### Task 3: Lo publicado lleva necesidades y digest, y sigue sin llevar binding
 
 **Files:**
-- Modify: `crates/jevalon-hub/src/capability.rs` (`Capability::summary`)
-- Test: `crates/jevalon-daemon/tests/capabilities.rs`
+- Modify: `crates/jevalan-hub/src/capability.rs` (`Capability::summary`)
+- Test: `crates/jevalan-daemon/tests/capabilities.rs`
 
 **Interfaces:**
 - Consumes: `Capability::{namespace, publisher, requires, digest}` (Tasks 1 y 2).
@@ -374,7 +374,7 @@ async fn lo_publicado_lleva_necesidades_y_digest_y_jamas_el_binding() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-daemon --test capabilities publicado`
+Run: `cargo test -p jevalan-daemon --test capabilities publicado`
 Expected: FAIL — `namespace`, `requires` y `digest` no estan en `summary()`.
 
 - [ ] **Step 3: Write minimal implementation**
@@ -400,13 +400,13 @@ En `summary()`:
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-daemon --test capabilities`
+Run: `cargo test -p jevalan-daemon --test capabilities`
 Expected: PASS el test nuevo. Si el test de `hub.rs` que ya comprobaba "nada de comando, entorno ni URL" sigue en verde, es que la frontera aguanta con los campos nuevos.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/jevalon-hub/src/capability.rs crates/jevalon-daemon/tests/capabilities.rs
+git add crates/jevalan-hub/src/capability.rs crates/jevalan-daemon/tests/capabilities.rs
 git commit -m "publicar de una capacidad lo que necesita, no como se la invoca"
 ```
 
@@ -416,7 +416,7 @@ git commit -m "publicar de una capacidad lo que necesita, no como se la invoca"
 
 **Files:**
 - Modify: `capabilities/tool.risk.yaml`, `capabilities/agent.wakeup.yaml`
-- Modify: los fixtures inline que la suite señale (`crates/jevalon-daemon/tests/capabilities.rs`, y `tests/common/mod.rs` **solo si hace falta**)
+- Modify: los fixtures inline que la suite señale (`crates/jevalan-daemon/tests/capabilities.rs`, y `tests/common/mod.rs` **solo si hace falta**)
 
 **Interfaces:**
 - Consumes: la validacion v2 (Task 1).
@@ -439,7 +439,7 @@ fn los_manifiestos_del_repo_declaran_v2_y_namespace() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-daemon --test capabilities los_manifiestos`
+Run: `cargo test -p jevalan-daemon --test capabilities los_manifiestos`
 Expected: FAIL — ninguno declara v2.
 
 - [ ] **Step 3: Migrar**
@@ -472,7 +472,7 @@ Expected: todo en verde, incluidos `capability_files_load_and_replay_on_connect`
 - [ ] **Step 5: Commit**
 
 ```bash
-git add capabilities crates/jevalon-daemon/tests
+git add capabilities crates/jevalan-daemon/tests
 git commit -m "migrar los manifiestos del repo a v2 con su namespace y sus necesidades"
 ```
 
@@ -482,7 +482,7 @@ git commit -m "migrar los manifiestos del repo a v2 con su namespace y sus neces
 
 **Files:**
 - Create: `docs/hub-profile.md`
-- Create: `crates/jevalon-hub/tests/profile.rs`
+- Create: `crates/jevalan-hub/tests/profile.rs`
 
 **Interfaces:**
 - Consumes: nada.
@@ -491,7 +491,7 @@ git commit -m "migrar los manifiestos del repo a v2 con su namespace y sus neces
 - [ ] **Step 1: Write the failing test**
 
 ```rust
-// crates/jevalon-hub/tests/profile.rs
+// crates/jevalan-hub/tests/profile.rs
 use std::path::PathBuf;
 
 fn profile() -> String {
@@ -515,7 +515,7 @@ fn el_perfil_nombra_una_estandar_por_capa_y_cabe_en_una_pagina() {
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cargo test -p jevalon-hub --test profile`
+Run: `cargo test -p jevalan-hub --test profile`
 Expected: FAIL — no existe `docs/hub-profile.md`.
 
 - [ ] **Step 3: Write the profile**
@@ -524,13 +524,13 @@ Una pagina, cinco filas: **Transporte** → MCP hacia el host; **Clasificador** 
 
 - [ ] **Step 4: Run test to verify it passes**
 
-Run: `cargo test -p jevalon-hub --test profile && cargo test --workspace`
+Run: `cargo test -p jevalan-hub --test profile && cargo test --workspace`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docs/hub-profile.md crates/jevalon-hub/tests/profile.rs
+git add docs/hub-profile.md crates/jevalan-hub/tests/profile.rs
 git commit -m "publicar el perfil de una pagina y no dejar que pierda una capa"
 ```
 

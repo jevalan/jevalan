@@ -1,6 +1,6 @@
 # Build artifacts
-/jevalon
-/jevalon.exe
+/jevalan
+/jevalan.exe
 bin/
 *.test
 *.out

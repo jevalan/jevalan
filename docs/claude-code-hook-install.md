@@ -6,23 +6,23 @@ Cómo está montado el hook `PreToolUse` en modo sombra y cómo actualizarlo. El
 
 | Pieza | Dónde |
 |---|---|
-| Binario estable (lo usan hook y daemon) | `%LOCALAPPDATA%\jevalon\bin\jevalon.exe` |
-| Hook global | `~/.claude/settings.json` → `PreToolUse`, matcher `*`, `jevalon.exe hook claude-code --mode shadow` |
-| Daemon | tarea programada `jevalon-daemon` (al iniciar sesión), cwd = repo, `serve --config lab/config.openrouter.yaml` |
-| Salida del daemon | `%LOCALAPPDATA%\jevalon\serve.log` |
-| Descubrimiento (addr + token) | `%LOCALAPPDATA%\jevalon\daemon.json` |
-| Registro sombra | `%LOCALAPPDATA%\jevalon\shadow.jsonl` |
+| Binario estable (lo usan hook y daemon) | `%LOCALAPPDATA%\jevalan\bin\jevalan.exe` |
+| Hook global | `~/.claude/settings.json` → `PreToolUse`, matcher `*`, `jevalan.exe hook claude-code --mode shadow` |
+| Daemon | tarea programada `jevalan-daemon` (al iniciar sesión), cwd = repo, `serve --config lab/config.openrouter.yaml` |
+| Salida del daemon | `%LOCALAPPDATA%\jevalan\serve.log` |
+| Descubrimiento (addr + token) | `%LOCALAPPDATA%\jevalan\daemon.json` |
+| Registro sombra | `%LOCALAPPDATA%\jevalan\shadow.jsonl` |
 
 El hook apunta a una **copia** del binario, nunca a `target/`: un `cargo clean` o una compilación a medias no deben romper todas las sesiones de Claude Code.
 
-La TUI toma el token de `daemon.json` cuando no se le pasa `--token`, ni hay `JEVALON_TOKEN` ni `.env`, así que `jevalon tui` funciona desde cualquier carpeta.
+La TUI toma el token de `daemon.json` cuando no se le pasa `--token`, ni hay `JEVALAN_TOKEN` ni `.env`, así que `jevalan tui` funciona desde cualquier carpeta.
 
-## Invocar `jevalon` desde cualquier terminal
+## Invocar `jevalan` desde cualquier terminal
 
-El directorio del binario estable no está en el `PATH` por defecto. Para poder escribir `jevalon` a secas, añádelo al `PATH` **de usuario** (no hace falta admin, y así la consola y el daemon ejecutan la misma copia):
+El directorio del binario estable no está en el `PATH` por defecto. Para poder escribir `jevalan` a secas, añádelo al `PATH` **de usuario** (no hace falta admin, y así la consola y el daemon ejecutan la misma copia):
 
 ```powershell
-$dir = Join-Path $env:LOCALAPPDATA 'jevalon\bin'
+$dir = Join-Path $env:LOCALAPPDATA 'jevalan\bin'
 $cur = [Environment]::GetEnvironmentVariable('Path', 'User')
 if (($cur -split ';') -contains $dir) {
     "Ya estaba en el PATH de usuario."
@@ -35,7 +35,7 @@ if (($cur -split ';') -contains $dir) {
 Dos detalles que importan:
 
 - **Se lee la variable de usuario, no `$env:PATH`.** `$env:PATH` es la vista mezclada de usuario y máquina; escribirla de vuelta en la de usuario incrustaría las rutas de máquina dentro de la tuya. La comprobación previa evita duplicar la entrada si se ejecuta dos veces.
-- **Solo afecta a procesos nuevos.** Una terminal ya abierta conserva el `PATH` con el que arrancó, así que `Get-Command jevalon` falla ahí aunque el cambio esté hecho. Abre otra, o refresca la actual:
+- **Solo afecta a procesos nuevos.** Una terminal ya abierta conserva el `PATH` con el que arrancó, así que `Get-Command jevalan` falla ahí aunque el cambio esté hecho. Abre otra, o refresca la actual:
 
   ```powershell
   $env:PATH = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
@@ -44,20 +44,20 @@ Dos detalles que importan:
 Comprueba en una terminal nueva:
 
 ```powershell
-Get-Command jevalon
-jevalon --version
+Get-Command jevalan
+jevalan --version
 ```
 
 El binario Rust responde a `--version`; el subcomando `version` era de la era Go y ya no existe.
 
 El hook y la tarea programada siguen invocando la **ruta absoluta**, así que no se ven afectados por este cambio.
 
-Como lo que queda en el `PATH` es la copia **estable**, `jevalon` ejecuta la versión instalada, que puede ir por detrás del código fuente — esa copia existe precisamente para que un `cargo clean` o una compilación a medias no rompan todas las sesiones de Claude Code. Para el fuente de ahora, `cargo run -p jevalon -- tui`; para poner al día la copia, `cargo build --release -p jevalon` y `./scripts/update-installed-binary.ps1`.
+Como lo que queda en el `PATH` es la copia **estable**, `jevalan` ejecuta la versión instalada, que puede ir por detrás del código fuente — esa copia existe precisamente para que un `cargo clean` o una compilación a medias no rompan todas las sesiones de Claude Code. Para el fuente de ahora, `cargo run -p jevalan -- tui`; para poner al día la copia, `cargo build --release -p jevalan` y `./scripts/update-installed-binary.ps1`.
 
 ## Sustituir el .exe tras recompilar
 
 ```powershell
-cargo build --release -p jevalon
+cargo build --release -p jevalan
 ./scripts/update-installed-binary.ps1
 ```
 
@@ -66,10 +66,10 @@ cargo build --release -p jevalon
 Windows no deja sobrescribir un `.exe` que se está ejecutando, y la copia estable la usan **el daemon** (siempre) y **el hook** (un instante en cada herramienta). El script ya lo resuelve; a mano es:
 
 ```powershell
-Stop-ScheduledTask jevalon-daemon                 # 1. parar el daemon
-Get-Process jevalon | Select-Object Id, Path      # 2. ¿queda alguno? (p. ej. un serve lanzado a mano)
-Copy-Item target\release\jevalon.exe "$env:LOCALAPPDATA\jevalon\bin\jevalon.exe" -Force
-Start-ScheduledTask jevalon-daemon                # 3. arrancarlo de nuevo
+Stop-ScheduledTask jevalan-daemon                 # 1. parar el daemon
+Get-Process jevalan | Select-Object Id, Path      # 2. ¿queda alguno? (p. ej. un serve lanzado a mano)
+Copy-Item target\release\jevalan.exe "$env:LOCALAPPDATA\jevalan\bin\jevalan.exe" -Force
+Start-ScheduledTask jevalan-daemon                # 3. arrancarlo de nuevo
 ```
 
 Si la copia sigue fallando, es un hook en curso: espera un segundo y repite. Mientras el daemon está parado, el hook en modo sombra no molesta: apunta `"sin daemon"` y sale.
@@ -77,15 +77,15 @@ Si la copia sigue fallando, es un hook en curso: espera un segundo y repite. Mie
 ## Gestionar el daemon
 
 ```powershell
-Start-ScheduledTask jevalon-daemon
-Stop-ScheduledTask jevalon-daemon
-Get-Content "$env:LOCALAPPDATA\jevalon\serve.log" -Tail 20
-Unregister-ScheduledTask jevalon-daemon -Confirm:$false   # quitarlo del todo
+Start-ScheduledTask jevalan-daemon
+Stop-ScheduledTask jevalan-daemon
+Get-Content "$env:LOCALAPPDATA\jevalan\serve.log" -Tail 20
+Unregister-ScheduledTask jevalan-daemon -Confirm:$false   # quitarlo del todo
 ```
 
 ## Desinstalar el hook
 
-Quitar la entrada `jevalon.exe` de `PreToolUse` en `~/.claude/settings.json` (o desactivarla desde `/hooks`).
+Quitar la entrada `jevalan.exe` de `PreToolUse` en `~/.claude/settings.json` (o desactivarla desde `/hooks`).
 
 ## Privacidad: solo modelos locales (regla vigente)
 
@@ -100,4 +100,4 @@ Por eso, desde el 2026-10-10:
   3. no pasar `transcript_path` tal cual: generar una transcripción temporal saneada;
   4. lista blanca de carpetas (`cwd`);
   5. patrones de redacción validados contra un escaneo de secretos de `E:\workspace` (tipo y fichero, nunca valores).
-- `shadow.jsonl` es local pero guarda los comandos completos (con lo reconocible tachado): no se sube a ningún repo ni se comparte. Lo publicable es `jevalon shadow report`, que no incluye entradas.
+- `shadow.jsonl` es local pero guarda los comandos completos (con lo reconocible tachado): no se sube a ningún repo ni se comparte. Lo publicable es `jevalan shadow report`, que no incluye entradas.

@@ -1,7 +1,7 @@
 # Vista de topología animada — Plan de Implementación
 
 > **Estado real (2026-10-10):** este plan quedó **congelado y superado** por la reescritura en Rust por la reescritura en Rust; se conserva por historia.
-> Sus 41 casillas siguen sin marcar y no describen el presente: la vista de topología vive hoy en `crates/jevalon-tui/src/topology/`.
+> Sus 41 casillas siguen sin marcar y no describen el presente: la vista de topología vive hoy en `crates/jevalan-tui/src/topology/`.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -386,7 +386,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jevalon/jevalon/internal/events"
+	"github.com/jevalan/jevalan/internal/events"
 )
 
 func engineReq(traceID, engine, hook string) events.Event {
@@ -520,7 +520,7 @@ func DefaultGraph() Graph {
 	return Graph{
 		Nodes: []Node{
 			{ID: "clients", Label: "clientes", Kind: KindClient},
-			{ID: "hub", Label: "jevalon", Kind: KindHub},
+			{ID: "hub", Label: "jevalan", Kind: KindHub},
 			{ID: "jev", Label: "jev", Kind: KindEngine},
 			{ID: "laya", Label: "laya", Kind: KindEngine},
 		},
@@ -603,7 +603,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jevalon/jevalon/internal/events"
+	"github.com/jevalan/jevalan/internal/events"
 )
 
 func Reduce(g Graph, e events.Event, now time.Time) Graph {
@@ -737,15 +737,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jevalon/jevalon/internal/events"
-	"github.com/jevalon/jevalon/internal/topology"
-	"github.com/jevalon/jevalon/internal/tui/theme"
+	"github.com/jevalan/jevalan/internal/events"
+	"github.com/jevalan/jevalan/internal/topology"
+	"github.com/jevalan/jevalan/internal/tui/theme"
 )
 
 func TestDrawTopologyShowsChips(t *testing.T) {
 	g := topology.DefaultGraph()
 	out := DrawTopology(theme.Default(), g, 80, 20)
-	for _, want := range []string{"clientes", "jevalon", "jev", "laya"} {
+	for _, want := range []string{"clientes", "jevalan", "jev", "laya"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing chip %q in:\n%s", want, out)
 		}
@@ -784,8 +784,8 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/ntcharts/canvas"
-	"github.com/jevalon/jevalon/internal/topology"
-	"github.com/jevalon/jevalon/internal/tui/theme"
+	"github.com/jevalan/jevalan/internal/topology"
+	"github.com/jevalan/jevalan/internal/tui/theme"
 )
 
 // DrawTopology renders the graph chips, edges and packets into a cell canvas
@@ -893,7 +893,7 @@ func TestRenderTopologySample(t *testing.T) {
 ```
 
 Run: `go test ./internal/tui/widget/ -v -run TestRenderTopologySample`
-Expected: se ve el grafo con chips `[clientes] [jevalon] [jev] [laya]`, líneas y `●`.
+Expected: se ve el grafo con chips `[clientes] [jevalan] [jev] [laya]`, líneas y `●`.
 
 - [ ] **Step 6: Commit**
 
@@ -911,7 +911,7 @@ git commit -m "Add the topology canvas widget"
 - Create: `internal/tui/screens/topology/topology_test.go`
 - Modify: `internal/tui/screen/screen.go` (msgs compartidos)
 - Modify: `internal/tui/app/app.go` (alias de los msgs)
-- Modify: `cmd/jevalon/tui.go` (registrar la pantalla)
+- Modify: `cmd/jevalan/tui.go` (registrar la pantalla)
 
 **Interfaces:**
 - Consumes: `screen.Context`, `screen.Screen`, `app` msgs, `topology`, `widget`.
@@ -958,11 +958,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/jevalon/jevalon/internal/events"
-	"github.com/jevalon/jevalon/internal/store"
-	"github.com/jevalon/jevalon/internal/tui/app"
-	"github.com/jevalon/jevalon/internal/tui/screen"
-	"github.com/jevalon/jevalon/internal/tui/theme"
+	"github.com/jevalan/jevalan/internal/events"
+	"github.com/jevalan/jevalan/internal/store"
+	"github.com/jevalan/jevalan/internal/tui/app"
+	"github.com/jevalan/jevalan/internal/tui/screen"
+	"github.com/jevalan/jevalan/internal/tui/theme"
 )
 
 func newScreen(t *testing.T) (*Screen, *store.Store) {
@@ -1033,10 +1033,10 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/jevalon/jevalon/internal/events"
-	"github.com/jevalon/jevalon/internal/topology"
-	"github.com/jevalon/jevalon/internal/tui/screen"
-	"github.com/jevalon/jevalon/internal/tui/widget"
+	"github.com/jevalan/jevalan/internal/events"
+	"github.com/jevalan/jevalan/internal/topology"
+	"github.com/jevalan/jevalan/internal/tui/screen"
+	"github.com/jevalan/jevalan/internal/tui/widget"
 )
 
 const frame = 33 * time.Millisecond // ~30 fps
@@ -1129,9 +1129,9 @@ func (s *Screen) th() theme.Theme {
 }
 ```
 
-Ajustes obligatorios al escribir el archivo: importar `"time"` y `"github.com/jevalon/jevalon/internal/tui/theme"`; el import del paquete `topology` core y el del propio paquete comparten nombre → aliasar el core: `topology "github.com/jevalon/jevalon/internal/topology"` (mismo nombre, mismo identificador; el paquete de la pantalla se llama `topology` igual, así que **aliasar el core** como `coretopology`).
+Ajustes obligatorios al escribir el archivo: importar `"time"` y `"github.com/jevalan/jevalan/internal/tui/theme"`; el import del paquete `topology` core y el del propio paquete comparten nombre → aliasar el core: `topology "github.com/jevalan/jevalan/internal/topology"` (mismo nombre, mismo identificador; el paquete de la pantalla se llama `topology` igual, así que **aliasar el core** como `coretopology`).
 
-> Ajuste por colisión de nombres: el paquete de la pantalla se llama `topology`; para usar el core, importarlo como `core "github.com/jevalon/jevalon/internal/topology"` y referenciar `core.DefaultGraph`, `core.Graph`, `core.Reduce`, `core.Packet`, `core.Progress`.
+> Ajuste por colisión de nombres: el paquete de la pantalla se llama `topology`; para usar el core, importarlo como `core "github.com/jevalan/jevalan/internal/topology"` y referenciar `core.DefaultGraph`, `core.Graph`, `core.Reduce`, `core.Packet`, `core.Progress`.
 
 - [ ] **Step 6: Ejecutar para verlo pasar**
 
@@ -1140,10 +1140,10 @@ Expected: PASS (4 tests).
 
 - [ ] **Step 7: Registrar la pantalla**
 
-En `cmd/jevalon/tui.go`:
+En `cmd/jevalan/tui.go`:
 
 ```go
-	"github.com/jevalon/jevalon/internal/tui/screens/topology"
+	"github.com/jevalan/jevalan/internal/tui/screens/topology"
 	...
 		Screens:    []screen.Screen{dashboard.New(), topology.New()},
 ```
@@ -1155,14 +1155,14 @@ Expected: PASS.
 
 Run (sin TTY):
 ```bash
-JEVALON_ADDR=127.0.0.1:18084 go run ./cmd/jevalon tui
+JEVALAN_ADDR=127.0.0.1:18084 go run ./cmd/jevalan tui
 ```
-Expected: sale con `jevalon tui needs an interactive terminal` (correcto sin TTY).
+Expected: sale con `jevalan tui needs an interactive terminal` (correcto sin TTY).
 
 - [ ] **Step 9: Commit**
 
 ```bash
-git add internal/tui cmd/jevalon
+git add internal/tui cmd/jevalan
 git commit -m "Add the animated topology screen to the terminal app"
 ```
 

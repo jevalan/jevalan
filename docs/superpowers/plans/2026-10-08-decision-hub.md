@@ -2,13 +2,13 @@
 
 > **Estado real (2026-10-10):** las 9 tareas están hechas y verificadas con la suite del workspace. Las casillas de
 > este documento **nunca se marcaron** durante la ejecución (0 de 29), así que no las uses como estado: la evidencia
-> está en el código — `crates/jevalon-hub/` y `crates/jevalon-daemon/src/hub/` — y en sus tests.
+> está en el código — `crates/jevalan-hub/` y `crates/jevalan-daemon/src/hub/` — y en sus tests.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `POST /v1/hub` implementa la envoltura `jev-hub/0.1`: enruta por capacidad (`tool.risk` → Toolgate por `exec`, `agent.wakeup` → flujo nativo), valida entradas y decisiones con JSON Schema, nunca convierte `abstain`/`error` en decisión, y la TUI muestra capacidades y proveedores en vivo.
 
-**Architecture:** Un crate puro nuevo, `jevalon-hub` (envoltura, registro de capacidades, clasificación de respuestas, validación con JSON Schema y CEL). `jevalon-flow` gana el nodo `rule` (CEL), `noul` con rangos y referencias `$input`/`$answer`. El daemon carga `capabilities/` como carga `flows/`, invoca proveedores `flow`/`exec`/`http` y emite eventos nuevos; la TUI los pinta.
+**Architecture:** Un crate puro nuevo, `jevalan-hub` (envoltura, registro de capacidades, clasificación de respuestas, validación con JSON Schema y CEL). `jevalan-flow` gana el nodo `rule` (CEL), `noul` con rangos y referencias `$input`/`$answer`. El daemon carga `capabilities/` como carga `flows/`, invoca proveedores `flow`/`exec`/`http` y emite eventos nuevos; la TUI los pinta.
 
 **Tech Stack:** Rust 1.89 (edition 2024), crates existentes + `cel` 0.15, `jsonschema` 0.58 (sin default features).
 
@@ -25,11 +25,11 @@ Sin revisión entre tareas; una revisión del branch al final.
 
 ## Antes de empezar
 
-- Worktree `E:/workspace/personal/jevalon-rust-tui`, rama `rust-tui`, árbol limpio.
+- Worktree `E:/workspace/personal/jevalan-rust-tui`, rama `rust-tui`, árbol limpio.
 - **Disco:** `df -h /e`; si hay menos de 3 GB libres, para y avisa. No borres nada.
 - **Windows:** en Git Bash, cargo con el PATH recortado **solo para ese comando**:
   `PATH="$(dirname "$(command -v cargo)"):/c/Windows/System32:/c/Windows" cargo test`. Nunca lo exportes.
-- Si el usuario tiene la demo abierta (`jevalon.exe`) y bloquea el enlazado del binario, **no la mates**: usa `cargo test --workspace --exclude jevalon` y dilo en el informe.
+- Si el usuario tiene la demo abierta (`jevalan.exe`) y bloquea el enlazado del binario, **no la mates**: usa `cargo test --workspace --exclude jevalan` y dilo en el informe.
 - Prefiere las herramientas Write/Edit a los heredocs.
 
 ## Global Constraints
@@ -38,7 +38,7 @@ Sin revisión entre tareas; una revisión del branch al final.
 - Dependencias nuevas permitidas: `cel = "0.15"` y `jsonschema = { version = "0.58", default-features = false }`. **Prohibido** `cel-interpreter` (entra en pánico con expresiones mal formadas). Ninguna otra.
 - `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
 - Cada tarea termina con `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test` en verde.
-- `jevalon-flow` y `jevalon-hub` son puros: sin `tokio`, `reqwest`, `axum`, `ratatui`, ni `Instant::now()`.
+- `jevalan-flow` y `jevalan-hub` son puros: sin `tokio`, `reqwest`, `axum`, `ratatui`, ni `Instant::now()`.
 - Nunca se emiten en eventos ni logs: `state`, `input`, `decision`, `instructions`, `command`, `env`, `url`, claves.
 - Identificadores en inglés; comentarios escasos en español de registro fino. Commits en español fino y ceremonioso, terminados con `Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>` o `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - No se toca Go, `web/` ni `sdk-ts/`.
@@ -49,20 +49,20 @@ Sin revisión entre tareas; una revisión del branch al final.
 2. **El consumidor recibe `abstain` o `error`** → nunca hay campo `decision` en la respuesta. Test: Tarea 5, `abstain_and_error_never_carry_a_decision`.
 3. **Un YAML de capacidad con una expresión CEL rota o un `$file` con `..`** → capacidad inválida, el daemon no se cae. Test: Tarea 4, `broken_cel_is_invalid_not_a_panic`, `file_ref_cannot_escape`.
 4. **`exec` desactivado por defecto** → `provider_disabled` hasta `hub.allow_exec: true`. Test: Tarea 5, `exec_is_disabled_by_default`.
-5. **El proceso `exec` no ve el entorno del daemon** (ni `TYPESAFE_API_KEY` si no está en `env`, ni `JEVALON_TOKEN`). Test: Tarea 5, `exec_env_is_not_inherited`.
+5. **El proceso `exec` no ve el entorno del daemon** (ni `TYPESAFE_API_KEY` si no está en `env`, ni `JEVALAN_TOKEN`). Test: Tarea 5, `exec_env_is_not_inherited`.
 
 ---
 
 ## Task 1: Nodo `rule` con CEL — Haiku 4.5
 
 **Files:**
-- Modify: `crates/jevalon-flow/Cargo.toml`, `src/model.rs`, `src/validate.rs`, `src/run.rs`, `src/lib.rs`
-- Modify (llamadores): `crates/jevalon-daemon/src/decide.rs`, `crates/jevalon-tui/src/fake.rs`
+- Modify: `crates/jevalan-flow/Cargo.toml`, `src/model.rs`, `src/validate.rs`, `src/run.rs`, `src/lib.rs`
+- Modify (llamadores): `crates/jevalan-daemon/src/decide.rs`, `crates/jevalan-tui/src/fake.rs`
 
 **Interfaces:**
 - Produces: `NodeType::Rule`; `NodeDef.when: Option<String>`; `Node.when: Option<String>`; `FlowError::BadExpression { node, reason }`; `Run::new(flow: &Flow, input: serde_json::Value)`; `Run::next(&mut self) -> Next<'f>`; `Next::Ruled(PathStep)`; `pub const RULE_BACKEND: &str = "-"`.
 
-- [ ] **Step 1: Dependencia.** En `crates/jevalon-flow/Cargo.toml`, bajo `[dependencies]`, añade `cel = "0.15"`.
+- [ ] **Step 1: Dependencia.** En `crates/jevalan-flow/Cargo.toml`, bajo `[dependencies]`, añade `cel = "0.15"`.
 
 - [ ] **Step 2: Modelo.** En `src/model.rs`:
   - Añade `Rule` a `NodeType` y `Self::Rule => "rule"` en `as_str`.
@@ -126,7 +126,7 @@ Sin revisión entre tareas; una revisión del branch al final.
   ```
   Nota: `ok`/`err` usan `parse("agent-guard", …, &BACKENDS, "ollama")`, ya definidos en ese módulo. `ask` sigue siendo alcanzable por `false` en todos los casos salvo `rule_must_wire_true_and_false`, donde debe saltar `MissingPort` antes de comprobar alcanzabilidad (la validación de nodos va antes que `check_graph`).
 
-- [ ] **Step 4: Ejecuta** `cargo test -p jevalon-flow` → FAIL (no compila).
+- [ ] **Step 4: Ejecuta** `cargo test -p jevalan-flow` → FAIL (no compila).
 
 - [ ] **Step 5: Implementa la validación** en `src/validate.rs`:
   - En `Node`, tras `instructions`, añade:
@@ -192,7 +192,7 @@ Sin revisión entre tareas; una revisión del branch al final.
   - En el `Ok(Node { … })` final añade `when: None,`.
   - En `src/lib.rs` añade `pub const RULE_BACKEND: &str = "-";` con el comentario `/// Backend y modelo simbólicos de un nodo rule: no consulta a nadie.`.
 
-- [ ] **Step 6: Ejecuta** `cargo test -p jevalon-flow` → los tests de validación pasan (los de `run.rs` aún compilan contra la API vieja).
+- [ ] **Step 6: Ejecuta** `cargo test -p jevalan-flow` → los tests de validación pasan (los de `run.rs` aún compilan contra la API vieja).
 
 - [ ] **Step 7: Tests de ejecución.** En el módulo de tests de `src/run.rs`, cambia **todas** las llamadas `Run::new(&flow)` / `Run::new(flow)` por `Run::new(&flow, json!({}))` (o `Run::new(flow, json!({}))`), y añade:
   ```rust
@@ -333,7 +333,7 @@ Sin revisión entre tareas; una revisión del branch al final.
   - En `question`, nada (nunca se llama para `rule`).
 
 - [ ] **Step 9: Llamadores.**
-  - `crates/jevalon-daemon/src/decide.rs`: `Run::new(flow)` → `Run::new(flow, input.clone())`, y añade el brazo antes de `Next::Outcome`:
+  - `crates/jevalan-daemon/src/decide.rs`: `Run::new(flow)` → `Run::new(flow, input.clone())`, y añade el brazo antes de `Next::Outcome`:
     ```rust
     Next::Ruled(step) => {
         tracer.emit(EventKind::NodeStart {
@@ -352,7 +352,7 @@ Sin revisión entre tareas; una revisión del branch al final.
         });
     }
     ```
-  - `crates/jevalon-tui/src/fake.rs` (función `decide`): `Run::new(flow)` → `Run::new(flow, serde_json::Value::Null)`, y el brazo:
+  - `crates/jevalan-tui/src/fake.rs` (función `decide`): `Run::new(flow)` → `Run::new(flow, serde_json::Value::Null)`, y el brazo:
     ```rust
     Next::Ruled(step) => {
         t += 1;
@@ -389,8 +389,8 @@ Sin revisión entre tareas; una revisión del branch al final.
 ## Task 2: `noul` con rangos, referencias en salidas y flujo `agent-wakeup` — Haiku 4.5
 
 **Files:**
-- Modify: `crates/jevalon-flow/src/validate.rs`, `src/run.rs`, `src/lib.rs`
-- Modify (llamadores): `crates/jevalon-daemon/src/decide.rs`, `crates/jevalon-tui/src/fake.rs` (si usan `data`)
+- Modify: `crates/jevalan-flow/src/validate.rs`, `src/run.rs`, `src/lib.rs`
+- Modify (llamadores): `crates/jevalan-daemon/src/decide.rs`, `crates/jevalan-tui/src/fake.rs` (si usan `data`)
 - Create: `flows/agent-wakeup.yaml`
 
 **Interfaces:**
@@ -437,7 +437,7 @@ Sin revisión entre tareas; una revisión del branch al final.
   }
   ```
 
-- [ ] **Step 2:** `cargo test -p jevalon-flow` → FAIL.
+- [ ] **Step 2:** `cargo test -p jevalan-flow` → FAIL.
 
 - [ ] **Step 3: Implementa la validación.**
   - Generaliza `score_ranges(name, out, levels)` a `ranges(name, out, top: f64)` (mismo cuerpo, con `let top = top;` en vez de `(levels - 1) as f64`, y el mensaje `deben cubrir 0..{top}`). La llamada de `score` pasa `(l.len() - 1) as f64`.
@@ -581,21 +581,21 @@ Sin revisión entre tareas; una revisión del branch al final.
 ## Task 3: Eventos del hub — Haiku 4.5
 
 **Files:**
-- Modify: `crates/jevalon-events/src/v2.rs`
+- Modify: `crates/jevalan-events/src/v2.rs`
 - Create: `schema/fixtures/v2/{hub_request,hub_response,capability_loaded,capability_invalid,capability_removed}.json`
-- Modify (exhaustividad): los `match` sobre `EventKind` en `crates/jevalon-tui` que dejen de compilar.
+- Modify (exhaustividad): los `match` sobre `EventKind` en `crates/jevalan-tui` que dejen de compilar.
 
 **Interfaces:**
 - Produces: `EventKind::HubRequest { capability, capability_version, provider, client }`, `EventKind::HubResponse { capability, provider, status, code: Option<String>, elapsed_ms: u64 }`, `EventKind::CapabilityLoaded { capability, version, provider, provider_type }`, `EventKind::CapabilityInvalid { capability, reason }`, `EventKind::CapabilityRemoved { capability }` (todos los campos `String` salvo los indicados).
 
 - [ ] **Step 1: Fixtures** (una línea cada uno):
-  - `hub_request.json`: `{"v":2,"id":"h1-1","ts":"2026-10-08T12:00:00Z","trace_id":"h1","seq":1,"source":"daemon","type":"HUB_REQUEST","payload":{"capability":"agent.wakeup","capability_version":"1","provider":"jevalon-flow","client":"crush"}}`
+  - `hub_request.json`: `{"v":2,"id":"h1-1","ts":"2026-10-08T12:00:00Z","trace_id":"h1","seq":1,"source":"daemon","type":"HUB_REQUEST","payload":{"capability":"agent.wakeup","capability_version":"1","provider":"jevalan-flow","client":"crush"}}`
   - `hub_response.json`: `{"v":2,"id":"h1-9","ts":"2026-10-08T12:00:00Z","trace_id":"h1","seq":9,"source":"daemon","type":"HUB_RESPONSE","payload":{"capability":"tool.risk","provider":"toolgate","status":"error","code":"deadline_exceeded","elapsed_ms":5001}}`
   - `capability_loaded.json`: `{"v":2,"id":"capability:tool.risk:1-1","ts":"2026-10-08T12:00:00Z","trace_id":"capability:tool.risk:1","seq":1,"source":"daemon","type":"CAPABILITY_LOADED","payload":{"capability":"tool.risk","version":"1","provider":"toolgate","provider_type":"exec"}}`
   - `capability_invalid.json`: `{"v":2,"id":"capability:x.y:invalid:1-1","ts":"2026-10-08T12:00:00Z","trace_id":"capability:x.y:invalid:1","seq":1,"source":"daemon","type":"CAPABILITY_INVALID","payload":{"capability":"x.y","reason":"falta version"}}`
   - `capability_removed.json`: `{"v":2,"id":"capability:x.y:removed:1-1","ts":"2026-10-08T12:00:00Z","trace_id":"capability:x.y:removed:1","seq":1,"source":"daemon","type":"CAPABILITY_REMOVED","payload":{"capability":"x.y"}}`
 
-- [ ] **Step 2:** Añade los cinco nombres a la lista `FIXTURES` de los tests de `v2.rs` (ajusta el tamaño del array). `cargo test -p jevalon-events` → FAIL.
+- [ ] **Step 2:** Añade los cinco nombres a la lista `FIXTURES` de los tests de `v2.rs` (ajusta el tamaño del array). `cargo test -p jevalan-events` → FAIL.
 
 - [ ] **Step 3: Variantes** en `EventKind` (antes de `Error`):
   ```rust
@@ -643,10 +643,10 @@ Sin revisión entre tareas; una revisión del branch al final.
 
 ---
 
-## Task 4: Crate puro `jevalon-hub` — Haiku 4.5
+## Task 4: Crate puro `jevalan-hub` — Haiku 4.5
 
 **Files:**
-- Create: `crates/jevalon-hub/Cargo.toml`, `src/lib.rs`, `src/envelope.rs`, `src/capability.rs`, `src/classify.rs`
+- Create: `crates/jevalan-hub/Cargo.toml`, `src/lib.rs`, `src/envelope.rs`, `src/capability.rs`, `src/classify.rs`
 - Create: `capabilities/agent.wakeup.yaml`, `capabilities/tool.risk.yaml`, `capabilities/schemas/*.json`
 
 **Interfaces (las usan las Tareas 5–8):**
@@ -658,7 +658,7 @@ Sin revisión entre tareas; una revisión del branch al final.
 - [ ] **Step 1: `Cargo.toml`**
   ```toml
   [package]
-  name = "jevalon-hub"
+  name = "jevalan-hub"
   version = "0.1.0"
   edition.workspace = true
   rust-version.workspace = true
@@ -1252,7 +1252,7 @@ Sin revisión entre tareas; una revisión del branch al final.
     description: "¿Merece la pena despertar a un agente dormido? (Wakegate como flujo)"
     input_schema: { $file: "schemas/agent.wakeup.input.json" }
     decision_schema: { $file: "schemas/agent.wakeup.decision.json" }
-    provider: { id: jevalon-flow, flow: agent-wakeup }
+    provider: { id: jevalan-flow, flow: agent-wakeup }
     defaults: { deadline_ms: 3000 }
     ```
   - `capabilities/tool.risk.yaml`:
@@ -1269,9 +1269,9 @@ Sin revisión entre tareas; una revisión del branch al final.
     defaults: { deadline_ms: 5000 }
     ```
 
-- [ ] **Step 7:** `cargo test -p jevalon-hub`, luego fmt, clippy y tests del workspace. Commit:
+- [ ] **Step 7:** `cargo test -p jevalan-hub`, luego fmt, clippy y tests del workspace. Commit:
   ```bash
-  git add crates/jevalon-hub capabilities Cargo.lock
+  git add crates/jevalan-hub capabilities Cargo.lock
   git commit -m "Erigir el crate del hub: envoltura, capacidades y clasificación sin mácula
 
   Co-Authored-By: Claude Haiku 4.5 <noreply@anthropic.com>"
@@ -1281,20 +1281,20 @@ Sin revisión entre tareas; una revisión del branch al final.
 
 ## Task 5: Daemon — proveedores y `POST /v1/hub` — Sonnet 5.5
 
-**Files:** `crates/jevalon-daemon/{Cargo.toml, src/lib.rs, src/config.rs, src/hub/mod.rs, src/hub/provider.rs, src/hub/route.rs}`, `tests/hub.rs` (+ helpers en `tests/common/mod.rs`). Lee la spec §3–§4 y §7.
+**Files:** `crates/jevalan-daemon/{Cargo.toml, src/lib.rs, src/config.rs, src/hub/mod.rs, src/hub/provider.rs, src/hub/route.rs}`, `tests/hub.rs` (+ helpers en `tests/common/mod.rs`). Lee la spec §3–§4 y §7.
 
 **Interfaces:**
-- Consumes: `jevalon_hub::*` (Tarea 4), `jevalon_flow::{Run, Next, resolve_refs}` (Tareas 1–2), `jevalon_events::v2::EventKind::{HubRequest, HubResponse}` (Tarea 3), el `decide` existente (reutiliza su bucle de ejecución extrayéndolo a una función compartida que devuelva `(outcome, data, path)` o fallo).
-- Produces: `config::Hub { capabilities_dir: PathBuf, allow_exec: bool }` en `Config` (`hub.capabilities_dir`, `hub.allow_exec`, env `JEVALON_CAPABILITIES_DIR`, `JEVALON_ALLOW_EXEC`); `AppState` gana `capabilities: Arc<CapRegistry>` (registro mínimo en memoria, `RwLock<BTreeMap<String, Capability>>` + inválidas; la Tarea 6 añade carga desde disco, recarga y reenvío); rutas `POST /v1/hub` y `GET /v1/hub/capabilities`.
+- Consumes: `jevalan_hub::*` (Tarea 4), `jevalan_flow::{Run, Next, resolve_refs}` (Tareas 1–2), `jevalan_events::v2::EventKind::{HubRequest, HubResponse}` (Tarea 3), el `decide` existente (reutiliza su bucle de ejecución extrayéndolo a una función compartida que devuelva `(outcome, data, path)` o fallo).
+- Produces: `config::Hub { capabilities_dir: PathBuf, allow_exec: bool }` en `Config` (`hub.capabilities_dir`, `hub.allow_exec`, env `JEVALAN_CAPABILITIES_DIR`, `JEVALAN_ALLOW_EXEC`); `AppState` gana `capabilities: Arc<CapRegistry>` (registro mínimo en memoria, `RwLock<BTreeMap<String, Capability>>` + inválidas; la Tarea 6 añade carga desde disco, recarga y reenvío); rutas `POST /v1/hub` y `GET /v1/hub/capabilities`.
 
-**Comportamiento** (spec §4.2–4.4): body ≤ 64 KiB; `parse_request` falla → 400 `{"error"}`; si no, siempre 200 con `response_body`. Orden: capacidad (inexistente o inválida → `unknown_capability`), versión, `check_input`, plazo efectivo, proveedor bajo `tokio::time::timeout`, clasificación, `check_decision`. `trace = { trace_id, elapsed_ms, cost: "not_measured", path? }`. Eventos: `HUB_REQUEST` al empezar (`client` de `X-Jevalon-Client` o `"unknown"`), los del proveedor, `HUB_RESPONSE` al final; nunca `input` ni `decision`.
+**Comportamiento** (spec §4.2–4.4): body ≤ 64 KiB; `parse_request` falla → 400 `{"error"}`; si no, siempre 200 con `response_body`. Orden: capacidad (inexistente o inválida → `unknown_capability`), versión, `check_input`, plazo efectivo, proveedor bajo `tokio::time::timeout`, clasificación, `check_decision`. `trace = { trace_id, elapsed_ms, cost: "not_measured", path? }`. Eventos: `HUB_REQUEST` al empezar (`client` de `X-Jevalan-Client` o `"unknown"`), los del proveedor, `HUB_RESPONSE` al final; nunca `input` ni `decision`.
 
 **Proveedores:**
-- `flow`: ejecuta el flujo con `input` como estado, emitiendo los mismos `NODE_*`/`BACKEND_*` que `decide` en la misma traza; `jevalon_hub::classify::from_flow(outcome, data)`; fallo sin `error` → `provider_failed`.
+- `flow`: ejecuta el flujo con `input` como estado, emitiendo los mismos `NODE_*`/`BACKEND_*` que `decide` en la misma traza; `jevalan_hub::classify::from_flow(outcome, data)`; fallo sin `error` → `provider_failed`.
 - `exec`: si `!cfg.hub.allow_exec` → `provider_disabled` sin lanzar nada. `tokio::process::Command::new(&command[0]).args(&command[1..])`, `env_clear()`, y solo `PATH`, `SystemRoot` (si existe) y los nombres de `env` presentes en el entorno del daemon (incluido `.env` cargado); `stdin(piped)`, `stdout(piped)`, `stderr(piped)`, `kill_on_drop(true)`. Escribe `input` y cierra stdin. Lee stdout hasta 1 MiB (más → `provider_failed` y mata el proceso). Plazo → `deadline_exceeded` (proceso muerto). Exit ≠ 0 o JSON inválido → `provider_failed` con stderr recortado a 2 KiB en `message`. Éxito → `classify(response, abstain_when, error_when)`. Emite `BACKEND_REQUEST/RESPONSE` con `backend = provider_id`, `model = "-"`.
 - `http`: `POST` JSON con el cliente existente y el plazo; 2xx + JSON → `classify`; resto → `provider_failed`. Mismos eventos.
 
-**Especialista de prueba para `exec`:** añade al crate un binario `src/bin/fake_specialist.rs` (Cargo lo detecta solo; nómbralo `fake-specialist` con `[[bin]]` si hace falta) que lee el JSON de stdin y, según `input.mode`, responde: `allow` → `{"verdict":"allow","reason":"ok","source":"model"}`, `none` → `{"verdict":"passthrough","reason":"n/a","source":"no-opinion"}`, `fail` → `{"verdict":"ask","reason":"down","source":"fail-mode"}`, `sleep` → duerme 10 s, `flood` → escribe 2 MiB, `garbage` → `no json`, `exit` → sale con 3 y escribe en stderr, `env` → `{"verdict":"allow","reason":<valores de TYPESAFE_API_KEY y JEVALON_TOKEN o "none">,"source":"model"}`. Localízalo en los tests con `env!("CARGO_BIN_EXE_fake-specialist")`. Para estos tests el `input_schema` de la capacidad de prueba debe admitir `mode`.
+**Especialista de prueba para `exec`:** añade al crate un binario `src/bin/fake_specialist.rs` (Cargo lo detecta solo; nómbralo `fake-specialist` con `[[bin]]` si hace falta) que lee el JSON de stdin y, según `input.mode`, responde: `allow` → `{"verdict":"allow","reason":"ok","source":"model"}`, `none` → `{"verdict":"passthrough","reason":"n/a","source":"no-opinion"}`, `fail` → `{"verdict":"ask","reason":"down","source":"fail-mode"}`, `sleep` → duerme 10 s, `flood` → escribe 2 MiB, `garbage` → `no json`, `exit` → sale con 3 y escribe en stderr, `env` → `{"verdict":"allow","reason":<valores de TYPESAFE_API_KEY y JEVALAN_TOKEN o "none">,"source":"model"}`. Localízalo en los tests con `env!("CARGO_BIN_EXE_fake-specialist")`. Para estos tests el `input_schema` de la capacidad de prueba debe admitir `mode`.
 
 **Tests** (`tests/hub.rs`):
 1. `agent_wakeup_decides_through_its_flow` (mock System One de la demo, `fail_rate` 0) y `agent_wakeup_reasons` (las siete razones: `from_user`, sin evento/observación, `skipped >= max_skips`, y por la `noul` los tres rangos + backend caído → `error`).
@@ -1303,7 +1303,7 @@ Sin revisión entre tareas; una revisión del branch al final.
 4. `exec_deadline_kills_the_process` (sleep con plazo 300 ms → `deadline_exceeded` en < 2 s).
 5. `exec_stdout_is_capped` (flood → `provider_failed`).
 6. `exec_garbage_and_exit_code_fail`.
-7. `exec_env_is_not_inherited` (con `TYPESAFE_API_KEY` y `JEVALON_TOKEN` definidos en el proceso del test y `env: []` → el especialista ve `none`; con `env: [TYPESAFE_API_KEY]` ve su valor y sigue sin ver `JEVALON_TOKEN`).
+7. `exec_env_is_not_inherited` (con `TYPESAFE_API_KEY` y `JEVALAN_TOKEN` definidos en el proceso del test y `env: []` → el especialista ve `none`; con `env: [TYPESAFE_API_KEY]` ve su valor y sigue sin ver `JEVALAN_TOKEN`).
 8. `envelope_errors` (protocolo erróneo → 400; capacidad desconocida, versión, input inválido → 200 con su `code`); `request_id_is_echoed`.
 9. `invalid_decision_is_an_error` (especialista que responde `{"verdict":"maybe",…}`).
 10. `abstain_and_error_never_carry_a_decision` (de punta a punta).
@@ -1318,7 +1318,7 @@ Commit: `Abrir la ventanilla del hub y tratar con los especialistas como es debi
 
 ## Task 6: Daemon — registro desde disco, recarga, reenvío y `serve` — Sonnet 5.5
 
-**Files:** `crates/jevalon-daemon/src/hub/registry.rs`, `src/ws.rs`, `src/lib.rs`, `src/flows.rs` (aviso al registro cuando cambian flujos), tests.
+**Files:** `crates/jevalan-daemon/src/hub/registry.rs`, `src/ws.rs`, `src/lib.rs`, `src/flows.rs` (aviso al registro cuando cambian flujos), tests.
 
 **Comportamiento:**
 - Carga `capabilities_dir/*.yaml` con `parse_capability(name, yaml, dir, &|f| flows.get(f).is_some())`, misma mecánica que `flows.rs` (versión por carga, no-op si el contenido no cambia, recarga con `notify`, inválida conserva la anterior y emite `CAPABILITY_INVALID`, borrado → `CAPABILITY_REMOVED`). `trace_id = capability:<nombre>:<versión>`.
@@ -1335,10 +1335,10 @@ Commit: `Custodiar el registro de capacidades con la misma diligencia que los fl
 
 ## Task 7: Especialista simulado y demo — Sonnet 5.5
 
-**Files:** `crates/jevalon/src/main.rs` (subcomando oculto `mock-specialist`), `src/live.rs`, `crates/jevalon-daemon/src/mock.rs` y `src/simulate.rs`, tests de CLI y de demo.
+**Files:** `crates/jevalan/src/main.rs` (subcomando oculto `mock-specialist`), `src/live.rs`, `crates/jevalan-daemon/src/mock.rs` y `src/simulate.rs`, tests de CLI y de demo.
 
 **Comportamiento (spec §6.3, §8):**
-- `jevalon mock-specialist tool.risk [--fail]` (oculto en `--help`): lee un `PreToolUse` por stdin y responde con la forma de Toolgate: `tool_input` con `rm -rf` o `curl … | sh` → `deny`; `tool_name == "Bash"` → `ask`; resto → `allow`; 5 % `no-opinion` (semilla por `tool_use_id` o contenido, determinista); `--fail` → siempre `fail-mode`. Salida JSON en una línea; exit 0.
+- `jevalan mock-specialist tool.risk [--fail]` (oculto en `--help`): lee un `PreToolUse` por stdin y responde con la forma de Toolgate: `tool_input` con `rm -rf` o `curl … | sh` → `deny`; `tool_name == "Bash"` → `ask`; resto → `allow`; 5 % `no-opinion` (semilla por `tool_use_id` o contenido, determinista); `--fail` → siempre `fail-mode`. Salida JSON en una línea; exit 0.
 - `--demo`: la config de demo registra `agent.wakeup` (flujo de `flows/`) y `tool.risk` con `exec: [<ruta del propio binario>, "mock-specialist", "tool.risk"]` (usa `std::env::current_exe()`), `allow_exec: true` solo en la demo, y `capabilities_dir` apuntando a un directorio temporal generado para la demo (no toca `capabilities/` del repo). La tecla `x` también puede «apagar» `toolgate`: el interruptor de la demo para ese proveedor añade `--fail`.
 - Simulador: ~30 % de las peticiones van a `/v1/hub` (mitad `agent.wakeup` con entradas variadas — `from_user`, sin evento, `skipped` alto, eventos normales —, mitad `tool.risk` con comandos variados), con `request_id` único.
 
@@ -1350,7 +1350,7 @@ Commit: `Proveer a la demostración de un especialista de pega y de peticiones a
 
 ## Task 8: TUI — capacidades y proveedores — Sonnet 5.5
 
-**Files:** `crates/jevalon-tui/src/{topology/model.rs, topology/reducer.rs, topology/layout.rs, widgets/topology.rs, store.rs, app.rs, screens/dashboard.rs, screens/capability.rs (nuevo), screens/trace.rs, widgets/feed.rs, theme.rs, fake.rs}`.
+**Files:** `crates/jevalan-tui/src/{topology/model.rs, topology/reducer.rs, topology/layout.rs, widgets/topology.rs, store.rs, app.rs, screens/dashboard.rs, screens/capability.rs (nuevo), screens/trace.rs, widgets/feed.rs, theme.rs, fake.rs}`.
 
 **Comportamiento (spec §8):**
 - Estado: `CAPABILITY_LOADED`/`INVALID`/`REMOVED` se aplican como estado (igual que `FLOW_LOADED`, también con la misma `(trace_id, seq)` y reinicio en `Connected`). `Ctx` gana el mapa de capacidades (nombre → versión, proveedor, tipo, flujo si lo hay).
@@ -1369,5 +1369,5 @@ Commit: `Mostrar en la TUI las capacidades del hub y a sus especialistas` + Sonn
 
 - `docs/local-development.md`: sección «Decision hub»: qué es una capacidad, `capabilities/*.yaml`, `hub.allow_exec`, ejemplos `curl` de `/v1/hub` para `agent.wakeup` (con y sin `from_user`) y `tool.risk`, `/v1/hub/capabilities`, cómo instalar Toolgate (`npm i -g @riskaverse/toolgate`, Node 20+) y que la demo usa un especialista simulado; enlace a la spec y al contrato.
 - `config.example.yaml`: bloque `hub`.
-- Verificación: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; humo con `jevalon serve --config config.example.yaml` y `JEVALON_ALLOW_EXEC=1`: `/v1/hub/capabilities`, `agent.wakeup` con `from_user: true` (→ `ok`, `user-message`, sin llamar a ningún backend) y `tool.risk` (si `toolgate` no está instalado → `provider_failed`, nunca un panic). Mata los procesos al terminar.
+- Verificación: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; humo con `jevalan serve --config config.example.yaml` y `JEVALAN_ALLOW_EXEC=1`: `/v1/hub/capabilities`, `agent.wakeup` con `from_user: true` (→ `ok`, `user-message`, sin llamar a ningún backend) y `tool.risk` (si `toolgate` no está instalado → `provider_failed`, nunca un panic). Mata los procesos al terminar.
 - Commit: `Documentar con esmero el hub de decisiones` + Sonnet.
