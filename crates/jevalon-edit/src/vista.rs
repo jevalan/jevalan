@@ -34,7 +34,28 @@ pub fn dibujar(f: &mut Frame, app: &mut App) {
     pinta_cabecera(f, app, cabecera);
     pinta_grafo(f, app, grafo);
     pinta_inspector(f, app, inspector);
-    f.render_widget(Paragraph::new(banda(app)).style(estilo_banda(app)), franja_baja);
+    if app.menu.is_some() {
+        pinta_menu(f, app, franja_baja);
+    } else {
+        f.render_widget(Paragraph::new(banda(app)).style(estilo_banda(app)), franja_baja);
+    }
+}
+
+/// El menú de una línea: el título y sus opciones, con la elegida marcada.
+fn pinta_menu(f: &mut Frame, app: &App, area: Rect) {
+    let Some(menu) = &app.menu else { return };
+    let opciones: Vec<Span> = menu
+        .opciones
+        .iter()
+        .enumerate()
+        .flat_map(|(i, o)| {
+            let estilo = if i == menu.cursor { theme::accent() } else { theme::dim() };
+            [Span::styled(format!(" {} ", o), estilo), Span::styled("·", theme::dim())]
+        })
+        .collect();
+    let mut spans = vec![Span::styled(format!("{}: ", menu.titulo), theme::title())];
+    spans.extend(opciones);
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 /// El alto del inspector: sus líneas, más el marco; nunca más de media pantalla.
@@ -161,8 +182,13 @@ pub fn banda(app: &App) -> String {
         [app.aviso_banda.clone(), app.borrador.aviso_validacion.clone()].into_iter().flatten().collect();
     let aviso = if avisos.is_empty() { String::new() } else { format!("{} · ", avisos.join(" · ")) };
     let confirmacion = match &app.aviso {
-        Some(Aviso::Salir) => "¿salir con cambios sin guardar? (enter) · ",
-        None => "",
+        Some(Aviso::Salir) => "¿salir con cambios sin guardar? (enter) · ".to_string(),
+        Some(Aviso::Recargar) => "¿recargar del disco y descartar el borrador? (enter) · ".to_string(),
+        Some(Aviso::Borrar(nodo)) => format!("¿borrar {nodo}? (enter) · "),
+        Some(Aviso::Ajena { .. }) => {
+            "el fichero cambió por debajo: (r) recargar, (g) guardar aparte, (esc) volver · ".to_string()
+        }
+        None => String::new(),
     };
     format!("{confirmacion}{aviso}{parada}{estado} · {nodos} nodos · {publicacion} · {bus}")
 }
