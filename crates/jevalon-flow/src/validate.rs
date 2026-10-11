@@ -136,7 +136,7 @@ fn node(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_backe
         if d.criteria.is_some() || d.threshold.is_some() || d.backend.is_some() || d.model.is_some() {
             return Err(bad("rule solo admite when y out"));
         }
-        check_ports(name, d, def, &["true".to_string(), "false".to_string()], false)?;
+        check_ports(name, d, def, &answer_ports(d), false)?;
         return Ok(Node {
             ty: NodeType::Rule,
             instructions: String::new(),
@@ -260,7 +260,7 @@ fn batch(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_back
         // Un nodo suelto exige cablear sus puertos de respuesta, así que la pregunta se valida con los suyos
         // —los que su tipo admite— apuntando a un destino de mentira que siempre existe; después se devuelve
         // sin puertos, porque el destino real lo ponen las reglas `route`.
-        let wired: BTreeMap<String, String> = question_ports(qd).into_iter().map(|p| (p, name.to_string())).collect();
+        let wired: BTreeMap<String, String> = answer_ports(qd).into_iter().map(|p| (p, name.to_string())).collect();
         let wired = NodeDef { out: wired, ..qd.clone() };
         let question = node(&format!("{name}.{q}"), &wired, def, backends, default_backend)?;
         questions.insert(q.clone(), Node { out: BTreeMap::new(), ..question });
@@ -333,21 +333,23 @@ fn exists(target: &str, def: &FlowDef) -> bool {
     def.nodes.contains_key(target) || def.outputs.contains_key(target)
 }
 
-/// Puertos de respuesta que el tipo de una pregunta admite, para poder validarla como un nodo suelto.
-fn question_ports(q: &NodeDef) -> Vec<String> {
-    match q.ty {
+/// Puertos de respuesta que un nodo de esta forma admite: los que `validate` exige cablear, sin
+/// contar `error` ni `low-confidence`, que son comunes. Un `batch` no cablea puertos de respuesta:
+/// enrutan sus reglas `route`. El editor los ofrece para poder cablearlos (D6: una sola autoridad).
+pub fn answer_ports(d: &NodeDef) -> Vec<String> {
+    match d.ty {
         // Los mismos que un `noul` suelto: `true` y `false`, con criterios o sin ellos.
-        NodeType::Noul => vec!["true".into(), "false".into()],
-        NodeType::Choice => match &q.criteria {
+        NodeType::Noul | NodeType::Rule => vec!["true".into(), "false".into()],
+        NodeType::Choice => match &d.criteria {
             Some(Criteria::Options(m)) => m.keys().cloned().collect(),
             _ => Vec::new(),
         },
         // Un nivel por tramo `i..i+1`, como los rangos que saca un `score` de sus niveles.
-        NodeType::Score => match &q.criteria {
+        NodeType::Score => match &d.criteria {
             Some(Criteria::Levels(l)) => (0..l.len().saturating_sub(1)).map(|i| format!("{i}..{}", i + 1)).collect(),
             _ => Vec::new(),
         },
-        NodeType::Rule | NodeType::Batch => Vec::new(),
+        NodeType::Batch => Vec::new(),
     }
 }
 
@@ -356,19 +358,19 @@ fn check_ports(
     name: &str,
     d: &NodeDef,
     def: &FlowDef,
-    answer_ports: &[String],
+    puertos: &[String],
     allow_low_confidence: bool,
 ) -> Result<(), FlowError> {
     for (port, target) in &d.out {
         let common = port == ERROR || (allow_low_confidence && port == LOW_CONFIDENCE);
-        if !common && !answer_ports.contains(port) {
+        if !common && !puertos.contains(port) {
             return Err(FlowError::UnknownPort { node: name.into(), port: port.clone() });
         }
         if !def.nodes.contains_key(target) && !def.outputs.contains_key(target) {
             return Err(FlowError::UnknownTarget { node: name.into(), port: port.clone(), target: target.clone() });
         }
     }
-    if let Some(port) = answer_ports.iter().find(|p| !d.out.contains_key(*p)) {
+    if let Some(port) = puertos.iter().find(|p| !d.out.contains_key(*p)) {
         return Err(FlowError::MissingPort { node: name.into(), port: port.clone() });
     }
     Ok(())
@@ -460,6 +462,24 @@ fn check_graph(start: &str, nodes: &BTreeMap<String, Node>) -> Result<(), FlowEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los puertos que el editor ofrece para cablear son los mismos que la validación exige.
+    #[test]
+    fn answer_ports_ofrece_los_puertos_que_la_validacion_exige() {
+        let def = |yaml: &str| serde_yaml::from_str::<NodeDef>(yaml).unwrap();
+        // Un `rule` y un `noul` sin criterios: `true` y `false`.
+        assert_eq!(answer_ports(&def("type: rule\nwhen: \"true\"\nout: {}")), ["true", "false"]);
+        assert_eq!(answer_ports(&def("type: noul\nout: {}")), ["true", "false"]);
+        // Un `choice`: sus opciones, en el orden del mapa.
+        assert_eq!(answer_ports(&def("type: choice\ncriteria: { b: \"B\", a: \"A\" }\nout: {}")), ["a", "b"]);
+        // Un `score`: un tramo por nivel menos uno.
+        assert_eq!(
+            answer_ports(&def("type: score\ncriteria: [\"bajo\", \"medio\", \"alto\"]\nout: {}")),
+            ["0..1", "1..2"]
+        );
+        // Un `batch` no cablea puertos de respuesta: enrutan sus reglas `route`.
+        assert!(answer_ports(&def("type: batch\nquestions: { q: { type: noul } }\nout: {}")).is_empty());
+    }
 
     const BACKENDS: [&str; 2] = ["typesafe", "ollama"];
 

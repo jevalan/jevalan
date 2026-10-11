@@ -41,6 +41,16 @@ fn edge_id(from: &FlowNodeId, port: &str) -> String {
     format!("{}>{port}", key(from))
 }
 
+/// Identificador de una caja, tal como lo usa el pintor: `n:<nodo>` u `o:<salida>`.
+pub fn caja(id: &FlowNodeId) -> String {
+    key(id)
+}
+
+/// Identificador de una arista: `n:<nodo>><puerto>`.
+pub fn arista(from: &FlowNodeId, port: &str) -> String {
+    edge_id(from, port)
+}
+
 /// Recorta a `n` caracteres, con puntos suspensivos si no cabe.
 fn clip(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n.saturating_sub(1)).chain(['…']).collect() }
@@ -171,6 +181,8 @@ pub struct FlowGraph {
     graph: Graph<NodeBox, FlowEdge>,
     built: Option<(Arc<Flow>, u16, u16)>,
     drag_from: Option<(u16, u16)>,
+    /// Identificador de la caja o la arista seleccionada; rataflow la pinta con el acento.
+    selected: Option<String>,
 }
 
 impl Default for FlowGraph {
@@ -181,7 +193,19 @@ impl Default for FlowGraph {
 
 impl FlowGraph {
     pub fn new() -> Self {
-        Self { graph: Graph::new(), built: None, drag_from: None }
+        Self { graph: Graph::new(), built: None, drag_from: None, selected: None }
+    }
+
+    /// Marca la caja o la arista `id` (`n:<nodo>`, `o:<salida>` o `n:<nodo>><puerto>`); `None` limpia.
+    /// Se aplica al momento, porque `build` solo rehace el grafo cuando cambia el flujo o el área.
+    pub fn select(&mut self, id: Option<String>) {
+        match &id {
+            Some(id) if self.graph.node(id).is_some() => self.graph.select_node(id),
+            Some(id) if self.graph.edge(id).is_some() => self.graph.select_edge(id),
+            // Un puerto sin cablear no tiene arista que marcar: se limpia lo anterior y ya está.
+            _ => self.graph.clear_selection(),
+        }
+        self.selected = id;
     }
 
     /// Reconstruye el grafo si cambió la definición o el tamaño del área, conservando pan y zoom.
@@ -224,6 +248,14 @@ impl FlowGraph {
             let _ = self.graph.add_edge(edge);
             if let Some(c) = self.graph.edge_content_mut(&edge_id(&from, &port)) {
                 (c.at, c.room) = (at, room);
+            }
+        }
+        // La selección se vuelve a aplicar: `build` acaba de rehacer el grafo entero.
+        if let Some(id) = self.selected.clone() {
+            if self.graph.node(&id).is_some() {
+                self.graph.select_node(&id);
+            } else if self.graph.edge(&id).is_some() {
+                self.graph.select_edge(&id);
             }
         }
         self.built = Some((flow.clone(), area.width, area.height));
@@ -378,5 +410,38 @@ mod tests {
     fn clip_marks_the_cut() {
         assert_eq!(clip("corto", 8), "corto");
         assert_eq!(clip("demasiado largo", 8), "demasia…");
+    }
+
+    #[test]
+    fn los_identificadores_son_los_del_pintor() {
+        assert_eq!(caja(&FlowNodeId::Node("risks".into())), "n:risks");
+        assert_eq!(caja(&FlowNodeId::Output("allow".into())), "o:allow");
+        assert_eq!(arista(&FlowNodeId::Node("risks".into()), "error"), "n:risks>error");
+    }
+
+    #[test]
+    fn el_pintor_marca_la_caja_y_la_arista_seleccionadas() {
+        let flow = guard();
+        let mut pintor = FlowGraph::new();
+        let area = Rect::new(0, 0, 98, 22);
+        pintor.render(&flow, &FlowActivity::new(), Instant::now(), area, &mut Buffer::empty(area));
+        assert!(pintor.graph.first_selected_node_id().is_none(), "sin selección no hay nada marcado");
+
+        // La selección se aplica al momento: `build` solo rehace el grafo si cambia el flujo o el área.
+        pintor.select(Some(caja(&FlowNodeId::Node("destructive".into()))));
+        assert_eq!(pintor.graph.first_selected_node_id().as_deref(), Some("n:destructive"));
+
+        // Y sobrevive al rehacido que provoca un cambio de área.
+        let otra = Rect::new(0, 0, 99, 22);
+        pintor.render(&flow, &FlowActivity::new(), Instant::now(), otra, &mut Buffer::empty(otra));
+        assert_eq!(pintor.graph.first_selected_node_id().as_deref(), Some("n:destructive"));
+
+        pintor.select(Some(arista(&FlowNodeId::Node("destructive".into()), "false")));
+        assert_eq!(pintor.graph.first_selected_edge_id().as_deref(), Some("n:destructive>false"));
+
+        // Un puerto que no existe no marca nada, y limpia lo anterior.
+        pintor.select(Some(arista(&FlowNodeId::Node("destructive".into()), "inventado")));
+        assert!(pintor.graph.first_selected_edge_id().is_none());
+        assert!(pintor.graph.first_selected_node_id().is_none());
     }
 }

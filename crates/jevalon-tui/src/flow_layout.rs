@@ -34,18 +34,30 @@ pub fn columns(flow: &Flow) -> Vec<(FlowNodeId, Slot)> {
     }
     let mut post = Vec::new();
     dfs(&flow.start, flow, &mut BTreeSet::new(), &mut post);
-    let topo: Vec<&str> = post.into_iter().rev().collect();
+    let alcanzables: Vec<&str> = post.into_iter().rev().collect();
+
+    // Un nodo inalcanzable no sale del recorrido. Un flujo válido no tiene ninguno —`validate` los
+    // denuncia—, pero el borrador del editor sí: un nodo recién añadido, aún sin cablear, ha de verse
+    // para poder cablearlo. Va a una columna propia al final, en el orden de su nombre.
+    let vistos: BTreeSet<&str> = alcanzables.iter().copied().collect();
+    let mut topo = alcanzables;
+    topo.extend(flow.nodes.keys().map(String::as_str).filter(|n| !vistos.contains(n)));
 
     let mut depth: BTreeMap<&str, u16> = BTreeMap::new();
     depth.insert(flow.start.as_str(), 0);
     for n in &topo {
-        let d = depth[n];
+        // El inalcanzable todavía no tiene profundidad: se le dará la última, en cuanto se sepa cuál es.
+        let Some(d) = depth.get(*n).copied() else { continue };
         if let Some(node) = flow.nodes.get(*n) {
             for t in node.out.values() {
                 let e = depth.entry(t.as_str()).or_insert(0);
                 *e = (*e).max(d + 1);
             }
         }
+    }
+    let ultima = depth.values().copied().max().map_or(0, |m| m + 1);
+    for n in &topo {
+        depth.entry(*n).or_insert(ultima);
     }
 
     let mut rows: BTreeMap<u16, u16> = BTreeMap::new();
@@ -127,5 +139,28 @@ mod tests {
     #[test]
     fn layout_is_deterministic() {
         assert_eq!(columns(&guard()), columns(&guard()));
+    }
+
+    /// Un flujo de dibujo con un nodo suelto, como el que arma el editor desde un borrador a medias.
+    fn con_suelto() -> Flow {
+        let flow = guard();
+        let mut nodes = flow.nodes.clone();
+        let mut suelto = flow.nodes["destructive"].clone();
+        suelto.out = [("true".to_string(), "allow".to_string())].into();
+        nodes.insert("suelto".into(), suelto);
+        Flow { nodes, ..flow }
+    }
+
+    #[test]
+    fn un_nodo_inalcanzable_tiene_columna_propia() {
+        let flow = con_suelto();
+        let cols = columns(&flow);
+        let suelto = slot_of(&cols, &FlowNodeId::Node("suelto".into()));
+        let destructivo = slot_of(&cols, &FlowNodeId::Node("destructive".into()));
+        assert!(suelto.col > destructivo.col, "el suelto va a una columna propia al final: {cols:?}");
+        assert_eq!(cols.iter().filter(|(id, _)| *id == FlowNodeId::Node("suelto".into())).count(), 1);
+        // Y sigue habiendo un sitio para cada cosa.
+        let slots: BTreeSet<(u16, u16)> = cols.iter().map(|(_, s)| (s.col, s.row)).collect();
+        assert_eq!(slots.len(), cols.len());
     }
 }
