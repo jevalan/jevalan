@@ -96,6 +96,12 @@ pub fn borrar_pid(nombre: &str) {
 /// parseo sin depender de que `netstat` exista o conteste: lo que puede faltar es el programa, no el
 /// formato. El cotejo del puerto es por el número entero —`ends_with(":8009")`— para que `:8021` no
 /// valga por `:21`, y vale igual para una dirección entre corchetes (`[::]:8009`).
+///
+/// Solo lo llama la rama de Windows de [`proceso_de_puerto`], así que en Linux y macOS quedaría sin
+/// usar y `clippy --all-targets -- -D warnings` se caería por código muerto: de ahí el `allow`, que
+/// no tapa un descuido sino una consecuencia del `cfg`. El día que la otra rama aprenda `ss`/`lsof`,
+/// lo alimentará esta misma función, sin tocar el `allow`.
+#[allow(dead_code)]
 fn pid_en_netstat(texto: &str, port: u16) -> Option<u32> {
     let sufijo = format!(":{port}");
     for linea in texto.lines() {
@@ -169,12 +175,21 @@ mod tests {
     use std::net::TcpListener;
     use std::path::PathBuf;
 
-    /// Un puerto en el que nadie escucha. No se pide uno al sistema y se suelta —entre el `drop` y la
-    /// comprobación queda una carrera, que otro proceso puede ganar—, sino que se usa uno fijo y
-    /// apartado. En esta máquina el rango dinámico empieza en 1024, así que «alto» no lo hace
-    /// privilegiado; lo que lo hace seguro es que un puerto meramente asignado a una conexión
-    /// saliente no contesta a un SYN: nadie está escuchando ahí.
-    const PUERTO_SORDO: u16 = 47_313;
+    /// Un puerto en el que nadie escucha y que **nadie nos puede quitar**: uno por debajo del rango
+    /// dinámico de TCP, que aquí empieza en 1024 (`netsh int ipv4 show dynamicport tcp`: inicio 1024,
+    /// 64511 puertos) y llega hasta el 65535. El sistema reparte los efímeros de ahí, en orden, así
+    /// que un puerto alto —el `47_313` que hubo aquí— puede serle asignado a otra prueba a mitad de
+    /// la corrida; uno por debajo de 1024, nunca. En Unix hay un motivo de más: sin privilegios no
+    /// se puede ocupar.
+    ///
+    /// No se usa un `TcpListener` propio «vinculado pero sin escuchar», que sería lo ideal, porque en
+    /// Rust **no existe**: `TcpListener::bind` llama a `listen` por dentro y contesta —medido; ver el
+    /// informe—. Un puerto sordo ha de ser, por fuerza, un número que nadie ocupe.
+    ///
+    /// Lo que este número sí puede encontrarse: un servicio que ya estuviera escuchando aquí. Si eso
+    /// pasa, la prueba cae **siempre y en el mismo sitio**, no a veces; entonces se elige otro puerto
+    /// por debajo de 1024 y se deja dicho por qué.
+    const PUERTO_SORDO: u16 = 471;
 
     /// Un servidor verosímil y completo, con el nombre que le dé la prueba que lo usa.
     fn servidor(nombre: &str, port: u16) -> Servidor {
@@ -237,7 +252,11 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let vivo = l.local_addr().unwrap().port();
         assert!(puerto_contesta(vivo), "un listener ha de contestar");
-        assert!(!puerto_contesta(PUERTO_SORDO), "y un puerto sordo, no");
+        assert!(
+            !puerto_contesta(PUERTO_SORDO),
+            "algo escucha en el {PUERTO_SORDO} en esta máquina: pon otro puerto por debajo de 1024 en \
+             `PUERTO_SORDO` y dilo, porque no es la sonda quien falla"
+        );
     }
 
     #[test]
