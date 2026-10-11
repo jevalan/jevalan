@@ -4,5 +4,8 @@
 pub mod proceso;
 pub mod registro;
 
-pub use proceso::{Estado, borrar_pid, escribir_pid, estado, pid_de, pid_vivo, proceso_de_puerto, puerto_contesta};
+pub use proceso::{
+    Estado, arrancar, borrar_pid, cola_log, escribir_pid, esperar, estado, parar, pid_de, pid_vivo, proceso_de_puerto,
+    puerto_contesta,
+};
 pub use registro::{Registro, Servidor, dir_pids, escribir, leer, ruta_por_defecto};
