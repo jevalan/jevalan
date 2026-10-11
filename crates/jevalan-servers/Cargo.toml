@@ -1,0 +1,10 @@
+[package]
+name = "jevalan-servers"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jevalan-daemon = { path = "../jevalan-daemon" }
+serde.workspace = true
+serde_yaml = "0.9"
