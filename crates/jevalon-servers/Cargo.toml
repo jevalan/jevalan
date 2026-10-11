@@ -1,0 +1,10 @@
+[package]
+name = "jevalon-servers"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jevalon-daemon = { path = "../jevalon-daemon" }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
