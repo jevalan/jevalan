@@ -51,9 +51,17 @@ Without `--config` the daemon uses `JEVALON_CONFIG` if set, or built-in defaults
 
 ### Where the build artifacts go, and the sandbox trap
 
-`CARGO_TARGET_DIR` is set for the user to this repository's own `target/`, and `TEMP`/`TMP` to `G:\dev\tmp`, so that
-the system disk stays out of the way. A `target/` on `G:\dev\targets` was tried and abandoned: it works for your own
-builds but not from a sandboxed session, so it made the default `cargo` invocation fail.
+`CARGO_TARGET_DIR` is set for the user to this repository's own `target/`. A `target/` on `G:\dev\targets` was tried
+and abandoned: it works for your own builds but not from a sandboxed session, so it made the default `cargo`
+invocation fail.
+
+**Do not point the user's `TEMP`/`TMP` at `G:` (or anywhere outside the system disk).** That was tried, and it breaks
+every agent session in a way that looks like something else entirely: the harness materialises a temporary ACL grant
+in the *user* temp directory for each command it runs, `G:` is outside what its sandbox can reach, and the grant and
+its cleanup both fail — so *no* shell command starts at all, not even a read, with the message
+`sandbox-local windows-acl temp grant materialization failed`. The variables were restored to
+`C:\Users\<user>\AppData\Local\Temp`; the harness has to be restarted (it caches the environment it started with) for
+the sandbox to work again. `G:\dev\tmp` may still be used per-command with `$env:TEMP`, which is harmless.
 
 **An agent running under the DeepSeek Harness sandbox cannot write anywhere outside its session workspace**, and that
 includes `G:`. Its confined processes may write only under the workspace root and one per-session directory inside
