@@ -1,3 +1,4 @@
+mod edit;
 mod fixtures;
 mod hook;
 mod lab;
@@ -56,6 +57,20 @@ enum Cmd {
         /// Fichero de configuración; sin él, `JEVALON_CONFIG` o los valores por defecto.
         #[arg(long)]
         config: Option<PathBuf>,
+    },
+    /// Editor visual de flujos: abre un `flows/*.yaml` y lo edita sin publicarlo.
+    Edit {
+        /// Fichero del flujo que se abre.
+        file: PathBuf,
+        /// Dirección del daemon; sin ella, la de `daemon.json`, y sin ella ninguna.
+        #[arg(long)]
+        url: Option<String>,
+        /// Token del daemon, si exige autenticación.
+        #[arg(long, env = "JEVALON_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+        /// No escuchar el bus de eventos (solo se pierde la telemetría).
+        #[arg(long)]
+        no_events: bool,
     },
     /// Cliente de agentes externos.
     Hook {
@@ -203,6 +218,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Serve { config } => serve(config),
+        Cmd::Edit { file, url, token, no_events } => edit::run(edit::Opts { file, url, token, no_events }),
         Cmd::Hook { client: HookClient::ClaudeCode { mode } } => hook::run(mode),
         Cmd::Lab { action } => lab::run(action),
         Cmd::Shadow { action } => match action {

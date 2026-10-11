@@ -697,6 +697,74 @@ cargo run -p jevalon -- tui --fake --fx full --fake-rate 5.0 --fake-seed 12345
 | `t` | Toggle between the node path (default) and the event timeline |
 | `esc` | Back |
 
+## Editor visual de flujos
+
+`jevalon edit flows/tool-risk-local.yaml` abre un flujo en un banco de trabajo que edita **el YAML tal
+cual**: al guardar se reescriben solo los nodos tocados, así que los comentarios, el orden y las
+calibraciones escritas a mano sobreviven. Nada se publica: el borrador no entra en el registro del
+daemon, y el fichero es el que el vigilante recarga cuando se guarda. Un YAML que no parsea se abre en
+solo lectura, con el error en la banda inferior.
+
+Design: [`docs/superpowers/specs/2026-10-10-flow-editor-design.md`](superpowers/specs/2026-10-10-flow-editor-design.md).
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `<FICHERO>` | Flujo que se abre | (obligatorio) |
+| `--url` | Daemon whose verdict validates the draft | `daemon.json`, if any |
+| `--token` | Daemon token (also `JEVALON_TOKEN`) | none |
+| `--no-events` | Do not listen to the event bus: only telemetry is lost | off |
+
+### Editor keys
+
+| Key | Action |
+|---|---|
+| `tab` | Move between the three zones: graph, inspector, bottom band |
+| `arrows` or `hjkl` | In the graph, move the selection through nodes and ports; in the inspector, through its fields |
+| `e` (or `enter`) | Edit the selected field of the inspector |
+| `enter` | Confirm the field in the draft (never on disk) |
+| `esc` | Cancel the field being edited, or the open menu or confirmation |
+| `a` | Add a node: one-line menu with the type (`rule`, `noul`, `choice`, `score`, `batch`) |
+| `d` | Delete the selected node, with confirmation |
+| `c` | Rewire the selected port: one-line menu with the destinations |
+| `s` | Save by patches, with a `.bak` copy |
+| `g` | Save aside as `<nombre>.editado.yaml`, offered only when the file changed underneath |
+| `r` | Reload from disk, discarding the draft, with confirmation |
+| `q` | Quit, warning if there are unsaved changes |
+
+While the parser reports an error the save is disabled, the guilty node is named in the bottom band,
+and the band goes red. If the daemon does not answer, validation falls back to the local parser —the
+same `jevalon_flow::parse`— and the band says so.
+
+### Guion manual, con la copia y no con el flujo que sirve
+
+`flows/tool-risk-local.yaml` **decide en producción**: el hook de Claude Code y el plugin de DSH lo
+consultan, y el vigilante del daemon recarga en caliente cuanto se guarda. Por eso el guion trabaja
+sobre una copia y comprueba al final que el original no se ha tocado:
+
+```powershell
+$guion = Join-Path $env:TEMP 'jevalon-editor-guion'
+New-Item -ItemType Directory -Force $guion | Out-Null
+Copy-Item flows/tool-risk-local.yaml (Join-Path $guion 'tool-risk-local.yaml') -Force
+cargo run -p jevalon -- edit (Join-Path $guion 'tool-risk-local.yaml')
+```
+
+1. Con `→` se recorre `rm_root`, sus puertos `true` y `false`, `pipe_sh`, y así hasta `risks`; con `tab`
+   se pasa al inspector y con `↑`/`↓` se recorren sus campos.
+2. Sobre `risks`, con `e` se edita `route 1 when` y se cambia `0.55` por `0.6` en sus cuatro
+   comparaciones. La banda inferior dice `válido` y `borrador sin publicar: 1 cambios`.
+3. Se estropea a propósito: se borra el final de la expresión y se confirma con `enter`. La banda dice
+   `inválido: risks.route: expresión CEL inválida: …` y `s` no escribe nada.
+4. Se corrige, `enter`, y `s`: la banda dice `guardado: 1 nodos reescritos` y vuelve a
+   `borrador sin publicar`, ya sin cuenta porque no queda ningún cambio. El fichero conserva su
+   cabecera de comentarios y aparece `tool-risk-local.yaml.bak`.
+5. `q` sale. Después, el banco sigue en verde y el flujo que sirve sigue siendo el de `flows/`:
+
+```powershell
+cargo run -p jevalon -- lab check --lab-dir lab --config lab/config.yaml
+cargo run -p jevalon -- lab offline --lab-dir lab --config lab/config.yaml
+git status --porcelain flows/     # sin salida: intacto
+```
+
 ## Verification
 
 ```bash

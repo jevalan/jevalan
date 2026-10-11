@@ -118,3 +118,16 @@ fn mock_specialist_is_hidden_from_help() {
     let help = String::from_utf8_lossy(&jevalon(&["--help"]).stdout).into_owned();
     assert!(!help.contains("mock-specialist"), "{help}");
 }
+
+#[test]
+fn edit_help_lists_the_file_and_the_daemon_options() {
+    let help = String::from_utf8_lossy(&jevalon(&["edit", "--help"]).stdout).into_owned();
+    assert!(help.contains("FICHERO") || help.contains("FILE") || help.contains("<file>"), "{help}");
+    assert!(help.contains("--url") && help.contains("--no-events"), "{help}");
+}
+
+#[test]
+fn edit_without_a_file_is_refused() {
+    let out = jevalon(&["edit"]);
+    assert!(!out.status.success(), "sin fichero no hay nada que abrir");
+}

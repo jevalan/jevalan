@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 jevalon-daemon = { path = "../jevalon-daemon" }
+jevalon-edit = { path = "../jevalon-edit" }
 jevalon-tui = { path = "../jevalon-tui" }
 jevalon-lab = { path = "../jevalon-lab" }
 jevalon-hub = { path = "../jevalon-hub" }
