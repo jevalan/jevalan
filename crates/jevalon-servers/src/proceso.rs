@@ -163,7 +163,7 @@ pub fn estado(s: &Servidor) -> Estado {
     }
 }
 
-/// Lanza el servidor **desacoplado**, de modo que sobreviva al cierre de jevalon.
+/// Lanza el servidor sin consola propia y con su salida añadida al `log` del registro.
 ///
 /// Antes de lanzar nada se pregunta **de quién es el puerto**, no solo si contesta: desde que
 /// [`Estado::Listo`] exige `.pid` nuestro y vivo (tarea 2), un puerto que contesta sin `.pid` nuestro
@@ -173,7 +173,17 @@ pub fn estado(s: &Servidor) -> Estado {
 /// ventana es la más ancha de todas, y un segundo proceso se pelearía con el primero por el puerto y
 /// por la memoria de la máquina.
 ///
-/// El proceso se crea sin consola y con su salida añadida al `log` del registro.
+/// Del desacoplado, lo que se promete y lo que no: el proceso se crea con `DETACHED_PROCESS`, de modo
+/// que **no hereda la consola** de jevalon, y su salida va al `log` y no a una pantalla. Que además
+/// sobreviva al cierre de jevalon **no lo ha medido ninguna prueba** —en Windows un hijo no muere con
+/// su padre, así que debería, pero es una propiedad del sistema, no de estas banderas— y por eso no
+/// se afirma. `CREATE_NO_WINDOW` no se usa: la documentación de `CreateProcess` dice que se ignora
+/// cuando va junto a `DETACHED_PROCESS`, así que llevarlo era una bandera de adorno.
+///
+/// Y el aviso del `.pid`, que es el precio de creérselo: si el sistema reutilizó el pid anotado para
+/// otro proceso, un servidor que ya murió se lee como [`Estado::Cargando`] y esto devuelve `Ok` sin
+/// lanzar nada —un no-op silencioso—. Su espejo está en [`parar`], donde el mismo error mata a ese
+/// poseedor inocente del pid.
 pub fn arrancar(s: &Servidor) -> Result<(), String> {
     match estado(s) {
         // Ya listo, o ya cargando: en los dos casos hay un proceso nuestro vivo y no hay nada que
@@ -201,13 +211,14 @@ pub fn arrancar(s: &Servidor) -> Result<(), String> {
     for (k, v) in &s.env {
         cmd.env(k, v);
     }
-    // Sin consola: si jevalon muere, el servidor no muere con su ventana.
+    // Sin consola propia: el hijo no hereda la de jevalon, y su salida va al `log`. Basta con
+    // `DETACHED_PROCESS`; `CREATE_NO_WINDOW` se ignora cuando va con él —lo dice la documentación de
+    // `CreateProcess`—, de modo que ponerlo era ruido.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        cmd.creation_flags(DETACHED_PROCESS);
     }
     let hijo = cmd.spawn().map_err(|e| format!("no se puede lanzar «{}»: {e}", s.command))?;
     escribir_pid(&s.nombre, hijo.id())
@@ -241,46 +252,43 @@ pub fn esperar(s: &Servidor) -> Estado {
     }
 }
 
-/// Mata el proceso anotado en el `.pid`. **Nunca** mata «lo que ocupe el puerto»: si el puerto lo
-/// ocupa un proceso ajeno, se informa y no se toca. Devuelve `false` si ya no estaba.
+/// Mata el proceso anotado en el `.pid`, **con su árbol** (`taskkill /T`), y no toca lo que no
+/// arrancamos. Devuelve `false` si ya no estaba.
+///
+/// Al `.pid` vivo **no se le compara con quien sostiene el socket**, y es deliberado: un `serve.bat`
+/// —el de Kev, el de Laya— deja el `.pid` apuntando al `cmd.exe` que lo lanzó, y el socket lo
+/// sostiene **su hijo**, el python del venv. Compararlos convertía en «ajeno» al servidor que
+/// nosotros mismos habíamos arrancado, mientras [`estado`] lo daba por `Listo` en el mismo instante:
+/// `parar` se negaba y el servidor se quedaba vivo. Matar el proceso anotado y su árbol es lo que se
+/// pidió, y es lo único que funciona con un `.bat`.
+///
+/// Lo que cede, dicho: si el sistema reutilizó el pid anotado para otro proceso, se mata a ese otro
+/// —el `.pid` es la única prueba de propiedad que hay, y se le cree—. Ajeno es, por tanto, lo que
+/// **no** tiene un `.pid` nuestro vivo detrás.
 pub fn parar(s: &Servidor) -> Result<bool, String> {
     let Some(pid) = pid_de(&s.nombre) else {
-        // Sin `.pid`: si el puerto contesta, es de otro, y eso no se toca.
+        // Sin `.pid` no hay nada nuestro que matar: si el puerto contesta, es de otro.
         if puerto_contesta(s.port) {
             return Err(format!("el puerto {} lo ocupa un proceso ajeno: no se toca", s.port));
         }
         return Ok(false);
     };
     if !pid_vivo(pid) {
-        // Caduco: se retira aquí, porque `estado` es puro y no escribe (tarea 2). Y si el puerto lo
-        // ocupa otro, se dice: es más útil que un «ok» sobre un fichero que ya no vale.
-        ajeno_si_contesta(s)?;
+        // Caduco: se retira aquí, porque `estado` es puro y no escribe (tarea 2), y **antes** de decir
+        // nada del puerto: es el fichero de un proceso que ya no existe, y nadie más va a retirarlo.
+        // Si además el puerto lo ocupa otro, se dice: es más útil que un «ok» sobre un fichero que ya
+        // no vale.
+        let ocupado = puerto_contesta(s.port);
         borrar_pid(&s.nombre);
+        if ocupado {
+            return Err(format!("el puerto {} lo ocupa un proceso ajeno: no se toca", s.port));
+        }
         return Ok(false);
     }
-    // Vivo, pero puede que el puerto no sea suyo (o que el sistema le haya reasignado el pid): el
-    // `.pid` es justo lo que está en duda, así que se pregunta **quién escucha de verdad**.
-    ajeno_si_contesta(s)?;
+    // Vivo y nuestro: se mata **el árbol**, y con él los hijos que sostengan el puerto.
     matar(pid)?;
     borrar_pid(&s.nombre);
     Ok(true)
-}
-
-/// Si el puerto lo ocupa un proceso que **no** es el nuestro, lo dice y no deja seguir.
-///
-/// Se pregunta a `proceso_de_puerto` —quien escucha de verdad— y no al `.pid`, que es lo que está en
-/// duda. Un guardián que comparase `pid` con `pid_de(...).unwrap_or(pid)` no podría ser nunca
-/// verdadero: cuando no hay `.pid` devolvería el mismo `pid`. Ese fue un defecto de este plan.
-fn ajeno_si_contesta(s: &Servidor) -> Result<(), String> {
-    if !puerto_contesta(s.port) {
-        return Ok(());
-    }
-    let nuestro = pid_de(&s.nombre);
-    let dueno = proceso_de_puerto(s.port);
-    if dueno.is_some() && dueno != nuestro {
-        return Err(format!("el puerto {} lo ocupa un proceso ajeno: no se toca", s.port));
-    }
-    Ok(())
 }
 
 /// Mata un proceso por su pid, con `taskkill` en Windows y `kill` en el resto.
@@ -311,6 +319,12 @@ mod tests {
     //! lanzan procesos hijos y abren puertos de verdad. Por eso cada prueba usa su propio nombre de
     //! servidor —corren en paralelo y comparten el directorio—, y por eso un pánico a mitad puede
     //! dejar un `.pid` huérfano y un hijo vivo: es el precio de probar lo que se toca.
+    //!
+    //! Y son **Windows de hecho**, aunque el crate compile en cualquier parte: el andamio llama a
+    //! `cmd`, a `ping -n`, a `tasklist` y a `netstat`, y la prueba del árbol lanza un `powershell` y
+    //! un `.bat`. En Linux o macOS compilarían —el `cfg` de [`Hijo`] y el de `matar` existen—, pero
+    //! no pasarían: allí `proceso_de_puerto` devuelve `None` por diseño y no hay `cmd /c` que valga.
+    //! Soportar esos sistemas es un trabajo aparte, no un descuido que estas pruebas puedan tapar.
 
     use super::*;
     use std::net::TcpListener;
@@ -412,14 +426,105 @@ mod tests {
         PUERTO_SORDO
     }
 
+    /// Un `.bat` que lanza un hijo que **sostiene el puerto**, y deja dicho en un fichero cuál abrió.
+    ///
+    /// Es la forma de un `serve.bat` de verdad —el de Kev, el de Laya—, sin su venv: `arrancar` anota
+    /// el pid del `cmd.exe`, y el socket lo abre **su hijo**. El banco de pruebas no tenía este caso
+    /// —su único hijo, `cmd /c ping`, no abre puertos—, y por eso la rama de `parar` que decidía si
+    /// el puerto era ajeno llegó a producción sin ejercitarse (Crítico C1 de la revisión 1).
+    ///
+    /// El puerto lo elige el hijo, no la prueba: reservarlo aquí para pasárselo sería quedárnoslo
+    /// nosotros, y soltarlo para que él lo tomara sería una carrera con las demás pruebas. El hijo
+    /// pide el 0 —«el que haya»— y escribe el elegido en un fichero, que es lo único que la prueba no
+    /// puede saber de antemano.
+    struct EscuchaDeVerdad {
+        dir: PathBuf,
+        fichero_puerto: PathBuf,
+    }
+
+    impl EscuchaDeVerdad {
+        fn nueva(etiqueta: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("escucha-{etiqueta}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let fichero_puerto = dir.join("puerto.txt");
+            // `cmd` no sabe abrir un socket, así que el hijo que escucha ha de ser otro; PowerShell
+            // está en toda máquina Windows y no añade dependencias al crate. La ruta del fichero va
+            // entre comillas simples —para que `cmd` no la toque— y el `-Command` entero entre dobles.
+            let linea = format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"$l = New-Object \
+                 System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0); $l.Start(); \
+                 [System.IO.File]::WriteAllText('{}', [string]$l.LocalEndpoint.Port); \
+                 Start-Sleep -Seconds 45\"",
+                fichero_puerto.display()
+            );
+            std::fs::write(dir.join("escucha.bat"), format!("@echo off\r\n{linea}\r\n")).unwrap();
+            Self { dir, fichero_puerto }
+        }
+
+        /// El servidor del registro apuntando a ese `.bat`.
+        ///
+        /// `port` es el que [`arrancar`] mira **antes** de lanzar —ha de estar libre para que lance—;
+        /// el de verdad se sabe después, y quien llame ha de corregirlo.
+        fn servidor(&self, nombre: &str, port: u16) -> Servidor {
+            Servidor {
+                nombre: nombre.into(),
+                port,
+                command: self.dir.join("escucha.bat").display().to_string(),
+                cwd: self.dir.clone(),
+                env: Default::default(),
+                ready_ms: 15_000,
+                log: self.dir.join("escucha.log"),
+            }
+        }
+
+        /// El puerto que el hijo dice haber abierto, o `None` si no lo dice a tiempo.
+        fn puerto_abierto(&self) -> Option<u16> {
+            let limite = std::time::Instant::now() + Duration::from_secs(30);
+            while std::time::Instant::now() < limite {
+                // El fichero puede pillarse a medio escribir; el reintento lo cubre.
+                if let Ok(texto) = std::fs::read_to_string(&self.fichero_puerto)
+                    && let Ok(puerto) = texto.trim().parse()
+                {
+                    return Some(puerto);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            None
+        }
+    }
+
+    impl Drop for EscuchaDeVerdad {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
     /// Un `cmd` lanzado por [`arrancar`], que ha de morir pase lo que pase.
     ///
     /// Existe porque una afirmación que caiga antes de `parar` dejaría un `ping` vivo treinta
     /// segundos **y** su `.pid` en el directorio de datos: el mismo daño que una prueba en rojo,
     /// pero silencioso. `parar` lo mata por la vía normal; esto es la red por si no se llega.
+    ///
+    /// Mira **dos** sitios, y el segundo es el que importa cuando algo falla: lo que diga el `.pid`
+    /// del disco —puede apuntar a un segundo lanzamiento que la prueba no llegó a ver— y el pid que
+    /// la prueba conoció. Con `pid: None` sirve también para las pruebas donde no hay un proceso
+    /// propio conocido de antemano y solo queda un fichero que retirar (M4 de la revisión 1).
     struct Guardia {
         nombre: String,
-        pid: u32,
+        pid: Option<u32>,
+    }
+
+    impl Guardia {
+        /// La guardia del caso corriente: se sabe de antemano qué proceso se lanzó.
+        fn nueva(nombre: &str, pid: u32) -> Self {
+            Self { nombre: nombre.to_string(), pid: Some(pid) }
+        }
+
+        /// La guardia en la que solo el fichero sabe qué hay que matar —y qué hay que retirar—.
+        fn del_fichero(nombre: &str) -> Self {
+            Self { nombre: nombre.to_string(), pid: None }
+        }
     }
 
     impl Drop for Guardia {
@@ -429,7 +534,9 @@ mod tests {
             if let Some(anotado) = pid_de(&self.nombre) {
                 let _ = matar(anotado);
             }
-            let _ = matar(self.pid);
+            if let Some(pid) = self.pid {
+                let _ = matar(pid);
+            }
             borrar_pid(&self.nombre);
         }
     }
@@ -643,6 +750,7 @@ Conexiones activas
         // Ajeno: el listener de esta misma prueba, sin `.pid` que lo reclame.
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let ajeno = format!("ya-vivo-ajeno-{}", std::process::id());
+        let _guardia_ajeno = Guardia::del_fichero(&ajeno);
         let s = Servidor { nombre: ajeno.clone(), ..servidor_que_escucha(&ajeno, l.local_addr().unwrap().port()) };
         let r = arrancar(&s);
         assert!(r.is_err(), "sobre un puerto ajeno no se lanza: {r:?}");
@@ -654,6 +762,9 @@ Conexiones activas
         let nuestro = format!("ya-vivo-nuestro-{}", std::process::id());
         let mut hijo = Hijo::new();
         escribir_pid(&nuestro, hijo.pid()).unwrap();
+        // Si una afirmación cae, ni el `.pid` ni un `ping` que `arrancar` hubiera lanzado de más han
+        // de quedarse: la guardia mira el fichero, que es quien sabría de ese segundo proceso.
+        let _guardia_nuestro = Guardia::del_fichero(&nuestro);
         let s = Servidor { nombre: nuestro.clone(), ..servidor_que_escucha(&nuestro, l.local_addr().unwrap().port()) };
         assert!(arrancar(&s).is_ok(), "un servidor ya listo no se vuelve a lanzar");
         assert_eq!(pid_de(&nuestro), Some(hijo.pid()), "y el pid anotado sigue siendo el suyo");
@@ -686,7 +797,7 @@ Conexiones activas
         let pid = pid_de(&nombre).expect("queda anotado");
         // De aquí en adelante el hijo ha de morir pase lo que pase; `parar` lo hará antes, por la vía
         // normal, y el `Drop` de la guardia es la red por si una afirmación cae antes.
-        let _guardia = Guardia { nombre: nombre.clone(), pid };
+        let _guardia = Guardia::nueva(&nombre, pid);
         assert!(pid_vivo(pid), "y el proceso vive");
 
         assert!(parar(&s).unwrap(), "y se puede parar");
@@ -712,7 +823,7 @@ Conexiones activas
         let s = servidor_que_escucha(&nombre, puerto_libre());
         arrancar(&s).expect("se lanza");
         let pid = pid_de(&nombre).expect("queda anotado");
-        let _guardia = Guardia { nombre: nombre.clone(), pid };
+        let _guardia = Guardia::nueva(&nombre, pid);
         // El `ping` no abre puerto, así que el servidor está «cargando»: es justo la ventana en la
         // que el plan solo miraba el puerto y lanzaba un segundo proceso.
         assert_eq!(estado(&s), Estado::Cargando);
@@ -720,6 +831,46 @@ Conexiones activas
         arrancar(&s).expect("la segunda vez no ha de ser un error: ya está en marcha");
         assert_eq!(pid_de(&nombre), Some(pid), "el pid no ha cambiado: no se lanzó otro");
         assert!(parar(&s).unwrap(), "y el que estaba se puede parar");
+    }
+
+    /// El ciclo entero sobre un proceso cuyo **hijo** sostiene el puerto, que es lo que hace un
+    /// `serve.bat` de verdad: `arrancar` anota el pid del `cmd.exe`, el socket lo abre su hijo, y
+    /// `estado` ha de decir `Listo` y `parar` ha de pararlo.
+    ///
+    /// Es la reproducción del Crítico C1 dentro de la suite, y sin ella el arreglo no queda
+    /// protegido: con `parar` comparando el pid del `.pid` con el dueño del socket, aquí sale un
+    /// `Err` «ajeno» y el servidor que nosotros mismos lanzamos se queda vivo. Es, además, lo que la
+    /// spec §8 pide de `down` («`up` + `estado` + `down` sobre un comando largo trivial»).
+    #[test]
+    fn parar_mata_el_arbol_aunque_el_socket_lo_sostenga_su_hijo() {
+        let nombre = format!("arbol-{}", std::process::id());
+        let escucha = EscuchaDeVerdad::nueva("arbol");
+        // El puerto que `arrancar` mira antes de lanzar ha de estar libre; el de verdad lo elige el
+        // hijo, así que se empieza por el sordo y se corrige en cuanto el hijo lo dice.
+        let mut s = escucha.servidor(&nombre, puerto_libre());
+        arrancar(&s).expect("el .bat se lanza");
+        let pid_del_cmd = pid_de(&nombre).expect("queda anotado el pid del cmd");
+        let _guardia = Guardia::nueva(&nombre, pid_del_cmd);
+
+        let puerto = escucha.puerto_abierto().expect("el hijo ha de decir qué puerto abrió");
+        s.port = puerto;
+
+        // Las dos caras del mismo instante: `estado` lo da por listo y `parar` ha de poder pararlo.
+        assert_eq!(estado(&s), Estado::Listo, "el puerto contesta y el proceso es nuestro");
+        // Y el socket **no** es del `cmd.exe`: lo sostiene su hijo. Si esto dejara de ser cierto, la
+        // prueba estaría hablando de otro caso —el de la tarea 2— y conviene saberlo.
+        match proceso_de_puerto(puerto) {
+            Some(dueno) => assert_ne!(dueno, pid_del_cmd, "el socket ha de ser del hijo, no del cmd anotado"),
+            None => eprintln!("netstat no dijo quién sostiene {puerto}: no se puede afirmar el reparto"),
+        }
+
+        assert!(parar(&s).unwrap(), "ha de parar el servidor que arrancamos, no llamarlo ajeno");
+        assert!(pid_de(&nombre).is_none(), "y el `.pid` se retira");
+        let limite = std::time::Instant::now() + Duration::from_secs(10);
+        while puerto_contesta(puerto) && std::time::Instant::now() < limite {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!puerto_contesta(puerto), "y el puerto queda libre");
     }
 
     /// La mitad que le toca a [`parar`] de la limpieza del `.pid` caduco: un fichero que apunta a un
@@ -732,6 +883,7 @@ Conexiones activas
         let pid = hijo.pid();
         hijo.matar();
         escribir_pid(&nombre, pid).unwrap();
+        let _guardia = Guardia::del_fichero(&nombre);
         let s = servidor_que_escucha(&nombre, puerto_libre());
 
         assert!(!parar(&s).unwrap(), "no había nada que parar");
@@ -744,13 +896,15 @@ Conexiones activas
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let nombre = format!("ajeno-{}", std::process::id());
         escribir_pid(&nombre, u32::MAX).unwrap();
+        let _guardia = Guardia::del_fichero(&nombre);
         let s = Servidor { nombre: nombre.clone(), ..servidor_que_escucha(&nombre, l.local_addr().unwrap().port()) };
         let r = parar(&s);
         assert!(r.is_err(), "ha de negarse y decir por qué: {r:?}");
         assert!(r.unwrap_err().contains("ajeno"), "y el motivo ha de ser que el puerto es de otro");
-        // El plan no borraba el `.pid` en este camino —`ajeno_si_contesta` corta antes—, así que la
-        // prueba lo retira ella misma: dejarlo sería una prueba que ensucia el directorio de datos.
-        borrar_pid(&nombre);
+        // Y el `.pid` del muerto **se retira también aquí**: no hay ningún proceso que respetar —el
+        // que nombra ya no existe—, y dejarlo sería un dueño fantasma que nadie va a limpiar, porque
+        // el único momento en que se sabe que ese fichero no vale es este. (Menor M1 de la revisión.)
+        assert!(pid_de(&nombre).is_none(), "el `.pid` caduco se retira aunque el puerto sea de otro");
         let _ = l;
     }
 
@@ -758,17 +912,29 @@ Conexiones activas
     fn esperar_se_rinde_cuando_vence_el_plazo() {
         // Un puerto libre y un `ready_ms` corto: ha de devolver `Caido`/`SinArrancar` sin colgarse.
         let s = Servidor { ready_ms: 400, ..servidor_que_escucha("nunca", puerto_libre()) };
-        let t0 = std::time::Instant::now();
-        let e = esperar(&s);
-        assert!(!matches!(e, Estado::Listo), "no puede estar listo: {e:?}");
-        assert!(t0.elapsed() < Duration::from_secs(3), "y no puede colgarse");
+        // No se mide el reloj de `esperar`, que sería una carrera con la máquina: se monta un
+        // **vigilante**. El defecto que esta prueba persigue es un cuelgue, y un cuelgue no se ve
+        // comparando un cronómetro —se ve porque el mensaje no llega nunca—. Así la prueba cae sola
+        // con un motivo, en vez de colgar la suite entera; y el plazo del vigilante es tan ancho
+        // —diez segundos para un `ready_ms` de cuatrocientos milisegundos— que una máquina cargada
+        // no lo roza.
+        let (aviso, espera) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = aviso.send(esperar(&s));
+        });
+        match espera.recv_timeout(Duration::from_secs(10)) {
+            Ok(e) => assert!(!matches!(e, Estado::Listo), "no puede estar listo: {e:?}"),
+            Err(_) => panic!("`esperar` no volvió en 10 s con un `ready_ms` de 400 ms: se ha colgado"),
+        }
     }
 
     /// La mitad que le toca a [`esperar`] de la limpieza del `.pid` caduco: [`estado`] es puro y no
     /// escribe (tarea 2), así que el fichero de un proceso muerto se retira aquí, en cuanto se sabe
-    /// que no hay nada que esperar. Sin esto, un `.pid` huérfano se queda en el disco para siempre, y
-    /// el `ready_ms` largo de la prueba es a propósito: si `esperar` no se diera cuenta de que el
-    /// proceso murió, tardaría cinco segundos en volver, y el plazo medido lo delata.
+    /// que no hay nada que esperar. Sin esto, un `.pid` huérfano se queda en el disco para siempre.
+    ///
+    /// La prueba **no** mira el reloj: lo que distingue a `esperar` dándose cuenta de la muerte de
+    /// agotar el plazo es el propio `.pid` —las dos ramas devuelven `Caido`, pero solo la primera
+    /// retira el fichero—, y esa es la propiedad que se afirma.
     #[test]
     fn esperar_retira_el_pid_caduco() {
         let nombre = format!("caduco-{}", std::process::id());
@@ -776,11 +942,10 @@ Conexiones activas
         let pid = hijo.pid();
         hijo.matar();
         escribir_pid(&nombre, pid).unwrap();
+        let _guardia = Guardia::del_fichero(&nombre);
         let s = Servidor { ready_ms: 5_000, ..servidor_que_escucha(&nombre, puerto_libre()) };
 
-        let t0 = std::time::Instant::now();
         assert_eq!(esperar(&s), Estado::Caido, "un proceso muerto no se espera");
-        assert!(t0.elapsed() < Duration::from_secs(3), "y se ha de saber en seguida, sin agotar el plazo");
         assert!(pid_de(&nombre).is_none(), "y el `.pid` caduco se retira al saberlo");
     }
 
