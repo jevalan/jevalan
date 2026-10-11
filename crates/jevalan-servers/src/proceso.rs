@@ -173,12 +173,15 @@ pub fn estado(s: &Servidor) -> Estado {
 /// ventana es la más ancha de todas, y un segundo proceso se pelearía con el primero por el puerto y
 /// por la memoria de la máquina.
 ///
-/// Del desacoplado, lo que se promete y lo que no: el proceso se crea con `DETACHED_PROCESS`, de modo
-/// que **no hereda la consola** de jevalan, y su salida va al `log` y no a una pantalla. Que además
-/// sobreviva al cierre de jevalan **no lo ha medido ninguna prueba** —en Windows un hijo no muere con
-/// su padre, así que debería, pero es una propiedad del sistema, no de estas banderas— y por eso no
-/// se afirma. `CREATE_NO_WINDOW` no se usa: la documentación de `CreateProcess` dice que se ignora
-/// cuando va junto a `DETACHED_PROCESS`, así que llevarlo era una bandera de adorno.
+/// Del desacoplado, lo que se promete y lo que no: el proceso se crea **sin consola** —con
+/// `CREATE_NO_WINDOW` y `DETACHED_PROCESS`—, de modo que no hereda la de jevalan ni saca una ventana
+/// propia, y su salida va al `log` y no a una pantalla. Que además sobreviva al cierre de jevalan
+/// **no lo ha medido ninguna prueba** —en Windows un hijo no muere con su padre, así que debería, pero
+/// es una propiedad del sistema, no de estas banderas— y por eso no se afirma.
+///
+/// La segunda bandera no es adorno, aunque la documentación de `CreateProcess` diga que se ignora
+/// junto a `DETACHED_PROCESS`: con solo `DETACHED_PROCESS`, cada `arrancar` abría una ventana de
+/// consola. Se descubrió porque el banco de pruebas hacía parpadear una por cada `ping` que lanzaba.
 ///
 /// Y el aviso del `.pid`, que es el precio de creérselo: si el sistema reutilizó el pid anotado para
 /// otro proceso, un servidor que ya murió se lee como [`Estado::Cargando`] y esto devuelve `Ok` sin
@@ -211,14 +214,18 @@ pub fn arrancar(s: &Servidor) -> Result<(), String> {
     for (k, v) in &s.env {
         cmd.env(k, v);
     }
-    // Sin consola propia: el hijo no hereda la de jevalan, y su salida va al `log`. Basta con
-    // `DETACHED_PROCESS`; `CREATE_NO_WINDOW` se ignora cuando va con él —lo dice la documentación de
-    // `CreateProcess`—, de modo que ponerlo era ruido.
+    // Sin consola propia: el hijo no hereda la de jevalan, y su salida va al `log`.
+    //
+    // Van **las dos** banderas. `CREATE_NO_WINDOW` no es ruido aunque el manual diga que se ignora
+    // junto a `DETACHED_PROCESS`: medido en esta máquina, con solo `DETACHED_PROCESS` cada `arrancar`
+    // saca una ventana de consola —y las pruebas llaman a `arrancar` con comandos `ping`, así que una
+    // corrida deja media docena de parpadeos—. Vale lo que se observa, no lo que promete el manual.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(DETACHED_PROCESS);
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     }
     let hijo = cmd.spawn().map_err(|e| format!("no se puede lanzar «{}»: {e}", s.command))?;
     escribir_pid(&s.nombre, hijo.id())
