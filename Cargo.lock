@@ -1377,6 +1377,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jevalon-daemon",
+ "jevalon-edit",
  "jevalon-hub",
  "jevalon-lab",
  "jevalon-tui",
