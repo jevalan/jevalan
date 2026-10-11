@@ -6,8 +6,8 @@ rust-version.workspace = true
 
 [dependencies]
 jevalan-events.workspace = true
-jevalan-flow = { path = "../jevalan-flow" }
-jevalan-hub = { path = "../jevalan-hub" }
+jevalan-flow = { path = "../jevalan-flow", version = "0.1.0" }
+jevalan-hub = { path = "../jevalan-hub", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"

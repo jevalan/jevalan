@@ -5,11 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-jevalan-daemon = { path = "../jevalan-daemon" }
-jevalan-edit = { path = "../jevalan-edit" }
-jevalan-tui = { path = "../jevalan-tui" }
-jevalan-lab = { path = "../jevalan-lab" }
-jevalan-hub = { path = "../jevalan-hub" }
+jevalan-daemon = { path = "../jevalan-daemon", version = "0.1.0" }
+jevalan-edit = { path = "../jevalan-edit", version = "0.1.0" }
+jevalan-tui = { path = "../jevalan-tui", version = "0.1.0" }
+jevalan-lab = { path = "../jevalan-lab", version = "0.1.0" }
+jevalan-hub = { path = "../jevalan-hub", version = "0.1.0" }
 clap = { version = "4", features = ["derive", "env"] }
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

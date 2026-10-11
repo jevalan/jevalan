@@ -9,8 +9,8 @@ ratatui = "0.30"
 rataflow = "0.1"
 tachyonfx = "0.25"
 jevalan-events.workspace = true
-jevalan-flow = { path = "../jevalan-flow" }
-jevalan-hub = { path = "../jevalan-hub" }
+jevalan-flow = { path = "../jevalan-flow", version = "0.1.0" }
+jevalan-hub = { path = "../jevalan-hub", version = "0.1.0" }
 serde_json.workspace = true
 tungstenite = "0.27"
 
