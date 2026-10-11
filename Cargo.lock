@@ -1464,6 +1464,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jevalon-servers"
+version = "0.1.0"
+dependencies = [
+ "jevalon-daemon",
+ "serde",
+ "serde_yaml",
+]
+
+[[package]]
 name = "jevalon-tui"
 version = "0.1.0"
 dependencies = [
