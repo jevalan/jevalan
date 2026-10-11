@@ -5,3 +5,4 @@ pub mod edicion;
 pub mod grafo;
 pub mod inspector;
 pub mod patch;
+pub mod telemetria;
