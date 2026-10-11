@@ -1405,6 +1405,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "jevalon-edit"
+version = "0.1.0"
+dependencies = [
+ "jevalon-events",
+ "jevalon-flow",
+ "jevalon-tui",
+ "ratatui",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+]
+
+[[package]]
 name = "jevalon-events"
 version = "0.1.0"
 dependencies = [
