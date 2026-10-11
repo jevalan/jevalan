@@ -1,11 +1,11 @@
-# jevalan — Diseño (Hito 1)
+# jevalon — Diseño (Hito 1)
 
 Fecha: 2026-05-10
 Estado: aprobado en conversación, pendiente de revisión de spec
 
 ## 1. Propósito
 
-jevalan es un **proxy/gateway daemon local** que se interpone entre clientes
+jevalon es un **proxy/gateway daemon local** que se interpone entre clientes
 (Crush, CLIs, extensión de VS Code, GUI) y un **motor de decisión** compuesto por
 los modelos **jev** y **laya**, expuestos como servicios HTTP.
 
@@ -36,7 +36,7 @@ la GUI web como vista secundaria.
   - **SDK en TS** para extensiones/scripts.
   - Subcomandos: `serve` (daemon headless), `tui` (interfaz principal), `run`
     (cliente de prueba), `version`.
-  - `jevalan tui` puede **autoarrancar** el daemon en modo embebido (mismo
+  - `jevalon tui` puede **autoarrancar** el daemon en modo embebido (mismo
     proceso, `net/http` en goroutine) si no detecta uno en ejecución.
 - **Racional:** despliegue trivial (un binario), sin runtime, apto para un daemon
   local. La estructura interna de paquetes deja la puerta abierta a extraer un
@@ -46,9 +46,9 @@ la GUI web como vista secundaria.
 ## 4. Estructura de módulos
 
 ```
-jevalan/
+jevalon/
 ├─ cmd/
-│  └─ jevalan/
+│  └─ jevalon/
 │     └─ main.go            # enruta subcomandos: serve | tui | run | version
 ├─ internal/
 │  ├─ server/               # HTTP + WS: /v1/chat/completions, /v1/decide, /events, /healthz
@@ -73,7 +73,7 @@ jevalan/
 │  ├─ web/                  # GUI secundaria: assets estáticos embebidos (go:embed)
 │  │  └─ dist/
 │  └─ config/               # carga de config (archivo + env + flags)
-├─ pkg/                     # (vacío en hito 1) reservado para extracción a jevalan-core
+├─ pkg/                     # (vacío en hito 1) reservado para extracción a jevalon-core
 ├─ web/                     # proyecto de la GUI web (Vite) que compila a internal/web/dist
 ├─ sdk-ts/                  # SDK/cliente TS para extensiones y scripts
 ├─ schema/
@@ -172,11 +172,11 @@ Cliente ──HTTP──▶ server.handlers
   entregado los eventos; el bus es asíncrono respecto al request.
 
 **Subcomandos:**
-- `jevalan serve` — solo el daemon.
-- `jevalan tui` — conecta (o autoarranca) el daemon y se suscribe a `/events`.
-- `jevalan run "<prompt>"` — cliente de prueba; dispara la petición y *stream* los
+- `jevalon serve` — solo el daemon.
+- `jevalon tui` — conecta (o autoarranca) el daemon y se suscribe a `/events`.
+- `jevalon run "<prompt>"` — cliente de prueba; dispara la petición y *stream* los
   eventos de ese `trace_id` en stdout (texto plano, sin TUI).
-- `jevalan version` — versión y build info.
+- `jevalon version` — versión y build info.
 
 **Multi-cliente:** N clientes WS comparten el mismo bus con `trace_id` por
 petición; el `seq` permite ordenar aunque lleguen desordenados. TUI y GUI pueden
@@ -196,7 +196,7 @@ filtrar por `trace_id`, `hook` o `type`.
 
 ## 9. Configuración y seguridad
 
-**`config.yaml` + env `JEVALAN_*`:**
+**`config.yaml` + env `JEVALON_*`:**
 
 ```yaml
 server:
@@ -213,13 +213,13 @@ log:
 ```
 
 - Precedencia: flags CLI > env > archivo > defaults.
-- `jevalan serve --config path` y validación al arranque (falla rápido si falta
+- `jevalon serve --config path` y validación al arranque (falla rápido si falta
   `engine.*.url`).
 
 **Seguridad:**
 - Escucha en `127.0.0.1` por defecto; exponer en otra interfaz requiere opt-in
   explícito.
-- Opcional: token bearer en `/v1/*` (`JEVALAN_TOKEN`); el WS acepta `?token=` o
+- Opcional: token bearer en `/v1/*` (`JEVALON_TOKEN`); el WS acepta `?token=` o
   header.
 - Sin llamadas salientes salvo a los `engine.*.url` configurados. Nada de secretos
   en logs (los `input_digest` son hashes, no contenido crudo).
@@ -233,7 +233,7 @@ log:
 - **Integración:** `server` en puerto efímero, disparar `/v1/decide`, y con un
   cliente WS de prueba afirmar la secuencia de eventos por `trace_id` (orden por
   `seq`, tipos esperados).
-- **E2E smoke:** `jevalan run` contra un `serve` con hooks stub → salida
+- **E2E smoke:** `jevalon run` contra un `serve` con hooks stub → salida
   determinista, código de salida 0.
 - **`go test -race`** en CI para el bus y el hub WS.
 - **TUI:** probar `ModelUpdate` de bubbletea con mensajes simulados (sin terminal
@@ -242,8 +242,8 @@ log:
 **Comandos:**
 ```
 go test ./... -race
-go run ./cmd/jevalan serve &
-go run ./cmd/jevalan run "hola"
+go run ./cmd/jevalon serve &
+go run ./cmd/jevalon run "hola"
 cd sdk-ts && npm test
 ```
 
@@ -255,7 +255,7 @@ cd sdk-ts && npm test
 3. `engine.Client` HTTP (jev/laya) con timeout y escalada — tests con `httptest`.
 4. `server` (`/v1/*`, `/events`, `/healthz`, WS hub) + integración con el bus —
    test de secuencia.
-5. `cmd/jevalan` con `serve` y `run` — smoke E2E.
+5. `cmd/jevalon` con `serve` y `run` — smoke E2E.
 6. `tui` (bubbletea): suscripción WS + panel de eventos/decisiones + autoarranque
    del daemon.
 7. `web` (GUI secundaria) compilada a `internal/web/dist` y embebida con
@@ -266,6 +266,6 @@ cd sdk-ts && npm test
 
 - Lógica real de jev/laya (los clientes HTTP apuntan a servicios que aún no
   existen → tests con fakes).
-- Extracción a `jevalan-core` / `pkg`.
+- Extracción a `jevalon-core` / `pkg`.
 - Persistencia de historial en disco.
 - Auth multiusuario, TLS.
