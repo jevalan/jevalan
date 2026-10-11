@@ -6,5 +6,5 @@ rust-version.workspace = true
 
 [dependencies]
 jevalon-daemon = { path = "../jevalon-daemon" }
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 serde_yaml = "0.9"
