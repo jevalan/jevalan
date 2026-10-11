@@ -1,6 +1,10 @@
 [package]
 name = "jevalan"
 version = "0.1.0"
+description = "Hub local de decisiones: pregunta antes de actuar y recibe una respuesta tipada"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jevalan/jevalan"
+homepage = "https://jevalan.com"
 edition.workspace = true
 rust-version.workspace = true
 

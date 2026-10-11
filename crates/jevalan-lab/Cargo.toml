@@ -1,6 +1,10 @@
 [package]
 name = "jevalan-lab"
 version = "0.1.0"
+description = "Laboratorio de fixtures: regresion offline y medida en vivo"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jevalan/jevalan"
+homepage = "https://jevalan.com"
 edition.workspace = true
 rust-version.workspace = true
 
