@@ -137,14 +137,15 @@ pub fn aplicar(texto: &str, parches: &[Parche]) -> (String, Vec<String>) {
             Parche::Insertar { nombre, lineas: bloque } => insertados.push((nombre.clone(), con_final(bloque))),
         }
     }
-    // De abajo arriba: así los índices de los tramos que quedan por tocar no se mueven.
-    cambios.sort_by_key(|(tramo, _)| std::cmp::Reverse(tramo.inicio));
-    borrados.sort_by_key(|tramo| std::cmp::Reverse(tramo.inicio));
-    for (tramo, bloque) in cambios {
+    // De abajo arriba: así los índices de los tramos que quedan por tocar no se mueven. Las
+    // sustituciones y los borrados van en **una sola** pasada y ordenados juntos: aplicarlos en dos
+    // tandas dejaría los índices de la segunda medidos sobre el texto viejo, y sustituir un nodo que
+    // va antes del que se borra —si su bloque cambia de líneas— descolocaría el borrado.
+    let mut tocados: Vec<(Tramo, Vec<String>)> = cambios;
+    tocados.extend(borrados.into_iter().map(|tramo| (tramo, Vec::new())));
+    tocados.sort_by_key(|(tramo, _)| std::cmp::Reverse(tramo.inicio));
+    for (tramo, bloque) in tocados {
         lineas.splice(tramo.rango(), bloque);
-    }
-    for tramo in borrados {
-        lineas.splice(tramo.rango(), std::iter::empty());
     }
     if !insertados.is_empty() {
         let vistas: Vec<String> = insertados.iter().flat_map(|(_, bloque)| bloque.clone()).collect();
@@ -166,7 +167,7 @@ pub fn aplicar(texto: &str, parches: &[Parche]) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jevalon_flow::{FlowDef, NodeDef, parse, validate};
+    use jevalon_flow::{Criteria, FlowDef, NodeDef, parse, validate};
 
     /// El flujo real, con sus comentarios de calibración, como texto de trabajo.
     const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
@@ -249,6 +250,36 @@ mod tests {
         assert!(nuevo.contains("y, editada"), "{nuevo}");
         let leido: FlowDef = serde_yaml::from_str(&nuevo).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(leido, d);
+    }
+
+    #[test]
+    fn sustituir_arriba_y_borrar_abajo_no_descoloca_los_tramos() {
+        // El nodo sustituido crece: si el borrado se aplicara después con índices del texto viejo,
+        // caería sobre las líneas equivocadas. Es el caso «recablear arriba y borrar abajo».
+        let texto = "start: a\nnodes:\n  a:\n    type: noul\n    instructions: \"x\"\n    out: { \"true\": b, \"false\": b }\n  b:\n    type: noul\n    instructions: \"y\"\n    out: { \"true\": ok, \"false\": ok }\noutputs:\n  ok: { outcome: ok }\n";
+        let d = def(texto);
+        let mut crecido = d.nodes["a"].clone();
+        crecido.instructions = "x, ahora con una instrucción bastante más larga que antes".into();
+        crecido.criteria = Some(Criteria::Options(
+            [("true".to_string(), Some("Sí".to_string())), ("false".to_string(), Some("No".to_string()))].into(),
+        ));
+        let (nuevo, perdidos) = aplicar(
+            texto,
+            &[
+                Parche::Sustituir { nombre: "a".into(), lineas: bloque("a", &crecido) },
+                Parche::Borrar { nombre: "b".into() },
+            ],
+        );
+
+        assert!(perdidos.is_empty(), "{perdidos:?}");
+        assert!(!nuevo.contains("  b:"), "el borrado se lleva su tramo entero: {nuevo}");
+        assert!(nuevo.contains("bastante más larga"), "{nuevo}");
+        // Y el texto sigue siendo el flujo que se pretendía: `a` crecido, `b` fuera.
+        let mut esperado = d.clone();
+        esperado.nodes.insert("a".into(), crecido);
+        esperado.nodes.remove("b");
+        let leido: FlowDef = serde_yaml::from_str(&nuevo).unwrap_or_else(|e| panic!("{e}\n{nuevo}"));
+        assert_eq!(leido, esperado, "{nuevo}");
     }
 
     #[test]
