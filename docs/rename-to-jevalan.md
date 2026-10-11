@@ -33,6 +33,88 @@ Queda pendiente: **proyectos hermanos y configs de hooks** (fases 2 y 2b) y la p
 (fase 3). Los enlaces de este documento a `crates/jevalon-*` quedaron obsoletos a propósito
 —el runbook es un artefacto de la transición y se borra al final—.
 
+## Fase 2 — hecha
+
+| Paso | Resultado |
+|---|---|
+| Binario | `%LOCALAPPDATA%\jevalan\bin\jevalan.exe` (release); `jevalan --version` → `jevalan 0.1.0` |
+| Directorio de datos | `%LOCALAPPDATA%\jevalon` → `%LOCALAPPDATA%\jevalan`, **fusionado**, no recreado: los 372 KB de `shadow.jsonl` se conservan |
+| Tarea programada | `jevalon-daemon` eliminada; `jevalan-daemon` creada (AtLogOn, Interactive, Limited) y **Running** |
+| Gate | `/healthz` → `ok`; la capacidad carga: `capacidad cargada: tool.risk v1 (flow: jevalan-flow)` |
+| Hooks | `~/.claude/settings.json` y `~/.config/crush/crushrc` apuntan al binario nuevo; cero `jevalon` en las tres configs |
+| Plugin de DSH | Directorio `dsh-plugin-jevalan`, enlace del perfil rehecho con `pnpm install`, enlace viejo (`dsh-plugin-jevalon-gate`, un *junction* colgante) borrado |
+| Scout | Contenido renombrado **pero el directorio no**: está bloqueado por otro proceso. Hay dos `crush` vivos desde esta mañana y el scout tiene `.crush/`, así que lo más probable es una sesión de Crush sentada dentro. Su test afirma `jevalan-hub-scout`, así que ahora mismo falla |
+
+Lo que sigue con el nombre viejo, y **por qué es correcto** que siga: `crush.db` y `crush.db-wal`
+(SQLite: una sustitución ciega lo corrompería, y son registros de sesiones pasadas),
+`crush.log` (regla: los `.log` no se reescriben), `.serena/cache/go/*.pkl` (binarios de caché
+regenerable), `bin/jevalan.exe` (un binario se reconstruye, no se reescribe) y
+`pruebas/decisiones.jsonl` (registro de decisiones ya tomadas).
+
+### Un aviso que salió al cambiar el binario
+
+El gate contesta `deadline_exceeded` porque **kev no responde**: el puerto 8009 está abierto
+pero no contesta dentro de los 5.000 ms del plazo, y laya (8021) está cerrado. No lo causa el
+rename —es el estado que se arrastra desde que Kev y Laya se movieron a `G:`—, pero conviene
+saber que el flujo y el plazo están **empatados a 5.000 ms**, así que el veredicto baila entre
+`ask` (fail-mode) y `error` (deadline) según quién gane la carrera. Eso sí es frágil de verdad.
+
+## Fase 2b y 3 — lo que queda
+
+El 2026-10-11, con el rename ya aplicado y compilando, resultó que **otra sesión estaba
+commiteando en la misma rama** (`rename/jevalan`): entre `acfcb91` y `dc524fd` aparecieron dos
+commits suyos (`fix(servers): …`) y tenía `crates/jevalan-lab/tests/lab.rs` a medias. Ahí se
+paró, por acuerdo: dos agentes escribiendo en el mismo árbol hacen irrevisable cualquier diff.
+
+Antes de seguir, comprueba que no queda nadie trabajando:
+
+```powershell
+git -C E:\workspace\personal\jevalon status --porcelain --untracked-files=no   # limpio
+Get-Process cargo,rustc -ErrorAction SilentlyContinue                          # ninguno
+git -C E:\workspace\personal\jev\jevalon-hub-scout status --porcelain          # limpio
+```
+
+Y luego, **con el harness cerrado** (renombrar el plugin deja su enlace colgando hasta el
+`pnpm install`, y sin el harness cerrado eso afecta al gate de la propia sesión):
+
+```powershell
+cd E:\workspace\personal\jevalon
+
+# 1. Binario nuevo en release, y la copia estable con el nombre nuevo
+cargo build --release -p jevalan
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\jevalan\bin" | Out-Null
+Copy-Item target\release\jevalan.exe "$env:LOCALAPPDATA\jevalan\bin\jevalan.exe" -Force
+
+# 2. Proyectos hermanos y configs de hooks (contenido, nombres de fichero y directorios)
+pwsh scripts\rename-to-jevalan.ps1 -Apply `
+  -RaicesAdicionales 'E:\workspace\personal\jev' `
+  -ExtraExclude 'kev','laya','jev-awesome' `
+  -FicherosExternos "$env:USERPROFILE\.claude\settings.json",
+                    "$env:USERPROFILE\.config\crush\crushrc",
+                    "$env:USERPROFILE\.dsh\profiles\desktop\package.json",
+                    "$env:USERPROFILE\.dsh\profiles\desktop\pnpm-lock.yaml"
+
+# 3. Rehacer el enlace del plugin en el perfil de DSH
+Set-Location "$env:USERPROFILE\.dsh\profiles\desktop"; pnpm install
+
+# 4. Directorio de datos (daemon.json, shadow.jsonl, serve.log, servers/)
+Move-Item "$env:LOCALAPPDATA\jevalon" "$env:LOCALAPPDATA\jevalan"
+
+# 5. Tarea programada: captura la definición actual ANTES de borrarla
+Export-ScheduledTask -TaskName jevalon-daemon | Out-File "$env:TEMP\jevalon-daemon.xml"
+Stop-ScheduledTask       -TaskName jevalon-daemon
+Unregister-ScheduledTask -TaskName jevalon-daemon -Confirm:$false
+# ...y recrearla como `jevalan-daemon`, con el exe y el cwd nuevos (la definición exportada
+#     dice el disparador, el usuario y los argumentos exactos)
+
+# 6. Comprobar
+jevalan tui ; jevalan shadow report
+```
+
+`laya`, `kev` y `jev-awesome` se excluyen a propósito: son los servidores de modelos locales y
+el catálogo del ecosistema, no llevan el nombre del proyecto en ninguna parte, y arrastrar sus
+entornos virtuales hace que el recorrido tarde minutos en vez de segundos.
+
 ## Qué se renombra y qué no
 
 | Se renombra | No se toca |
