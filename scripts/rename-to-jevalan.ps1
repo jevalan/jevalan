@@ -82,6 +82,7 @@ $Excluidos = @(
     'docs/legacy-go-local-development.md'
     'docs/idea.md'
     'docs/superpowers/plans/2026-05-10-jevalon.md'
+    'docs/superpowers/specs/2026-05-10-jevalon-design.md'
     'docs/superpowers/plans/2026-05-11-tui-architecture.md'
     'remove-go.ps1'
     # Artefactos de esta transición: hablan de los dos nombres a propósito, así que una
