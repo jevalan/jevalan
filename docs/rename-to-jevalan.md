@@ -337,10 +337,13 @@ crates.io se queda tomado por ti para siempre.
 
 ## Lo que no se hace
 
-- **No renombrar la carpeta raíz del repo** (`E:\workspace\personal\jevalon`). Es cosmético,
-  rompe rutas absolutas que hay por ahí (`remove-go.ps1`, configs, la tarea programada) y
-  **invalida la sesión de agente en curso**, cuyo workspace apunta a esa ruta. Si algún día se
-  hace, que sea a mano y como último paso.
+- La **carpeta raíz del repo** ya no es intocable: se renombra con
+  [`scripts/rename-root-folder.ps1`](../scripts/rename-root-folder.ps1), que además pone al día la
+  tarea del daemon. Lo que sí sigue siendo cierto es que **no se puede hacer desde dentro de una
+  sesión**: mientras el harness vive, esa carpeta es su directorio de trabajo y Windows no deja
+  renombrarla. Y que hay que tocar lo que apunta a la ruta absoluta: la tarea programada (su
+  `WorkingDirectory`, que es justo lo que arregla el script) y el registro de workspaces del
+  harness (`~/.dsh/storages/workspace.json`, que se corrige solo al abrir la carpeta nueva).
 - No comprar `jevalon.com` al que lo aparca: nos estamos mudando de nombre.
 - No publicar crates vacíos «para reservar».
 - No tocar `target/`, `.git/`, `node_modules/`, `.superpowers/` ni los planes del árbol Go.
