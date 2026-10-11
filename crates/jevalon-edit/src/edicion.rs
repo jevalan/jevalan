@@ -5,6 +5,7 @@ use crate::documento::Documento;
 use crate::inspector::Campo;
 use jevalon_flow::{Criteria, FlowError, NodeDef, NodeType, RouteDef, parse};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Los tipos que el motor ya soporta, y por tanto los que el editor puede añadir.
 pub const TIPOS: [NodeType; 5] = [NodeType::Rule, NodeType::Noul, NodeType::Choice, NodeType::Score, NodeType::Batch];
@@ -92,17 +93,53 @@ impl Borrador {
             }
             // El daemon no responde: se sigue con el parser local, y se avisa en la banda inferior.
             Some(Err(aviso)) => {
-                self.aviso_validacion = Some(format!("{aviso}; validación local"));
+                self.aviso_validacion = Some(format!("{aviso}; validación local{}", self.aviso_backends()));
                 self.validez = local;
             }
-            None => self.validez = local,
+            None => {
+                self.aviso_validacion = self.aviso_backends().strip_prefix("; ").map(str::to_string);
+                self.validez = local;
+            }
         }
     }
 
+    /// El aviso que acompaña a una validación local hecha **sin** el catálogo del daemon.
+    fn aviso_backends(&self) -> &'static str {
+        if self.backends.is_empty() { "; los backends no se comprueban sin daemon" } else { "" }
+    }
+
     /// El veredicto del parser real sobre el YAML en curso.
+    ///
+    /// Sin daemon no llega el evento `BACKENDS`, así que no se sabe qué backends hay ni cuál es el
+    /// del sistema. Juzgar con la lista vacía condenaría todo flujo —`validate` rechaza cualquier
+    /// backend que no figure en ella— y el editor quedaría de solo lectura justo cuando el daemon no
+    /// responde (spec §8). Por eso, sin catálogo se juzga una **copia** del flujo con los backends que
+    /// él mismo declara: el backend no se comprueba —eso lo hará el daemon cuando responda— pero todo
+    /// lo demás sí. No basta con perdonar el error de backend: `parse` aborta en el primero, así que
+    /// perdonarlo taparía la CEL rota o el puerto mal cableado que vinieran detrás.
     fn juzgar(&self) -> Validez {
-        let backends: Vec<&str> = self.backends.iter().map(String::as_str).collect();
-        match parse(&self.nombre(), &self.doc.yaml(), &backends, &self.backend_por_defecto) {
+        if !self.backends.is_empty() {
+            let backends: Vec<&str> = self.backends.iter().map(String::as_str).collect();
+            return match parse(&self.nombre(), &self.doc.yaml(), &backends, &self.backend_por_defecto) {
+                Ok(_) => Validez::valido(),
+                Err(e) => Validez::invalido(e.to_string(), nodo_de(&e)),
+            };
+        }
+        let mut def = self.doc.def().clone();
+        // Los backends que el propio flujo declara, sin repetir: los de los nodos y el de `defaults`.
+        let mut declarados: Vec<String> = Vec::new();
+        for b in def.nodes.values().filter_map(|d| d.backend.clone()).chain(def.defaults.backend.clone()) {
+            if !b.is_empty() && !declarados.contains(&b) {
+                declarados.push(b);
+            }
+        }
+        // La copia se juzga con esos backends y con el primero por defecto, para que un flujo que no
+        // declare `defaults.backend` tampoco se condena por ello. El texto en curso no se toca.
+        def.defaults.backend = declarados.first().cloned();
+        let backends: Vec<&str> = declarados.iter().map(String::as_str).collect();
+        let por_defecto = declarados.first().cloned().unwrap_or_default();
+        let yaml = serde_yaml::to_string(&def).unwrap_or_default();
+        match parse(&self.nombre(), &yaml, &backends, &por_defecto) {
             Ok(_) => Validez::valido(),
             Err(e) => Validez::invalido(e.to_string(), nodo_de(&e)),
         }
@@ -305,6 +342,17 @@ impl Borrador {
         self.doc.guardar()
     }
 
+    /// Guarda el borrador en **otro** fichero (la salida cuando el fichero original cambió por
+    /// debajo). Se niega igual que `guardar`: un flujo inválido no llega al disco desde el editor,
+    /// ni al fichero de siempre ni a uno nuevo (D5).
+    pub fn guardar_como(&self, ruta: &Path) -> Result<(), String> {
+        if !self.validez.ok {
+            let motivo = self.validez.error.clone().unwrap_or_default();
+            return Err(format!("no se guarda un flujo inválido: {motivo}"));
+        }
+        self.doc.guardar_como(ruta)
+    }
+
     /// Recarga desde el disco, descartando el borrador.
     pub fn recargar(&mut self) -> Result<(), String> {
         self.doc.recargar()?;
@@ -455,11 +503,41 @@ outputs:
     fn el_catalogo_de_backends_es_el_que_juzga_los_backends() {
         let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
         assert!(borrador.validez.ok, "{:?}", borrador.validez);
-        // Sin catálogo, el mismo flujo no valida: no es que el flujo cambie, es que no se sabe.
-        borrador.catalogo(Vec::new(), "ollama".into());
+        // Nuestro flujo declara `defaults: { backend: kev }`, así que con el daemon caído y un
+        // catálogo inventado que no lo incluya se denuncia; con uno que sí, se aprueba. El backend
+        // que manda es el declarado, no el que el editor suponga.
+        borrador.catalogo(vec!["laya".into()], "laya".into());
         borrador.revisar();
-        assert!(!borrador.validez.ok);
+        assert!(!borrador.validez.ok, "kev no está en ese catálogo: {:?}", borrador.validez);
         assert!(borrador.validez.error.as_deref().unwrap().contains("backend desconocido"), "{:?}", borrador.validez);
+    }
+
+    #[test]
+    fn sin_daemon_el_editor_sigue_sirviendo_para_guardar() {
+        // Sin catálogo (sin daemon) el backend no se puede juzgar, así que se perdona; pero se dice,
+        // para que nadie confunda «no lo he podido comprobar» con «está bien».
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        borrador.catalogo(Vec::new(), String::new());
+        borrador.revisar();
+        assert!(borrador.validez.ok, "sin daemon el editor no ha de quedar de solo lectura: {:?}", borrador.validez);
+        assert!(
+            borrador.aviso_validacion.as_deref().is_some_and(|a| a.contains("backends")),
+            "y ha de avisar de que los backends no se comprueban: {:?}",
+            borrador.aviso_validacion
+        );
+        borrador.campo("risks", &Campo::Instructions, "otra cosa").unwrap();
+        assert_eq!(borrador.guardar().unwrap(), 1, "y ha de poder guardar");
+    }
+
+    #[test]
+    fn sin_daemon_lo_demas_se_sigue_juzgando() {
+        // Perdonar el backend no puede abrir la mano a lo demás: una CEL rota se sigue denunciando.
+        let (_tmp, mut borrador) = borrador(LOCAL, "tool-risk-local.yaml");
+        borrador.catalogo(Vec::new(), String::new());
+        borrador.campo("risks", &Campo::RouteWhen(1), "answers.risks.destructive >=").unwrap();
+        assert!(!borrador.validez.ok, "la CEL rota ha de seguir denunciándose: {:?}", borrador.validez);
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("risks.route"));
+        assert!(borrador.guardar().is_err(), "y no se ha de poder guardar");
     }
 
     #[test]

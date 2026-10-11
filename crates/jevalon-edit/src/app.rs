@@ -326,15 +326,15 @@ impl App {
             // `esc` cancela siempre: el aviso se suelta sin hacer nada. Sin esta rama, el comodín de
             // abajo volvería a armarlo y la confirmación no se podría abandonar.
             (_, KeyCode::Esc) => {}
-            (Aviso::Salir, KeyCode::Enter | KeyCode::Char('s')) => self.salir = true,
-            (Aviso::Recargar, KeyCode::Enter | KeyCode::Char('s')) => match self.borrador.recargar() {
+            (Aviso::Salir, KeyCode::Enter) => self.salir = true,
+            (Aviso::Recargar, KeyCode::Enter) => match self.borrador.recargar() {
                 Ok(()) => {
                     self.aviso_banda = Some("recargado del disco; el borrador se descartó".into());
                     self.rehacer();
                 }
                 Err(e) => self.aviso_banda = Some(e),
             },
-            (Aviso::Borrar(nodo), KeyCode::Enter | KeyCode::Char('s')) => match self.borrador.borrar(&nodo) {
+            (Aviso::Borrar(nodo), KeyCode::Enter) => match self.borrador.borrar(&nodo) {
                 Ok(()) => {
                     self.aviso_banda = Some(format!("borrado {nodo}"));
                     self.rehacer();
@@ -351,9 +351,14 @@ impl App {
             },
             (Aviso::Ajena { ruta }, KeyCode::Char('g')) => {
                 let aparte = editado(&ruta);
-                match self.borrador.doc.guardar_como(&aparte) {
+                // El veto de D5 vive en el borrador, no aquí: un flujo inválido no se escribe aparte
+                // ni se escribe solo. Si se niega, el aviso sigue puesto para poder pulsar `r`.
+                match self.borrador.guardar_como(&aparte) {
                     Ok(()) => self.aviso_banda = Some(format!("guardado en {}", aparte.display())),
-                    Err(e) => self.aviso_banda = Some(e),
+                    Err(e) => {
+                        self.aviso_banda = Some(e);
+                        self.aviso = Some(Aviso::Ajena { ruta });
+                    }
                 }
             }
             (aviso, _) => self.aviso = Some(aviso),
@@ -367,7 +372,9 @@ impl App {
         if self.telemetria.latir(self.ahora) {
             self.redibujar = true;
             if self.telemetria.backends != antes {
-                self.borrador.catalogo(self.telemetria.backends.clone(), "ollama".into());
+                // El backend por defecto del daemon no viaja en el evento, así que no se finge uno:
+                // sin él la validación local no comprueba los backends, y lo dice (spec §8).
+                self.borrador.catalogo(self.telemetria.backends.clone(), String::new());
                 self.borrador.revisar();
             }
         }
@@ -685,6 +692,52 @@ mod tests {
         tecla(&mut app, KeyCode::Char('c'));
         assert!(app.menu.is_none());
         assert!(app.aviso_banda.as_deref().unwrap().contains("selecciona un puerto"), "{:?}", app.aviso_banda);
+    }
+
+    /// La `s` solo guarda: las confirmaciones destructivas las confirma `enter`, que es lo que la
+    /// banda anuncia. Con `s` confirmando también, pulsar «guardar» delante de «¿borrar risks?»
+    /// borraba el nodo sin querer.
+    #[test]
+    fn la_s_no_confirma_lo_destructivo() {
+        let (_tmp, mut app) = editor(LOCAL);
+        for destructivo in [Aviso::Salir, Aviso::Recargar, Aviso::Borrar("rm_root".into())] {
+            app.aviso = Some(destructivo.clone());
+            tecla(&mut app, KeyCode::Char('s'));
+            assert_eq!(app.aviso, Some(destructivo.clone()), "`s` no ha de confirmar {destructivo:?}");
+            assert!(!app.salir, "y menos aún salir");
+            assert!(app.borrador.doc.def().nodes.contains_key("rm_root"), "ni borrar el nodo");
+        }
+        // Y `enter` sí confirma: se sigue pudiendo salir.
+        app.aviso = Some(Aviso::Salir);
+        tecla(&mut app, KeyCode::Enter);
+        assert!(app.salir, "enter sí confirma la salida");
+    }
+
+    /// Guardar aparte no puede ser la puerta de atrás de D5: un borrador inválido no va al disco, y
+    /// el aviso sigue pendiente para que el usuario pueda recargar.
+    #[test]
+    fn guardar_aparte_no_escribe_un_borrador_invalido() {
+        let (tmp, mut app) = editor(LOCAL);
+        // Con el catálogo del daemon, la CEL rota deja el borrador inválido de verdad.
+        app.borrador.catalogo(vec!["kev".into()], "kev".into());
+        app.borrador.campo("risks", &Campo::RouteWhen(1), "answers.risks.destructive >=").unwrap();
+        assert!(!app.borrador.validez.ok, "la CEL quedó rota: {:?}", app.borrador.validez);
+
+        // El fichero cambió por debajo: `s` avisa, no escribe.
+        let ruta = app.borrador.doc.ruta().to_path_buf();
+        std::fs::write(&ruta, LOCAL.replace("pipe_sh", "pipe_sh2")).unwrap();
+        tecla(&mut app, KeyCode::Char('s'));
+        assert!(matches!(app.aviso, Some(Aviso::Ajena { .. })), "{:?}", app.aviso);
+
+        tecla(&mut app, KeyCode::Char('g'));
+        let aparte = tmp.0.join("tool-risk-local.editado.yaml");
+        assert!(!aparte.exists(), "un borrador inválido no ha de escribirse aparte");
+        assert!(app.aviso.is_some(), "y el aviso ha de seguir pendiente para poder recargar");
+        assert!(
+            app.aviso_banda.as_deref().is_some_and(|m| m.contains("no se guarda")),
+            "y ha de decir por qué: {:?}",
+            app.aviso_banda
+        );
     }
 
     #[test]
