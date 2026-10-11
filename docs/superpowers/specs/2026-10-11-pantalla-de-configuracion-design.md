@@ -84,7 +84,11 @@ pub struct Servidor { pub nombre: String, pub port: u16, pub command: String,
 
 pub enum Estado { Listo, Cargando, Caido, PuertoAjeno { pid: u32 }, SinArrancar }
 
-pub fn leer(ruta: &Path) -> Result<BTreeMap<String, Servidor>, String>;
+/// El registro entero: el `config:` que se recuerda entre arranques y los servidores por nombre.
+pub struct Registro { pub config: Option<PathBuf>, pub servers: BTreeMap<String, Servidor> }
+
+pub fn leer(ruta: &Path) -> Result<Registro, String>;
+pub fn escribir(ruta: &Path, reg: &Registro) -> Result<(), String>;
 pub fn estado(s: &Servidor) -> Estado;                 // pid + sonda TCP, sin tocar la red más allá de localhost
 pub fn arrancar(s: &Servidor) -> Result<(), String>;   // desacoplado; devuelve en cuanto lanza
 pub fn esperar(s: &Servidor) -> Estado;                // sondea el puerto hasta `s.ready_ms`

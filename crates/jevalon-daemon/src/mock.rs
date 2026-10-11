@@ -100,8 +100,12 @@ fn write_capabilities(seed: u64, mut specialist: Vec<String>) -> std::io::Result
         (
             "agent.wakeup",
             json!({
+                "manifest_version": "2",
+                // La sirve un flujo del propio hub: no es publicable, su publicador es local.
+                "namespace": "local.jev",
                 "version": "1",
                 "description": "¿Merece la pena despertar a un agente dormido?",
+                "requires": { "runtime": "none", "platform": "any" },
                 "input_schema": schema(include_str!("../../../capabilities/schemas/agent.wakeup.input.json")),
                 "decision_schema": schema(include_str!("../../../capabilities/schemas/agent.wakeup.decision.json")),
                 "provider": { "id": "jevalon-flow", "flow": "agent-wakeup" },
@@ -111,8 +115,12 @@ fn write_capabilities(seed: u64, mut specialist: Vec<String>) -> std::io::Result
         (
             "tool.risk",
             json!({
+                "manifest_version": "2",
+                "namespace": "local.jev",
                 "version": "1",
                 "description": "Riesgo de una llamada a herramienta (especialista simulado)",
+                // El especialista de pega es un binario, no el CLI de Toolgate con Node.
+                "requires": { "runtime": "none", "platform": "any" },
                 "input_schema": schema(include_str!("../../../capabilities/schemas/tool.risk.input.json")),
                 "decision_schema": schema(include_str!("../../../capabilities/schemas/tool.risk.decision.json")),
                 "provider": {

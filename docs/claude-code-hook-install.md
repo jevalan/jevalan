@@ -17,6 +17,43 @@ El hook apunta a una **copia** del binario, nunca a `target/`: un `cargo clean` 
 
 La TUI toma el token de `daemon.json` cuando no se le pasa `--token`, ni hay `JEVALON_TOKEN` ni `.env`, así que `jevalon tui` funciona desde cualquier carpeta.
 
+## Invocar `jevalon` desde cualquier terminal
+
+El directorio del binario estable no está en el `PATH` por defecto. Para poder escribir `jevalon` a secas, añádelo al `PATH` **de usuario** (no hace falta admin, y así la consola y el daemon ejecutan la misma copia):
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'jevalon\bin'
+$cur = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (($cur -split ';') -contains $dir) {
+    "Ya estaba en el PATH de usuario."
+} else {
+    [Environment]::SetEnvironmentVariable('Path', ($cur.TrimEnd(';') + ';' + $dir), 'User')
+    "Añadido: $dir"
+}
+```
+
+Dos detalles que importan:
+
+- **Se lee la variable de usuario, no `$env:PATH`.** `$env:PATH` es la vista mezclada de usuario y máquina; escribirla de vuelta en la de usuario incrustaría las rutas de máquina dentro de la tuya. La comprobación previa evita duplicar la entrada si se ejecuta dos veces.
+- **Solo afecta a procesos nuevos.** Una terminal ya abierta conserva el `PATH` con el que arrancó, así que `Get-Command jevalon` falla ahí aunque el cambio esté hecho. Abre otra, o refresca la actual:
+
+  ```powershell
+  $env:PATH = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+  ```
+
+Comprueba en una terminal nueva:
+
+```powershell
+Get-Command jevalon
+jevalon --version
+```
+
+El binario Rust responde a `--version`; el subcomando `version` era de la era Go y ya no existe.
+
+El hook y la tarea programada siguen invocando la **ruta absoluta**, así que no se ven afectados por este cambio.
+
+Como lo que queda en el `PATH` es la copia **estable**, `jevalon` ejecuta la versión instalada, que puede ir por detrás del código fuente — esa copia existe precisamente para que un `cargo clean` o una compilación a medias no rompan todas las sesiones de Claude Code. Para el fuente de ahora, `cargo run -p jevalon -- tui`; para poner al día la copia, `cargo build --release -p jevalon` y `./scripts/update-installed-binary.ps1`.
+
 ## Sustituir el .exe tras recompilar
 
 ```powershell

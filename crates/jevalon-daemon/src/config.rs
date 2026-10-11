@@ -98,7 +98,9 @@ struct RawBackend {
     timeout_ms: Option<u64>,
 }
 
-const DEFAULT_ADDR: &str = "127.0.0.1:8080";
+/// Dirección en la que escucha el daemon si nadie dice otra cosa. Es también la última a la que
+/// preguntan sus clientes cuando el anuncio de `daemon.json` no lleva a ninguna parte.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 const DEFAULT_PATH: &str = "/v1/systemone";
 const DEFAULT_TIMEOUT_MS: u64 = 5000;
 

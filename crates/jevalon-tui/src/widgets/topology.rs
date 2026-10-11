@@ -17,7 +17,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Paragraph, Widget};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -64,6 +64,8 @@ struct NodeBox {
     kind: NodeKind,
     /// LED del puerto de un puerto: `Some` si hay un paquete vivo que lo toca.
     led: Option<Style>,
+    /// El nombre de un cliente se parte en líneas en vez de recortarse.
+    wrap: bool,
 }
 
 /// Escribe `s` en (x, y) solo si la celda cae dentro de `area` y del búfer.
@@ -71,6 +73,24 @@ fn put(buf: &mut Buffer, area: Rect, x: u16, y: u16, s: &str, style: Style) {
     if area.contains((x, y).into()) && buf.area.contains((x, y).into()) {
         buf[(x, y)].set_symbol(s).set_style(style);
     }
+}
+
+/// Parte un nombre de cliente en trozos de a lo más `width` columnas, prefiriendo cortar
+/// justo después de `/` o `:` para no partir el cliente ni el proyecto; si no hay separador
+/// a mano, corta a lo ancho.
+fn wrap_name(name: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width).max(1);
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while chars.len() - from > width {
+        let head = &chars[from..from + width];
+        let cut = head.iter().rposition(|c| *c == '/' || *c == ':').map_or(width, |i| i + 1);
+        out.push(chars[from..from + cut].iter().collect());
+        from += cut;
+    }
+    out.push(chars[from..].iter().collect());
+    out
 }
 
 impl NodeBox {
@@ -83,7 +103,15 @@ impl NodeBox {
         let inner = block.inner(area);
         block.render(area, buf);
         if !titled {
-            Paragraph::new(Span::styled(self.label.as_str(), self.style)).render(inner, buf);
+            let lines: Vec<Line> = if self.wrap {
+                wrap_name(&self.label, inner.width)
+                    .into_iter()
+                    .map(|l| Line::from(Span::styled(l, self.style)))
+                    .collect()
+            } else {
+                vec![Line::from(Span::styled(self.label.as_str(), self.style))]
+            };
+            Paragraph::new(Text::from(lines)).render(inner, buf);
         }
     }
 
@@ -222,7 +250,7 @@ fn new_node(id: &NodeId, p: Placed, hub: Option<Placed>) -> Node<NodeBox> {
     .into_iter()
     .map(|h| h.with_hidden(true).with_connectable(false))
     .collect();
-    let content = NodeBox { label: String::new(), style: theme::text(), kind: NodeKind::Plain, led: None };
+    let content = NodeBox { label: String::new(), style: theme::text(), kind: NodeKind::Plain, led: None, wrap: false };
     let mut node = Node::new(key(id), world_position(id, p, hub), (f64::from(p.w), f64::from(p.h)), content)
         .with_handles(handles)
         .with_draggable(false)
@@ -244,6 +272,24 @@ pub struct TopologyView {
     boxes: BTreeMap<NodeId, Rect>,
     last_layout: Vec<(NodeId, Placed)>,
     drag_from: Option<(u16, u16)>,
+    /// Última posición puesta a cada nodo, y las recolocaciones que están en vuelo.
+    at: BTreeMap<NodeId, (f64, f64)>,
+    moves: BTreeMap<NodeId, Move>,
+}
+
+/// Cuánto dura una recolocación, en milisegundos.
+const MOVE_MS: f64 = 240.0;
+
+/// Un nodo que se recoloca: de dónde viene, a dónde va y desde cuándo.
+struct Move {
+    from: (f64, f64),
+    to: (f64, f64),
+    start: Instant,
+}
+
+/// Arranca rápido y frena al llegar; en celdas se nota más que una recta.
+fn eased(t: f64) -> f64 {
+    1.0 - (1.0 - t).powi(3)
 }
 
 impl Default for TopologyView {
@@ -254,7 +300,20 @@ impl Default for TopologyView {
 
 impl TopologyView {
     pub fn new() -> Self {
-        Self { flow: Flow::new(), selected: None, boxes: BTreeMap::new(), last_layout: Vec::new(), drag_from: None }
+        Self {
+            flow: Flow::new(),
+            selected: None,
+            boxes: BTreeMap::new(),
+            last_layout: Vec::new(),
+            drag_from: None,
+            at: BTreeMap::new(),
+            moves: BTreeMap::new(),
+        }
+    }
+
+    /// `true` mientras algún nodo va de camino a su sitio.
+    pub fn is_moving(&self) -> bool {
+        !self.moves.is_empty()
     }
 
     pub fn selected(&self) -> Option<&NodeId> {
@@ -269,7 +328,7 @@ impl TopologyView {
     /// Dibuja la topología en `area`. Con `fx == FxMode::Full`, cada paquete deja una estela de dos `·` tenues.
     pub fn render(&mut self, topo: &Topology, now: Instant, fx: FxMode, area: Rect, buf: &mut Buffer) {
         let placed = layout(topo, area.width, area.height);
-        self.sync_nodes(&placed);
+        self.sync_nodes(&placed, now);
         self.sync_content(topo, now);
         self.sync_edges(topo, &placed);
         self.sync_packets(topo, now, fx);
@@ -326,25 +385,56 @@ impl TopologyView {
         (r > l && b > t).then(|| Rect::new(l as u16, t as u16, (r - l) as u16, (b - t) as u16))
     }
 
-    fn sync_nodes(&mut self, placed: &[(NodeId, Placed)]) {
+    fn sync_nodes(&mut self, placed: &[(NodeId, Placed)], now: Instant) {
         for (id, _) in &self.last_layout {
             if !placed.iter().any(|(n, _)| n == id) {
                 self.flow.remove_node(&key(id));
+                self.at.remove(id);
+                self.moves.remove(id);
             }
         }
         let hub = placed.iter().find(|(id, _)| *id == NodeId::Hub).map(|(_, p)| *p);
         for (id, p) in placed {
             if self.flow.node(&key(id)).is_none() {
                 let _ = self.flow.add_node(new_node(id, *p, hub));
+                self.at.insert(id.clone(), world_position(id, *p, hub));
+                self.moves.remove(id);
             }
         }
         if self.last_layout != placed {
             for (id, p) in placed {
                 let k = key(id);
                 self.flow.set_node_dimensions(&k, f64::from(p.w), f64::from(p.h));
-                self.flow.set_node_positions([(k, world_position(id, *p, hub))]);
+                let to = world_position(id, *p, hub);
+                match self.at.get(id) {
+                    // Se mueve de verdad: se le da un viaje desde donde está ahora hasta su sitio nuevo.
+                    Some(from) if *from != to => {
+                        let from = *from;
+                        self.moves.insert(id.clone(), Move { from, to, start: now });
+                    }
+                    _ => {
+                        self.flow.set_node_positions([(k, to)]);
+                        self.at.insert(id.clone(), to);
+                        self.moves.remove(id);
+                    }
+                }
             }
             self.last_layout = placed.to_vec();
+        }
+        // Cada fotograma, los que van de camino avanzan hacia su sitio.
+        let mut en_vuelo: Vec<(NodeId, (f64, f64), bool)> = Vec::with_capacity(self.moves.len());
+        for (id, m) in &self.moves {
+            let t = (now.saturating_duration_since(m.start).as_secs_f64() * 1000.0 / MOVE_MS).clamp(0.0, 1.0);
+            let e = eased(t);
+            let p = (m.from.0 + (m.to.0 - m.from.0) * e, m.from.1 + (m.to.1 - m.from.1) * e);
+            en_vuelo.push((id.clone(), if t >= 1.0 { m.to } else { p }, t >= 1.0));
+        }
+        for (id, p, llego) in en_vuelo {
+            self.flow.set_node_positions([(key(&id), p)]);
+            self.at.insert(id.clone(), p);
+            if llego {
+                self.moves.remove(&id);
+            }
         }
     }
 
@@ -391,7 +481,7 @@ impl TopologyView {
                 }
             };
             if let Some(c) = self.flow.node_content_mut(&key(id)) {
-                *c = NodeBox { label, style, kind, led };
+                *c = NodeBox { label, style, kind, led, wrap: matches!(id, NodeId::Client(_)) };
             }
         }
     }
@@ -900,5 +990,42 @@ mod tests {
         let other = view.node_area(&NodeId::Backend("ollama".into())).expect("chip");
         let row = text(&buf, Rect::new(other.x, other.bottom(), other.width, 1));
         assert!(row.contains('—'), "sin datos: {row:?}");
+    }
+
+    /// El nombre del hook es `<cliente>/<proyecto>:<sesión>`: hay que poder leerlo entero.
+    #[test]
+    fn a_long_client_name_is_drawn_whole_when_the_window_allows() {
+        let now = Instant::now();
+        let name = "dsh/desktop:ab12";
+        let mut topo = loaded_topo(now);
+        topo.reduce(&req("a", name), now);
+        let area = Rect::new(0, 0, 120, 30);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        assert!(out.contains(name), "el nombre sale cortado en\n{out}");
+    }
+
+    #[test]
+    fn a_client_name_wider_than_the_cap_gets_a_second_line_instead_of_being_cut() {
+        let now = Instant::now();
+        let name = "claude-code/mi-proyecto-largo:1a2b";
+        let mut topo = loaded_topo(now);
+        topo.reduce(&req("a", name), now);
+        let area = Rect::new(0, 0, 120, 30);
+        let mut buf = Buffer::empty(area);
+        TopologyView::new().render(&topo, now, FxMode::Events, area, &mut buf);
+        let out = text(&buf, area);
+        // En una sola línea de 22 columnas no caben las dos mitades: que aparezcan prueba el corte.
+        assert!(out.contains("claude-code/") && out.contains("mi-proyecto-largo:1a2b"), "{out}");
+    }
+
+    #[test]
+    fn wrap_name_cuts_after_the_separators() {
+        let got = |s: &str, w: u16| -> Vec<String> { wrap_name(s, w) };
+        assert_eq!(got("crush", 12), vec!["crush"]);
+        assert_eq!(got("dsh/desktop:ab12", 12), vec!["dsh/desktop:", "ab12"]);
+        assert_eq!(got("claude-code/mi-proyecto-largo:1a2b", 24), vec!["claude-code/", "mi-proyecto-largo:1a2b"]);
+        assert_eq!(got("sinseparadores", 6), vec!["sinsep", "arador", "es"]);
     }
 }

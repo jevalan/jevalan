@@ -29,6 +29,8 @@ fn wakeup_yaml() -> String {
 /// `tool.risk` servida por el especialista de pega; el esquema de entrada admite `mode`.
 fn exec_yaml(env: &[&str], deadline_ms: u64) -> String {
     let def = json!({
+        "manifest_version": "2",
+        "namespace": "io.github.prueba",
         "version": "1",
         "description": "riesgo de pega",
         "input_schema": { "type": "object" },
@@ -46,6 +48,8 @@ fn exec_yaml(env: &[&str], deadline_ms: u64) -> String {
 
 fn http_yaml(url: &str) -> String {
     let def = json!({
+        "manifest_version": "2",
+        "namespace": "io.github.prueba",
         "version": "1",
         "input_schema": { "type": "object" },
         "decision_schema": { "$file": "schemas/tool.risk.decision.json" },

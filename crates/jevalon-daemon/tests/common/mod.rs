@@ -238,8 +238,9 @@ pub async fn next_json<S>(ws: &mut S) -> serde_json::Value
 where
     S: futures_util::StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    use futures_util::StreamExt;
-    let siguiente = tokio::time::timeout(Duration::from_secs(3), ws.next()).await.expect("sin evento a tiempo");
+    let siguiente = tokio::time::timeout(Duration::from_secs(3), futures_util::StreamExt::next(ws))
+        .await
+        .expect("sin evento a tiempo");
     let Message::Text(texto) = siguiente.unwrap().unwrap() else { panic!("se esperaba texto") };
     serde_json::from_str(&texto).unwrap()
 }

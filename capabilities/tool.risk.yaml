@@ -1,3 +1,12 @@
+manifest_version: "2"
+namespace: io.github.riskaversetech
+publisher:
+  repo: "https://github.com/RiskAverseTech/toolgate"
+requires:
+  runtime: node
+  env: [TYPESAFE_API_KEY, OPENROUTER_API_KEY]
+  network: [api.typesafe.ai, openrouter.ai]
+  platform: any
 version: "1"
 description: "Riesgo de una llamada a herramienta (Toolgate)"
 input_schema: { $file: "schemas/tool.risk.input.json" }

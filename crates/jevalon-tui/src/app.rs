@@ -24,7 +24,7 @@ pub const GLOBAL_KEYS: &[KeyHint] = &[
     KeyHint { key: "?", desc: "ayuda" },
     KeyHint { key: "f", desc: "efectos off / events / full" },
     KeyHint { key: "p", desc: "pausar / reanudar" },
-    KeyHint { key: "esc", desc: "atrás" },
+    KeyHint { key: "esc", desc: "atrás / salir" },
 ];
 
 pub struct App {
@@ -134,6 +134,8 @@ impl App {
                 }
             }
             KeyCode::Esc if self.stack.len() > 1 => self.pop(),
+            // En la raíz no hay a dónde volver: `esc` sale, como en cualquier otro visor.
+            KeyCode::Esc => self.quit = true,
             _ => return false,
         }
         true
@@ -311,10 +313,25 @@ mod tests {
         assert_eq!(a.depth(), 2);
         a.update(key(KeyCode::Esc));
         assert_eq!(a.depth(), 1);
-        a.update(key(KeyCode::Esc));
-        assert_eq!(a.depth(), 1, "esc en la raíz no hace nada");
+        assert!(!a.quit, "volver atrás no es salir");
         a.update(key(KeyCode::Char('z')));
         assert_eq!(a.depth(), 1, "la raíz no se puede sacar");
+    }
+
+    #[test]
+    fn esc_at_the_root_quits() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Esc));
+        assert!(a.quit, "en la raíz no hay a dónde volver: esc sale");
+    }
+
+    #[test]
+    fn esc_closes_the_help_without_quitting() {
+        let (mut a, _) = app();
+        a.update(key(KeyCode::Char('?')));
+        a.update(key(KeyCode::Esc));
+        assert!(!a.help);
+        assert!(!a.quit, "cerrar la ayuda no es salir");
     }
 
     #[test]

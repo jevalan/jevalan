@@ -45,6 +45,8 @@ fn wakeup(typesafe: &str, ollama: &str) -> Lab {
 
 fn risk(allow_exec: bool) -> Lab {
     let def = json!({
+        "manifest_version": "2",
+        "namespace": "io.github.prueba",
         "version": "1",
         "input_schema": { "type": "object" },
         "decision_schema": { "$file": "schemas/tool.risk.decision.json" },

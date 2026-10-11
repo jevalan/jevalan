@@ -131,3 +131,50 @@ fn edit_without_a_file_is_refused() {
     let out = jevalon(&["edit"]);
     assert!(!out.status.success(), "sin fichero no hay nada que abrir");
 }
+
+#[test]
+fn hook_crush_help_mentions_the_mode() {
+    let help = String::from_utf8_lossy(&jevalon(&["hook", "crush", "--help"]).stdout).into_owned();
+    assert!(help.contains("--mode"), "{help}");
+}
+
+#[test]
+fn hook_crush_never_blocks_without_a_readable_input() {
+    use std::io::Write;
+    use std::process::Stdio;
+    // Sin `tool_name` no se consulta al daemon: ni en sombra ni en activo debe estorbar.
+    for mode in ["shadow", "enforce"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jevalon"))
+            .args(["hook", "crush", "--mode", mode])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"no es json").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "modo {mode} debe salir con exito");
+        assert!(out.stdout.is_empty(), "modo {mode}: {}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+#[test]
+fn hook_run_help_lists_the_generic_knobs() {
+    let help = String::from_utf8_lossy(&jevalon(&["hook", "run", "--help"]).stdout).into_owned();
+    assert!(help.contains("--client") && help.contains("--dialect") && help.contains("--mode"), "{help}");
+}
+
+#[test]
+fn hook_run_is_silent_without_a_readable_input() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jevalon"))
+        .args(["hook", "run", "--client", "crush", "--dialect", "crush", "--mode", "enforce"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"no es json").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+}

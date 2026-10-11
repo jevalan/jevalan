@@ -75,7 +75,7 @@ enum Cmd {
     /// Cliente de agentes externos.
     Hook {
         #[command(subcommand)]
-        client: HookClient,
+        action: HookAction,
     },
     /// Laboratorio: comprueba, reproduce, graba y mide fixtures.
     Lab {
@@ -101,10 +101,28 @@ enum Cmd {
 }
 
 #[derive(Subcommand)]
-enum HookClient {
-    /// Hook `PreToolUse` de Claude Code: lee el JSON de stdin y consulta `tool.risk`.
+enum HookAction {
+    /// Hook `PreToolUse` genérico: lee el JSON de stdin y consulta `tool.risk`.
+    Run {
+        /// Nombre con que el daemon reconoce la sesión (p. ej. `crush`).
+        #[arg(long, default_value = "unknown")]
+        client: String,
+        /// Dialecto de salida que entiende el harness.
+        #[arg(long, value_enum, default_value_t = hook::Dialect::Claude)]
+        dialect: hook::Dialect,
+        /// shadow: solo registra y calla; enforce: puede responder deny o ask.
+        #[arg(long, value_enum, default_value_t = hook::Mode::Shadow)]
+        mode: hook::Mode,
+    },
+    /// Alias de `run --client claude-code --dialect claude`.
     ClaudeCode {
         /// shadow: solo registra y calla; enforce: puede responder deny o ask.
+        #[arg(long, value_enum, default_value_t = hook::Mode::Shadow)]
+        mode: hook::Mode,
+    },
+    /// Alias de `run --client crush --dialect crush`.
+    Crush {
+        /// shadow: solo registra y calla; enforce: puede bloquear con deny.
         #[arg(long, value_enum, default_value_t = hook::Mode::Shadow)]
         mode: hook::Mode,
     },
@@ -219,7 +237,11 @@ fn main() -> ExitCode {
         }
         Cmd::Serve { config } => serve(config),
         Cmd::Edit { file, url, token, no_events } => edit::run(edit::Opts { file, url, token, no_events }),
-        Cmd::Hook { client: HookClient::ClaudeCode { mode } } => hook::run(mode),
+        Cmd::Hook { action } => match action {
+            HookAction::Run { client, dialect, mode } => hook::run(mode, &client, dialect),
+            HookAction::ClaudeCode { mode } => hook::run(mode, "claude-code", hook::Dialect::Claude),
+            HookAction::Crush { mode } => hook::run(mode, "crush", hook::Dialect::Crush),
+        },
         Cmd::Lab { action } => lab::run(action),
         Cmd::Shadow { action } => match action {
             ShadowAction::Report { log, since, out, with_inputs } => {

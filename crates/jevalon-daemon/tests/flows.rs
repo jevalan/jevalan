@@ -1,8 +1,6 @@
 mod common;
 
-use common::{
-    GUARD, ROUTE, TempDir, answer, connect, eventually, next_json, say, scripted_backend, start_with_flows,
-};
+use common::{GUARD, ROUTE, TempDir, answer, connect, eventually, next_json, say, scripted_backend, start_with_flows};
 use serde_json::{Value, json};
 
 const CYCLE: &str = r#"

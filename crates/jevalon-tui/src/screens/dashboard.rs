@@ -260,7 +260,7 @@ impl Screen for Dashboard {
     }
 
     fn animating(&self) -> bool {
-        self.fx.is_running()
+        self.fx.is_running() || self.topo_view.is_moving()
     }
 
     fn keys(&self) -> &'static [KeyHint] {

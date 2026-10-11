@@ -10,6 +10,8 @@ pub struct Placed {
 }
 
 const CLIENT_W: u16 = 14;
+/// Tope de la columna de clientes: más ancha deja al hub sin sitio.
+const CLIENT_MAX_W: u16 = 24;
 const ENGINE_W: u16 = 20;
 /// Ancho natural máximo y mínimo de un puerto, margen interior del switch y aire mínimo tras los clientes.
 const PORT_W: u16 = 15;
@@ -32,8 +34,9 @@ pub const SPARK_H: u16 = 1;
 pub const LED_PANEL_W: u16 = 8;
 
 /// Posiciones fijas: clientes en columna a la izquierda, hub con los hooks en fila,
-/// motores debajo del hub. Pensado para áreas de al menos 60×10; más pequeñas no
-/// entran en pánico, pero pueden solapar.
+/// motores debajo del hub. La columna de clientes se ensancha con el nombre más largo y,
+/// si aun así no cabe, la caja gana una segunda línea. Pensado para áreas de al menos
+/// 60×10; más pequeñas no entran en pánico, pero pueden solapar.
 pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     let mut out = Vec::new();
 
@@ -41,13 +44,23 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     if t.overflow() > 0 {
         slots.push(NodeId::Overflow);
     }
+    let longest = t.visible_clients().iter().map(|c| c.chars().count() as u16).max().unwrap_or(0);
+    let client_w = client_width(longest, width);
     let n = slots.len() as u16;
     if n > 0 {
-        let h = if n * BOX_H <= height { BOX_H } else { 1 };
+        // Si el nombre no cabe a lo ancho y sobra alto, se le reserva una segunda línea.
+        let want_h = if longest + 2 <= client_w { BOX_H } else { BOX_H + 1 };
+        let h = if n * want_h <= height {
+            want_h
+        } else if n * BOX_H <= height {
+            BOX_H
+        } else {
+            1
+        };
         let gap = height.saturating_sub(n * h) / (n + 1);
         for (i, id) in slots.into_iter().enumerate() {
             let y = gap + i as u16 * (h + gap);
-            out.push((id, Placed { x: 0, y, w: CLIENT_W.min(width), h }));
+            out.push((id, Placed { x: 0, y, w: client_w.min(width), h }));
         }
     }
 
@@ -57,7 +70,7 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     let m = t.backends().count() as u16;
 
     // El switch mide lo que sus puertos; nunca más de 4/5 del hueco.
-    let region_x = CLIENT_W + MIN_GAP;
+    let region_x = client_w + MIN_GAP;
     let avail = width.saturating_sub(region_x);
     let led = if hardware_mode { LED_PANEL_W } else { 0 };
     let content = 2 + led + k * PORT_W + 2 * k.saturating_sub(1) + 2 * PAD;
@@ -113,6 +126,13 @@ pub fn layout(t: &Topology, width: u16, height: u16) -> Vec<(NodeId, Placed)> {
     }
 
     out
+}
+
+/// Ancho de la columna de clientes: lo que pida el nombre más largo (más los dos bordes),
+/// nunca menos de `CLIENT_W` ni más de un tercio del área, que el hub necesita el resto.
+fn client_width(longest: u16, width: u16) -> u16 {
+    let cap = (width / 3).clamp(CLIENT_W, CLIENT_MAX_W);
+    (longest + 2).clamp(CLIENT_W, cap).min(width)
 }
 
 /// Anchos de los puertos: `PORT_W` cada uno; si no caben en `room`, se recortan de uno en uno los más anchos,
@@ -184,6 +204,27 @@ mod tests {
         placed.iter().find(|(n, _)| n == id).map(|(_, p)| *p).expect("nodo colocado")
     }
 
+    /// Topología con un único cliente de nombre a medida: es el nombre el que manda en el ancho.
+    fn topo_with_named_client(name: &str) -> Topology {
+        let mut t = Topology::new();
+        let e = Event {
+            v: SCHEMA_VERSION,
+            id: "x".into(),
+            ts: String::new(),
+            trace_id: "t".into(),
+            seq: 1,
+            source: "test".into(),
+            kind: EventKind::RequestReceived {
+                client: name.into(),
+                endpoint: Endpoint::Decide,
+                flow: None,
+                backend: None,
+            },
+        };
+        t.reduce(&e, Instant::now());
+        t
+    }
+
     fn overlaps(a: Placed, b: Placed) -> bool {
         a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
     }
@@ -244,6 +285,42 @@ mod tests {
         for (w, h) in [(0, 0), (1, 1), (10, 3)] {
             let _ = layout(&t, w, h);
         }
+    }
+
+    #[test]
+    fn the_client_column_grows_with_the_longest_name() {
+        let name = "dsh/desktop:ab12";
+        let t = topo_with_named_client(name);
+        for w in [80u16, 120, 200] {
+            let placed = layout(&t, w, 30);
+            let c = get(&placed, &NodeId::Client(name.into()));
+            assert_eq!(c.w, name.chars().count() as u16 + 2, "el nombre debe caber entero a {w} columnas");
+            assert!(c.w <= CLIENT_MAX_W, "la columna no puede comerse al hub: {} a {w}", c.w);
+            assert!(get(&placed, &NodeId::Hub).x >= c.w + MIN_GAP, "sin aire tras los clientes a {w}");
+        }
+    }
+
+    #[test]
+    fn short_names_keep_the_column_at_its_minimum() {
+        let t = topo_with_named_client("crush");
+        assert_eq!(get(&layout(&t, 200, 30), &NodeId::Client("crush".into())).w, CLIENT_W);
+    }
+
+    #[test]
+    fn a_name_too_wide_even_at_the_cap_takes_a_second_line() {
+        let name = "claude-code/mi-proyecto-largo:1a2b";
+        let t = topo_with_named_client(name);
+        let c = get(&layout(&t, 200, 30), &NodeId::Client(name.into()));
+        assert_eq!(c.w, CLIENT_MAX_W, "el ancho se queda en el tope");
+        assert_eq!(c.h, BOX_H + 1, "sin ancho para el nombre, se le da alto");
+    }
+
+    #[test]
+    fn without_room_for_a_second_line_the_box_stays_flat() {
+        let name = "dsh/desktop:ab12";
+        let t = topo_with_named_client(name);
+        assert_eq!(get(&layout(&t, 80, 3), &NodeId::Client(name.into())).h, BOX_H);
+        assert_eq!(get(&layout(&t, 80, 1), &NodeId::Client(name.into())).h, 1);
     }
 
     #[test]

@@ -28,8 +28,7 @@ async fn validate_accepts_a_good_flow_and_names_the_error_of_a_broken_one() {
 
     // Una expresión CEL cortada: el error ha de ser el del parser, y ha de nombrar la regla.
     let roto = LOCAL.replace("answers.risks.destructive >= 0.85", "answers.risks.destructive >");
-    let (estado, malo) =
-        post(&daemon, "/v1/flows/validate", json!({ "flow": "tool-risk-local", "yaml": &roto })).await;
+    let (estado, malo) = post(&daemon, "/v1/flows/validate", json!({ "flow": "tool-risk-local", "yaml": &roto })).await;
     assert_eq!(estado, 200);
     assert_eq!(malo["ok"], false);
     assert!(malo["error"].as_str().unwrap().contains("risks.route"), "{}", malo["error"]);
@@ -42,8 +41,7 @@ async fn validate_never_touches_the_registry() {
     let dir = TempDir::with(&[]);
     let daemon = start_with_flows_and(&backend, &["kev"], &dir).await;
 
-    let (_, bueno) =
-        post(&daemon, "/v1/flows/validate", json!({ "flow": "tool-risk-local", "yaml": LOCAL })).await;
+    let (_, bueno) = post(&daemon, "/v1/flows/validate", json!({ "flow": "tool-risk-local", "yaml": LOCAL })).await;
     assert_eq!(bueno["ok"], true);
 
     // El flujo es válido, y aun así no se publica: el registro sigue vacío y nada emite FLOW_LOADED.

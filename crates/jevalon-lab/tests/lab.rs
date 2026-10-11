@@ -509,7 +509,9 @@ outputs:
   abstain: { outcome: abstain }
 "#;
 
-const BATCH_CAP: &str = r#"version: "1"
+const BATCH_CAP: &str = r#"manifest_version: "2"
+namespace: io.github.prueba
+version: "1"
 description: "Riesgo de una llamada a herramienta, con el nodo batch"
 input_schema: { type: object }
 decision_schema: { type: object }

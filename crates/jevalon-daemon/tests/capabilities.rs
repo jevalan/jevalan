@@ -231,6 +231,8 @@ const SPECIALIST: &str = env!("CARGO_BIN_EXE_fake-specialist");
 
 fn exec_cap(program: &str) -> String {
     let def = json!({
+        "manifest_version": "2",
+        "namespace": "io.github.prueba",
         "version": "1",
         "input_schema": { "type": "object" },
         "decision_schema": { "$file": "schemas/tool.risk.decision.json" },
@@ -297,4 +299,60 @@ async fn undefined_var_invalidates_only_when_exec_is_allowed() {
     let lenient = start_with(&cap, false, &[]).await;
     assert_eq!(invalid_reason(&lenient).await, None);
     assert_eq!(lenient.code_of("tool.risk").await.as_deref(), Some("provider_disabled"));
+}
+
+/// La forma que hoy es válida y que v2 deja de aceptar. Se fija aquí para que el
+/// rechazo del v1 no dependa de cómo esté escrito `exec_cap`.
+const V1_MANIFEST: &str = r#"
+version: "1"
+description: "manifiesto v1"
+input_schema: { $file: "schemas/tool.risk.input.json" }
+decision_schema: { $file: "schemas/tool.risk.decision.json" }
+provider: { id: toolgate, exec: { command: ["node", "-e", "0"] } }
+defaults: { deadline_ms: 1000 }
+"#;
+
+/// `extra` es donde va lo que la prueba quiera poner o quitar: `namespace`,
+/// `publisher`, `requires`.
+fn v2_manifest(extra: &str) -> String {
+    format!(
+        r#"
+manifest_version: "2"
+version: "1"
+description: "manifiesto v2"
+input_schema: {{ $file: "schemas/tool.risk.input.json" }}
+decision_schema: {{ $file: "schemas/tool.risk.decision.json" }}
+{extra}
+provider: {{ id: toolgate, exec: {{ command: ["node", "-e", "0"] }} }}
+defaults: {{ deadline_ms: 1000 }}
+"#
+    )
+}
+
+#[tokio::test]
+async fn a_v1_manifest_is_rejected_and_the_reason_names_the_missing_field() {
+    let daemon = start(&[("tool.risk.yaml", V1_MANIFEST.to_string())]).await;
+    let reason = invalid_reason(&daemon).await.unwrap_or_default();
+    assert!(reason.contains("manifest_version"), "el motivo no nombra el campo: {reason}");
+}
+
+#[tokio::test]
+async fn a_v2_manifest_without_namespace_is_rejected() {
+    let daemon = start(&[("tool.risk.yaml", v2_manifest(""))]).await;
+    let reason = invalid_reason(&daemon).await.unwrap_or_default();
+    assert!(reason.contains("namespace"), "el motivo no nombra el campo: {reason}");
+}
+
+#[tokio::test]
+async fn an_empty_namespace_is_rejected() {
+    let daemon = start(&[("tool.risk.yaml", v2_manifest(r#"namespace: """#))]).await;
+    let reason = invalid_reason(&daemon).await.unwrap_or_default();
+    assert!(reason.contains("namespace"), "el motivo no nombra el campo: {reason}");
+}
+
+#[tokio::test]
+async fn a_v2_manifest_loads() {
+    let daemon = start(&[("tool.risk.yaml", v2_manifest("namespace: io.github.prueba"))]).await;
+    assert_eq!(invalid_reason(&daemon).await, None);
+    assert!(daemon.listing().await["capabilities"].get("tool.risk").is_some());
 }

@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
 use std::path::{Component, Path};
@@ -7,13 +7,52 @@ use std::sync::Arc;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CapabilityDef {
+    manifest_version: String,
+    namespace: String,
     version: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    publisher: Option<PublisherDef>,
+    #[serde(default)]
+    requires: RequiresDef,
     input_schema: Value,
     decision_schema: Value,
     provider: ProviderDef,
     defaults: DefaultsDef,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublisherDef {
+    pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    #[default]
+    Any,
+    Unix,
+    Windows,
+}
+
+/// Necesidades declaradas, nunca bindings: el comando y las variables efectivas
+/// viven en `provider`, que no se publica. Declarar `platform: unix` en Windows
+/// no invalida nada; negarse a usarla es decision del consumidor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiresDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub network: Vec<String>,
+    #[serde(default)]
+    pub platform: Platform,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,8 +114,11 @@ impl Provider {
 #[derive(Clone)]
 pub struct Capability {
     pub name: String,
+    pub namespace: String,
     pub version: String,
     pub description: String,
+    pub publisher: Option<PublisherDef>,
+    pub requires: RequiresDef,
     pub provider_id: String,
     pub provider_version: Option<String>,
     pub provider: Provider,
@@ -127,6 +169,7 @@ fn first_error(v: &jsonschema::Validator, value: &Value) -> Result<(), String> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CapError {
     Yaml(String),
+    BadManifest(String),
     BadName(String),
     BadSchema(String),
     BadFile(String),
@@ -138,6 +181,7 @@ impl fmt::Display for CapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Yaml(e) => write!(f, "YAML inválido: {e}"),
+            Self::BadManifest(e) => write!(f, "manifiesto inválido: {e}"),
             Self::BadName(n) => write!(f, "nombre de capacidad inválido: {n:?}"),
             Self::BadSchema(e) => write!(f, "esquema inválido: {e}"),
             Self::BadFile(e) => write!(f, "$file inválido: {e}"),
@@ -182,6 +226,15 @@ pub fn parse_capability_with(
         return Err(CapError::BadName(name.into()));
     }
     let def: CapabilityDef = serde_yaml::from_str(yaml).map_err(|e| CapError::Yaml(e.to_string()))?;
+    if def.manifest_version != "2" {
+        return Err(CapError::BadManifest(format!(
+            "manifest_version {:?} no soportada: se espera \"2\". El manifiesto v1 no declara namespace ni requires",
+            def.manifest_version
+        )));
+    }
+    if def.namespace.trim().is_empty() {
+        return Err(CapError::BadManifest("namespace es obligatorio y no puede estar vacío".into()));
+    }
     if def.version.is_empty() || def.provider.id.is_empty() {
         return Err(CapError::BadProvider("version y provider.id son obligatorios".into()));
     }
@@ -213,8 +266,11 @@ pub fn parse_capability_with(
     };
     Ok(Capability {
         name: name.into(),
+        namespace: def.namespace,
         version: def.version,
         description: def.description,
+        publisher: def.publisher,
+        requires: def.requires,
         provider_id: p.id,
         provider_version: p.version,
         provider,
@@ -305,6 +361,8 @@ mod tests {
     }
 
     const EXEC: &str = r#"
+manifest_version: "2"
+namespace: io.github.prueba
 version: "1"
 input_schema: { type: object, required: [tool_name] }
 decision_schema: { type: object, required: [verdict] }

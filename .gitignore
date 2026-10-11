@@ -1,4 +1,4 @@
-# Go
+# Build artifacts
 /jevalon
 /jevalon.exe
 bin/
@@ -8,7 +8,6 @@ bin/
 # Node / TS SDK
 node_modules/
 sdk-ts/dist/
-web/node_modules/
 
 # Editor / OS
 .DS_Store
