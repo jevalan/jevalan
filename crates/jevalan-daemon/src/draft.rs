@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jevalan_flow::{Flow, parse};
+use jevalan_flow::{Flow, parse_with};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +27,8 @@ struct Validate {
 /// El flujo que el cuerpo trae, juzgado con el parser real y el catálogo de backends del daemon.
 fn leer(state: &AppState, flow: &str, yaml: &str) -> Result<Flow, String> {
     let backends: Vec<&str> = state.cfg.backends.keys().map(String::as_str).collect();
-    parse(flow, yaml, &backends, &state.cfg.default_backend).map_err(|e| e.to_string())
+    let (signals, _) = crate::signals::load_dir(&state.cfg.hub.signals_dir);
+    parse_with(flow, yaml, &signals, &backends, &state.cfg.default_backend).map_err(|e| e.to_string())
 }
 
 /// `POST /v1/flows/validate`: el veredicto del parser sobre el borrador, sin publicarlo.

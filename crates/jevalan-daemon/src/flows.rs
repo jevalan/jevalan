@@ -3,7 +3,7 @@
 use crate::bus::Bus;
 use crate::config::Config;
 use jevalan_events::v2::{Event, EventKind, new_event};
-use jevalan_flow::{Flow, parse};
+use jevalan_flow::{Flow, FlowError, parse_with};
 use notify::{EventKind as FsKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -65,9 +65,12 @@ impl Registry {
     pub fn load_file(&self, path: &Path, cfg: &Config, bus: &Bus) {
         let Some(name) = flow_name(path) else { return };
         let backends: Vec<&str> = cfg.backends.keys().map(String::as_str).collect();
+        let (signals, invalid) = crate::signals::load_dir(&cfg.hub.signals_dir);
         let parsed = std::fs::read_to_string(path)
             .map_err(|e| format!("no se puede leer {}: {e}", path.display()))
-            .and_then(|text| parse(&name, &text, &backends, &cfg.default_backend).map_err(|e| e.to_string()));
+            .and_then(|text| {
+                parse_with(&name, &text, &signals, &backends, &cfg.default_backend).map_err(|e| why(e, &invalid))
+            });
 
         // Se publica con el cerrojo tomado: quien se suscribe antes de leer la instantánea no pierde nada.
         let mut inner = self.write();
@@ -125,12 +128,20 @@ impl Registry {
     /// El vigilante deja de actuar al soltarse el valor devuelto.
     pub fn watch(self: Arc<Self>, cfg: Arc<Config>, bus: Bus) -> notify::Result<RecommendedWatcher> {
         let dir = cfg.flows_dir.clone();
+        let signals_dir = cfg.hub.signals_dir.clone();
+        // ponytail: un `signals_dir` que no existía al arrancar no se vigila; reiniciar el daemon tras crearlo.
+        let signals_canon = signals_dir.canonicalize().ok();
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             let Ok(event) = res else { return };
             if matches!(event.kind, FsKind::Access(_)) {
                 return;
             }
             for path in &event.paths {
+                // Una señal cambió: cualquier flujo puede depender de ella, así que se recargan todos.
+                if signals_canon.is_some() && path.parent().and_then(|p| p.canonicalize().ok()) == signals_canon {
+                    self.load_dir(&cfg.flows_dir, &cfg, &bus);
+                    continue;
+                }
                 let Some(name) = flow_name(path) else { continue };
                 if matches!(event.kind, FsKind::Remove(_)) || !path.exists() {
                     self.remove(&name, &bus);
@@ -140,6 +151,9 @@ impl Registry {
             }
         })?;
         watcher.watch(&dir, RecursiveMode::NonRecursive)?;
+        if signals_dir.is_dir() {
+            watcher.watch(&signals_dir, RecursiveMode::NonRecursive)?;
+        }
         Ok(watcher)
     }
 
@@ -157,12 +171,23 @@ impl Registry {
 }
 
 /// Nombre del flujo si `path` es un `*.yaml` / `*.yml`.
-fn flow_name(path: &Path) -> Option<String> {
+pub(crate) fn flow_name(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?;
     if ext != "yaml" && ext != "yml" {
         return None;
     }
     path.file_stem()?.to_str().map(str::to_string)
+}
+
+/// Motivo de un flujo que no carga; si cita una señal cuyo fichero no vale, dice también por qué no vale.
+fn why(e: FlowError, invalid: &[(String, String)]) -> String {
+    match &e {
+        FlowError::UnknownSignal { signal, .. } => match invalid.iter().find(|(name, _)| name == signal) {
+            Some((_, reason)) => format!("{e} ({reason})"),
+            None => e.to_string(),
+        },
+        _ => e.to_string(),
+    }
 }
 
 fn loaded_event(name: &str, version: u64, flow: &Flow) -> Event {
@@ -326,5 +351,40 @@ outputs:
         // La pregunta sigue nombrada: el grafo necesita saber que existe.
         assert!(text.contains("destructive"), "{text}");
         assert!(reg.list().to_string().contains("¿Rompe algo?"), "el listado sí las muestra");
+    }
+
+    const GUARDED: &str = "start: g
+nodes:
+  g: { type: rule, when: 'signals.root', out: { \"true\": a, \"false\": b } }
+outputs:
+  a: { outcome: ok }
+  b: { outcome: ok }
+";
+
+    #[test]
+    fn un_flujo_lee_sus_senales_del_catalogo_y_explica_la_que_no_vale() {
+        let dir = TempDir::new();
+        let (flows, signals) = (dir.0.join("flows"), dir.0.join("signals"));
+        std::fs::create_dir_all(&flows).unwrap();
+        std::fs::create_dir_all(&signals).unwrap();
+        let mut cfg = cfg(&flows);
+        cfg.hub.signals_dir = signals.clone();
+        let (bus, reg) = (Bus::new(8), Registry::new());
+
+        std::fs::write(signals.join("root.yaml"), "type: rule
+when: 'input.x == 1'
+").unwrap();
+        std::fs::write(flows.join("guard.yaml"), GUARDED).unwrap();
+        reg.load_dir(&flows, &cfg, &bus);
+        assert_eq!(reg.get("guard").map(|f| f.signals.len()), Some(1));
+
+        // La señal se estropea: el flujo pasa a inválido, dice por qué, y la versión vigente se respeta.
+        std::fs::write(signals.join("root.yaml"), "type: rule
+when: 'answers.x'
+").unwrap();
+        reg.load_dir(&flows, &cfg, &bus);
+        let reason = reg.list()["invalid"]["guard"].as_str().unwrap_or_default().to_string();
+        assert!(reason.contains("señal root: una heurística solo puede leer input"), "{reason}");
+        assert!(reg.get("guard").is_some(), "la versión vigente sigue sirviendo");
     }
 }
