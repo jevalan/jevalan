@@ -170,7 +170,7 @@ mod tests {
     use jevalan_flow::{Criteria, FlowDef, NodeDef, parse, validate};
 
     /// El flujo real, con sus comentarios de calibración, como texto de trabajo.
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
     const BACKENDS: [&str; 1] = ["kev"];
 
     fn def(yaml: &str) -> FlowDef {

@@ -202,7 +202,7 @@ mod tests {
     use super::*;
     use jevalan_flow::FlowDef;
 
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
     fn def() -> FlowDef {
         serde_yaml::from_str(LOCAL).unwrap_or_else(|e| panic!("{e}"))

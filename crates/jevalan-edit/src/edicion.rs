@@ -443,7 +443,7 @@ mod tests {
     use crate::daemon::pruebas::{puerto_muerto, servidor};
     use std::path::PathBuf;
 
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
     /// El `choice` mínimo de un flujo, para las pruebas de las opciones.
     const CHOICE: &str = r#"

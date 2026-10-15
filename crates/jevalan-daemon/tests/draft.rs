@@ -4,7 +4,7 @@ use common::{TempDir, answers, connect, next_json, say, scripted_backend, start_
 use serde_json::{Value, json};
 
 /// El flujo local de `tool.risk`, tal cual se sirve: cuatro riesgos en un `batch` y reglas `route`.
-const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
 /// POST con cuerpo JSON; devuelve el estado y la respuesta ya leída.
 async fn post(daemon: &str, ruta: &str, cuerpo: Value) -> (u16, Value) {

@@ -135,7 +135,7 @@ mod tests {
     use serde_json::json;
 
     fn flujo() -> Flow {
-        jevalan_flow::parse("tool-risk-local", include_str!("../../../flows/tool-risk-local.yaml"), &["kev"], "kev")
+        jevalan_flow::parse("tool-risk-local", include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml"), &["kev"], "kev")
             .unwrap()
     }
 

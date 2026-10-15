@@ -406,7 +406,7 @@ mod tests {
     use ratatui::crossterm::event::KeyModifiers;
     use std::path::PathBuf;
 
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
     /// Directorio temporal que se borra al soltarse.
     struct Tmp(PathBuf);

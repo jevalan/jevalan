@@ -135,7 +135,7 @@ mod tests {
     use super::pruebas::{puerto_muerto, servidor};
     use super::*;
 
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
     #[test]
     fn validar_lee_el_veredicto_del_daemon() {

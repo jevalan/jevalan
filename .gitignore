@@ -35,3 +35,6 @@ config.local.yaml
 
 # Artefactos de insta: la salida de un test de instantanea que falla. No se commitean.
 *.snap.new
+
+# Temporales de los test (AGENTS.md §1).
+/.tmp-tests/

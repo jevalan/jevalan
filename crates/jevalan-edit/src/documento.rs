@@ -244,7 +244,7 @@ mod tests {
         }
     }
 
-    const LOCAL: &str = include_str!("../../../flows/tool-risk-local.yaml");
+    const LOCAL: &str = include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml");
 
     #[test]
     fn guardar_reescribe_solo_lo_tocado_y_deja_bak() {
