@@ -6,6 +6,7 @@ const PASSTHROUGH: &str = "passthrough";
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use crate::signals::Signals;
 
 /// Flujo validado, con los valores por defecto ya aplicados.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -15,6 +16,9 @@ pub struct Flow {
     pub start: String,
     pub nodes: BTreeMap<String, Node>,
     pub outputs: BTreeMap<String, OutputDef>,
+    /// Heurísticas que el flujo lee como `signals.<nombre>`: nombre → `when`, ya validado al cargar.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signals: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +61,8 @@ pub enum FlowError {
     BadRanges { node: String, reason: String },
     OutOfRange { node: String, field: &'static str },
     BadReference { node: String, reference: String },
+    UnknownSignal { node: String, signal: String },
+    BadSignal { signal: String, reason: String },
     UnknownBackend { node: String, backend: String },
     MissingModel(String),
     Cycle(String),
@@ -78,6 +84,8 @@ impl fmt::Display for FlowError {
             Self::BadRanges { node, reason } => write!(f, "{node}: rangos inválidos: {reason}"),
             Self::OutOfRange { node, field } => write!(f, "{node}: {field} debe estar en [0, 1]"),
             Self::BadReference { node, reference } => write!(f, "{node}: referencia desconocida {reference:?}"),
+            Self::UnknownSignal { node, signal } => write!(f, "{node}: señal desconocida {signal:?}"),
+            Self::BadSignal { signal, reason } => write!(f, "señal {signal}: {reason}"),
             Self::UnknownBackend { node, backend } => write!(f, "{node}: backend desconocido {backend:?}"),
             Self::MissingModel(n) => write!(f, "{n}: sin modelo (decláralo en el nodo o en defaults)"),
             Self::Cycle(n) => write!(f, "ciclo en el nodo {n}"),
@@ -89,11 +97,38 @@ impl fmt::Display for FlowError {
 impl std::error::Error for FlowError {}
 
 pub fn parse(name: &str, yaml: &str, backends: &[&str], default_backend: &str) -> Result<Flow, FlowError> {
+    parse_with(name, yaml, &Signals::new(), backends, default_backend)
+}
+
+/// `parse` con el catálogo de señales: lo que usan de verdad el daemon y el editor.
+pub fn parse_with(
+    name: &str,
+    yaml: &str,
+    signals: &Signals,
+    backends: &[&str],
+    default_backend: &str,
+) -> Result<Flow, FlowError> {
     let def: FlowDef = serde_yaml::from_str(yaml).map_err(|e| FlowError::Yaml(e.to_string()))?;
-    validate(name, def, backends, default_backend)
+    validate_with(name, def, signals, backends, default_backend)
 }
 
 pub fn validate(name: &str, def: FlowDef, backends: &[&str], default_backend: &str) -> Result<Flow, FlowError> {
+    validate_with(name, def, &Signals::new(), backends, default_backend)
+}
+
+/// Expande las señales con el catálogo y valida el resultado con las reglas de siempre.
+pub fn validate_with(
+    name: &str,
+    def: FlowDef,
+    signals: &Signals,
+    backends: &[&str],
+    default_backend: &str,
+) -> Result<Flow, FlowError> {
+    let (def, heuristics) = crate::signals::resolve(def, signals)?;
+    Ok(Flow { signals: heuristics, ..validate_resolved(name, def, backends, default_backend)? })
+}
+
+fn validate_resolved(name: &str, def: FlowDef, backends: &[&str], default_backend: &str) -> Result<Flow, FlowError> {
     // `passthrough` es el puerto fijo del TUI; ningún flujo puede reclamarlo.
     if !valid_name(name) || name == PASSTHROUGH {
         return Err(FlowError::BadName(name.into()));
@@ -114,7 +149,14 @@ pub fn validate(name: &str, def: FlowDef, backends: &[&str], default_backend: &s
         }
     }
     check_graph(&def.start, &nodes)?;
-    Ok(Flow { name: name.into(), description: def.description, start: def.start, nodes, outputs: def.outputs })
+    Ok(Flow {
+        name: name.into(),
+        description: def.description,
+        start: def.start,
+        nodes,
+        outputs: def.outputs,
+        signals: BTreeMap::new(),
+    })
 }
 
 fn valid_name(s: &str) -> bool {
@@ -322,7 +364,7 @@ fn batch(name: &str, d: &NodeDef, def: &FlowDef, backends: &[&str], default_back
 }
 
 /// ¿`name` es un identificador CEL, tal como lo exige una pregunta de `batch`?
-fn cel_identifier(name: &str) -> bool {
+pub(crate) fn cel_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')

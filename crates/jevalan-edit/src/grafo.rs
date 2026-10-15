@@ -131,6 +131,7 @@ pub fn dibujo(nombre: &str, def: &FlowDef) -> Flow {
         start: def.start.clone(),
         nodes: def.nodes.iter().map(|(n, d)| (n.clone(), nodo(d, &def.defaults))).collect(),
         outputs: def.outputs.iter().map(|(n, o)| (n.clone(), o.clone())).collect(),
+        signals: BTreeMap::new(),
     }
 }
 
@@ -194,6 +195,7 @@ fn flujo_vacio() -> Flow {
         start: String::new(),
         nodes: BTreeMap::new(),
         outputs: BTreeMap::new(),
+        signals: BTreeMap::new(),
     }
 }
 

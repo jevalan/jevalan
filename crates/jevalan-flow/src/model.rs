@@ -96,6 +96,9 @@ pub struct NodeDef {
     /// Solo `batch`: destino si ninguna `when` casa. En YAML se escribe `else`, que en Rust es palabra reservada.
     #[serde(default, rename = "else", skip_serializing_if = "Option::is_none")]
     pub else_branch: Option<String>,
+    /// Solo `batch`: señales aprendidas del catálogo, que se preguntan como preguntas con su mismo nombre.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<String>,
     /// Puerto → destino (nodo o salida). Ausente vale vacío: una pregunta de `batch` no cablea puertos y un
     /// nodo suelto sin ellos lo denuncia `validate` con `MissingPort`, que es donde toca.
     #[serde(default)]

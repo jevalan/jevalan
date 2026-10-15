@@ -372,10 +372,13 @@ pub fn nodo_de(e: &FlowError) -> Option<String> {
         | FlowError::BadRanges { node, .. }
         | FlowError::OutOfRange { node, .. }
         | FlowError::BadReference { node, .. }
+        | FlowError::UnknownSignal { node, .. }
         | FlowError::UnknownBackend { node, .. } => node,
         FlowError::MissingModel(n) => n,
         FlowError::Cycle(n) | FlowError::Unreachable(n) => n,
-        FlowError::Yaml(_) | FlowError::BadName(_) | FlowError::NameClash(_) | FlowError::UnknownStart(_) => {
+        FlowError::BadSignal { .. }
+        | FlowError::Yaml(_)
+        | FlowError::BadName(_) | FlowError::NameClash(_) | FlowError::UnknownStart(_) => {
             return None;
         }
     };
@@ -432,6 +435,7 @@ pub fn nodo_nuevo(tipo: NodeType) -> NodeDef {
             _ => Vec::new(),
         },
         else_branch: None,
+        signals: Vec::new(),
         out: BTreeMap::new(),
     }
 }
