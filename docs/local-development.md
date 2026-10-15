@@ -230,6 +230,36 @@ from an output's `data`; `$answer/<node>` gives the whole answers object. A `bat
 lab's budget.
 
 
+### Signals
+
+A **signal** is declared once in `signals/<name>.yaml` (`hub.signals_dir`, or `JEVALAN_SIGNALS_DIR`; default
+`./signals`) and reused by any flow. It is the body of a node with nothing wired: `type`, `instructions`,
+`criteria` and `when`, never `out`, `backend` or `model`; the flow that uses it decides who is asked. The file name
+is the signal name and must be a CEL identifier (`[a-z_][a-z0-9_]*`).
+
+- A **heuristic** (`type: rule`) is CEL over `input` only. Any `when` reads it as `signals.<name>`.
+- A **learned** signal (`noul`, `choice`, `score`) is a question. A `batch` asks it with `signals: [<name>, …]`, and
+  its answer lands in `answers.<node>.<name>`.
+
+```yaml
+risks:
+  type: batch
+  signals: [destructive, exfiltration, privilege, secret_exposure]
+  route:
+    - { when: "answers.risks.exists(k, answers.risks[k] >= 0.85)", to: deny }
+    - { when: "answers.risks.exists(k, answers.risks[k] >= 0.55) && !signals.rm_root", to: ask }
+  else: allow
+```
+
+Only the heuristics a `when` names are evaluated, and only when that `when` is reached. A heuristic that fails
+sends the node to its `error` port; it is never read as `false`. Each step that read heuristics, or that a `route`
+rule decided, emits a `NODE_AUDIT` event with their values and the rule's index; the trace view shows it under the
+node. `signals_dir` is watched: changing a signal reloads every flow, and a flow whose signal is missing or broken
+keeps its current version and is listed as invalid with the reason. `jevalan edit` reads the same catalogue
+(`--signals-dir`, default `./signals`). Like `flows_dir`, `signals_dir` is resolved relative to the daemon's working
+directory, so a daemon started with an absolute `flows_dir` (or from another directory) must also be given
+`JEVALAN_SIGNALS_DIR` / `hub.signals_dir`, or `tool-risk-local` will not load.
+
 `flows_dir` is watched. Saving a valid file replaces the flow without a restart; an invalid
 file keeps the previous version and is listed with its reason by `GET /v1/flows`; deleting
 a file stops serving that flow (`404`).

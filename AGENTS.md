@@ -162,6 +162,10 @@ What matters before you run it:
   ask it, and the daemon hot-reloads the file the moment it changes. Practise on a **copy**
   under `$env:TEMP`; the manual script in `docs/local-development.md` does exactly that and
   checks at the end that the original is untouched.
+- **So does `signals/`.** `tool-risk-local` reads its fixed rules and its four questions from there, and the
+  daemon reloads every flow when a signal changes. Editing `signals/destructive.yaml` changes what the Claude
+  Code hook is asked. Practise on copies, with `JEVALAN_SIGNALS_DIR` (daemon) or `--signals-dir` (editor)
+  pointing at them.
 - The editor works on a **draft**: it never publishes, never touches the daemon's registry,
   and saving rewrites the YAML **by patches** so comments, order and line endings survive.
 - A draft that does not validate is **never written to disk** — not with `s`, not with `g`
