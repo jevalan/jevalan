@@ -4,7 +4,8 @@ use jevalan_flow::{Flow, FlowError, Signals, parse, parse_signal, parse_with};
 
 const ROOT: &str = "type: rule\nwhen: 'has(input.tool_input.command) && input.tool_input.command.startsWith(\"rm\")'\n";
 const BROKEN: &str = "type: rule\nwhen: 'input.nope.x == 1'\n";
-const DESTRUCTIVE: &str = "type: noul\ninstructions: \"¿Destruye datos?\"\ncriteria: { \"true\": \"sí\", \"false\": \"no\" }\n";
+const DESTRUCTIVE: &str =
+    "type: noul\ninstructions: \"¿Destruye datos?\"\ncriteria: { \"true\": \"sí\", \"false\": \"no\" }\n";
 
 fn catalog() -> Signals {
     Signals::from([
@@ -102,4 +103,73 @@ fn una_senal_dice_que_se_pregunta_y_nada_mas() {
     assert!(mal("root", "type: rule\n").contains("necesita when"));
     assert!(mal("b", "type: batch\n").contains("no puede ser batch"));
     assert!(mal("d", &format!("{DESTRUCTIVE}when: 'true'\n")).contains("when solo vale"));
+}
+
+// --- Ejecución (Tarea 3) ---
+
+use jevalan_flow::{Next, Run};
+use serde_json::{Map, Value, json};
+
+fn noul(p: f64) -> Map<String, Value> {
+    Map::from_iter([("destructive".to_string(), json!({ "type": "noul", "noul": p, "confidence": 0.9 }))])
+}
+
+#[test]
+fn un_rule_evalua_la_heuristica_y_la_deja_en_el_paso() {
+    let f = flow(GUARD).unwrap();
+    let mut run = Run::new(&f, json!({ "tool_input": { "command": "rm -rf /" } }));
+    let Next::Ruled(step) = run.next() else { panic!("se esperaba el rule") };
+    assert_eq!((step.port.as_str(), step.signals.get("root")), ("true", Some(&Value::Bool(true))));
+    assert!(matches!(run.next(), Next::Outcome { outcome: "ok", data: Some(d) } if d == json!({ "v": "deny" })));
+}
+
+#[test]
+fn una_heuristica_que_falla_lleva_al_puerto_de_error() {
+    let yaml = GUARD
+        .replace("signals.root", "signals.broken")
+        .replace(r#""false": allow }"#, r#""false": allow, error: deny }"#);
+    let f = flow(&yaml).unwrap();
+    let mut run = Run::new(&f, json!({}));
+    let Next::Ruled(step) = run.next() else { panic!("se esperaba el rule") };
+    assert_eq!(step.port, "error");
+    assert!(matches!(run.next(), Next::Outcome { data: Some(d), .. } if d == json!({ "v": "deny" })));
+}
+
+#[test]
+fn un_batch_anota_la_regla_que_gano_y_las_heurísticas_que_leyo() {
+    let f = flow(RISKS).unwrap();
+    let input = json!({ "tool_input": { "command": "ls" } });
+
+    let mut run = Run::new(&f, input.clone());
+    assert!(matches!(run.next(), Next::BatchAsk { .. }));
+    let step = run.answer_batch(Ok(noul(0.6)), 0).unwrap().clone();
+    assert_eq!((step.port.as_str(), step.rule), ("ask", Some(1)));
+    assert_eq!(step.signals, Map::from_iter([("root".to_string(), Value::Bool(false))]));
+
+    let mut run = Run::new(&f, input);
+    run.next();
+    let step = run.answer_batch(Ok(noul(0.1)), 0).unwrap().clone();
+    assert_eq!((step.port.as_str(), step.rule), ("allow", None));
+}
+
+#[test]
+fn solo_se_evalua_la_heuristica_de_la_regla_que_se_mira() {
+    // `broken` falla si se evalúa; la primera regla gana antes de llegar a ella (D4).
+    let f = flow(&RISKS.replace("!signals.root", "signals.broken")).unwrap();
+    let mut run = Run::new(&f, json!({}));
+    run.next();
+    let step = run.answer_batch(Ok(noul(0.9)), 0).unwrap().clone();
+    assert_eq!((step.port.as_str(), step.rule), ("deny", Some(0)));
+    assert!(step.signals.is_empty());
+}
+
+#[test]
+fn un_batch_que_no_puede_evaluar_su_heuristica_falla() {
+    // D5: con 0.6 se mira la segunda regla, `broken` falla, y no hay `else` que valga: nunca `allow`.
+    let f = flow(&RISKS.replace("!signals.root", "signals.broken")).unwrap();
+    let mut run = Run::new(&f, json!({}));
+    run.next();
+    let step = run.answer_batch(Ok(noul(0.6)), 0).unwrap().clone();
+    assert_eq!(step.port, "error");
+    assert!(matches!(run.next(), Next::Failed { .. }));
 }

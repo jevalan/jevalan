@@ -21,6 +21,12 @@ pub struct PathStep {
     pub confidence: Option<f64>,
     pub port: String,
     pub duration_ms: u64,
+    /// Heurísticas evaluadas en este paso (`signals.<nombre>` → valor); vacío si no leyó ninguna.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub signals: Map<String, Value>,
+    /// Solo `batch`: índice de la regla `route` que ganó; `None` si mandó `else` o hubo error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,9 +86,9 @@ impl<'f> Run<'f> {
             && n.ty == NodeType::Rule
         {
             let when = n.when.as_deref().unwrap_or("false");
-            let (answer, port) = match eval_rule(when, &self.input, &self.path) {
-                Ok(b) => (Value::Bool(b), if b { "true" } else { "false" }.to_string()),
-                Err(_) if n.out.contains_key(ERROR) => (Value::Null, ERROR.to_string()),
+            let (answer, port, signals) = match eval_rule(when, flow, &self.input, &self.path) {
+                Ok((b, signals)) => (Value::Bool(b), if b { "true" } else { "false" }.to_string(), signals),
+                Err(_) if n.out.contains_key(ERROR) => (Value::Null, ERROR.to_string(), Map::new()),
                 Err(e) => {
                     self.pos = Pos::Failed(k.clone(), e, true);
                     let step = rule_step(k, Value::Null, ERROR);
@@ -91,7 +97,7 @@ impl<'f> Run<'f> {
                 }
             };
             self.pos = Pos::At(n.out[&port].clone());
-            let step = rule_step(k, answer, &port);
+            let step = PathStep { signals, ..rule_step(k, answer, &port) };
             self.path.push(step.clone());
             return Next::Ruled(step);
         }
@@ -130,6 +136,8 @@ impl<'f> Run<'f> {
             confidence,
             port: port.into(),
             duration_ms,
+            signals: Map::new(),
+            rule: None,
         };
         match result.and_then(|r| port_for(node, &r).map(|port| (r, port))) {
             Ok((r, port)) => {
@@ -177,6 +185,8 @@ impl Run<'_> {
             confidence,
             port: port.into(),
             duration_ms,
+            signals: Map::new(),
+            rule: None,
         };
         let fail = |run: &mut Self, e: String| {
             run.pos = match node.out.get(ERROR) {
@@ -210,12 +220,12 @@ impl Run<'_> {
             }
         };
         // La primera `when` verdadera gana; sin ninguna, manda `else`.
-        let target = match route_for(&node, &name, &self.input, &self.path, &values) {
-            Ok(Some(target)) => Some(target),
-            Ok(None) => node.else_branch.clone(),
+        let (target, rule, signals) = match route_for(self.flow, &node, &name, &self.input, &self.path, &values) {
+            Ok((Some((i, target)), signals)) => (Some(target), Some(i), signals),
+            Ok((None, signals)) => (node.else_branch.clone(), None, signals),
             Err(e) => {
                 fail(self, e);
-                None
+                (None, None, Map::new())
             }
         };
         let Some(target) = target else {
@@ -223,7 +233,7 @@ impl Run<'_> {
             return self.path.last();
         };
         self.pos = Pos::At(target.clone());
-        self.path.push(step(Value::Object(values), Some(confidence), &target));
+        self.path.push(PathStep { signals, rule, ..step(Value::Object(values), Some(confidence), &target) });
         self.path.last()
     }
 
@@ -235,32 +245,43 @@ impl Run<'_> {
     }
 }
 
-/// Programa CEL de la primera regla de `route` que casa con las respuestas del nodo, o `None` si ninguna casa.
+/// Índice y destino de la primera regla de `route` que casa (o `None` si ninguna), con las heurísticas que se
+/// evaluaron por el camino. Una regla que no se llega a mirar no evalúa las suyas (D4).
 fn route_for(
+    flow: &Flow,
     node: &Node,
     name: &str,
     input: &Value,
     path: &[PathStep],
     values: &Map<String, Value>,
-) -> Result<Option<String>, String> {
+) -> Result<(Option<(usize, String)>, Map<String, Value>), String> {
     // `answers` acumula los pasos ya recorridos y, bajo el nombre de este nodo, las respuestas recién dadas:
     // así `answers.<nodo>.<pregunta>` ve lo que el backend acaba de contestar.
     let mut answers: Map<String, Value> = path.iter().map(|s| (s.node.clone(), s.answer.clone())).collect();
     answers.insert(name.into(), Value::Object(values.clone()));
-    for (when, to) in &node.route {
-        if eval_when(when, input, &answers)? {
-            return Ok(Some(to.clone()));
+    let mut seen = Map::new();
+    for (i, (when, to)) in node.route.iter().enumerate() {
+        let signals = signal_values(when, flow, input)?;
+        seen.extend(signals.clone());
+        if eval_when(when, input, &answers, signals)? {
+            return Ok((Some((i, to.clone())), seen));
         }
     }
-    Ok(None)
+    Ok((None, seen))
 }
 
-/// Evalúa un `when` con `input` y las respuestas (ya obtenidas y las de este mismo paso).
-fn eval_when(when: &str, input: &Value, answers: &Map<String, Value>) -> Result<bool, String> {
+/// Evalúa un `when` con `input`, las respuestas (ya obtenidas y las de este mismo paso) y sus heurísticas.
+fn eval_when(
+    when: &str,
+    input: &Value,
+    answers: &Map<String, Value>,
+    signals: Map<String, Value>,
+) -> Result<bool, String> {
     let program = crate::program::compiled(when)?;
     let mut ctx = cel::Context::default();
     ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;
     ctx.add_variable("answers", Value::Object(answers.clone())).map_err(|e| e.to_string())?;
+    ctx.add_variable("signals", Value::Object(signals)).map_err(|e| e.to_string())?;
     match program.execute(&ctx) {
         Ok(cel::Value::Bool(b)) => Ok(b),
         Ok(other) => Err(format!("la ruta no devuelve un booleano: {other:?}")),
@@ -342,18 +363,43 @@ fn rule_step(node: &str, answer: Value, port: &str) -> PathStep {
         answer,
         port: port.into(),
         duration_ms: 0,
+        signals: Map::new(),
+        rule: None,
     }
 }
 
-/// Evalúa una regla con `input` (el estado) y `answers` (nodo → respuesta ya obtenida).
-fn eval_rule(when: &str, input: &Value, path: &[PathStep]) -> Result<bool, String> {
+/// Valores de las heurísticas que `expr` nombra como `signals.<nombre>`, evaluadas sobre `input`.
+/// Solo las que nombra (D4); si una falla, falla la expresión entera (D5).
+fn signal_values(expr: &str, flow: &Flow, input: &Value) -> Result<Map<String, Value>, String> {
+    let mut values = Map::new();
+    for name in crate::signals::referenced(expr) {
+        let when = flow.signals.get(&name).ok_or_else(|| format!("señal desconocida {name}"))?;
+        let program = crate::program::compiled(when)?;
+        let mut ctx = cel::Context::default();
+        ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;
+        match program.execute(&ctx) {
+            Ok(cel::Value::Bool(b)) => {
+                values.insert(name, Value::Bool(b));
+            }
+            Ok(other) => return Err(format!("la señal {name} no devuelve un booleano: {other:?}")),
+            Err(e) => return Err(format!("señal {name}: {e}")),
+        }
+    }
+    Ok(values)
+}
+
+/// Evalúa una regla con `input` (el estado), `answers` (nodo → respuesta ya obtenida) y las heurísticas que
+/// nombra; devuelve también esas heurísticas, para el camino.
+fn eval_rule(when: &str, flow: &Flow, input: &Value, path: &[PathStep]) -> Result<(bool, Map<String, Value>), String> {
     let program = crate::program::compiled(when)?;
     let answers: Map<String, Value> = path.iter().map(|s| (s.node.clone(), s.answer.clone())).collect();
+    let signals = signal_values(when, flow, input)?;
     let mut ctx = cel::Context::default();
     ctx.add_variable("input", input.clone()).map_err(|e| e.to_string())?;
     ctx.add_variable("answers", Value::Object(answers)).map_err(|e| e.to_string())?;
+    ctx.add_variable("signals", Value::Object(signals.clone())).map_err(|e| e.to_string())?;
     match program.execute(&ctx) {
-        Ok(cel::Value::Bool(b)) => Ok(b),
+        Ok(cel::Value::Bool(b)) => Ok((b, signals)),
         Ok(other) => Err(format!("la regla no devuelve un booleano: {other:?}")),
         Err(e) => Err(e.to_string()),
     }
@@ -532,6 +578,8 @@ mod tests {
                 confidence: Some(0.7),
                 port: "false".into(),
                 duration_ms: 42,
+                signals: Map::new(),
+                rule: None,
             }
         );
     }
@@ -698,6 +746,8 @@ outputs:
             confidence: Some(1.0),
             port: "p".into(),
             duration_ms: 0,
+            signals: Map::new(),
+            rule: None,
         }];
         let data = json!({"a": ["$answer/n", {"b": "$input/k/0"}], "c": "literal"});
         assert_eq!(resolve_refs(&data, &json!({"k": [7]}), &path), json!({"a": ["x", {"b": 7}], "c": "literal"}));
