@@ -20,6 +20,7 @@ pub struct Opts {
     pub url: Option<String>,
     pub token: Option<String>,
     pub no_events: bool,
+    pub signals_dir: PathBuf,
 }
 
 /// Abre el editor; devuelve el código de salida del proceso.
@@ -42,6 +43,8 @@ pub fn run(opts: Opts) -> ExitCode {
     };
     let nombre = documento.nombre();
     let mut borrador = Borrador::nuevo(documento);
+    // Sin daemon, el parser local necesita el catálogo: un flujo con señales no se juzga sin él.
+    borrador.senales(jevalan_daemon::signals::load_dir(&opts.signals_dir).0);
     // La banda inferior ha de contar por qué se valida en local en vez de contra el daemon.
     let mut aviso = None;
     if base.is_empty() {

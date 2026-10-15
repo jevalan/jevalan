@@ -71,6 +71,9 @@ enum Cmd {
         /// No escuchar el bus de eventos (solo se pierde la telemetría).
         #[arg(long)]
         no_events: bool,
+        /// Catálogo de señales con que se valida en local.
+        #[arg(long, default_value = "./signals")]
+        signals_dir: PathBuf,
     },
     /// Cliente de agentes externos.
     Hook {
@@ -236,7 +239,9 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Serve { config } => serve(config),
-        Cmd::Edit { file, url, token, no_events } => edit::run(edit::Opts { file, url, token, no_events }),
+        Cmd::Edit { file, url, token, no_events, signals_dir } => {
+            edit::run(edit::Opts { file, url, token, no_events, signals_dir })
+        }
         Cmd::Hook { action } => match action {
             HookAction::Run { client, dialect, mode } => hook::run(mode, &client, dialect),
             HookAction::ClaudeCode { mode } => hook::run(mode, "claude-code", hook::Dialect::Claude),

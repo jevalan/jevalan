@@ -3,7 +3,7 @@
 use crate::daemon::Cliente;
 use crate::documento::Documento;
 use crate::inspector::Campo;
-use jevalan_flow::{Criteria, FlowError, NodeDef, NodeType, RouteDef, parse};
+use jevalan_flow::{Criteria, FlowError, NodeDef, NodeType, RouteDef, Signals, parse_with};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -37,6 +37,8 @@ pub struct Borrador {
     /// juzgar los backends y lo dirá.
     backends: Vec<String>,
     backend_por_defecto: String,
+    /// Catálogo de señales: sin él, un flujo que las use no se puede juzgar en local.
+    senales: Signals,
     /// Cliente del daemon; sin él, la validación es la del parser local.
     cliente: Option<Cliente>,
     pub validez: Validez,
@@ -50,6 +52,7 @@ impl Borrador {
             doc,
             backends: Vec::new(),
             backend_por_defecto: String::new(),
+            senales: Signals::new(),
             cliente: None,
             validez: Validez::valido(),
             aviso_validacion: None,
@@ -60,6 +63,11 @@ impl Borrador {
     pub fn catalogo(&mut self, backends: Vec<String>, por_defecto: String) {
         self.backends = backends;
         self.backend_por_defecto = por_defecto;
+    }
+
+    /// El catálogo de señales con el que se juzga el borrador en local.
+    pub fn senales(&mut self, senales: Signals) {
+        self.senales = senales;
     }
 
     /// El nombre del flujo, que es el tallo del fichero.
@@ -120,7 +128,7 @@ impl Borrador {
     fn juzgar(&self) -> Validez {
         if !self.backends.is_empty() {
             let backends: Vec<&str> = self.backends.iter().map(String::as_str).collect();
-            return match parse(&self.nombre(), &self.doc.yaml(), &backends, &self.backend_por_defecto) {
+            return match parse_with(&self.nombre(), &self.doc.yaml(), &self.senales, &backends, &self.backend_por_defecto) {
                 Ok(_) => Validez::valido(),
                 Err(e) => Validez::invalido(e.to_string(), nodo_de(&e)),
             };
@@ -139,7 +147,7 @@ impl Borrador {
         let backends: Vec<&str> = declarados.iter().map(String::as_str).collect();
         let por_defecto = declarados.first().cloned().unwrap_or_default();
         let yaml = serde_yaml::to_string(&def).unwrap_or_default();
-        match parse(&self.nombre(), &yaml, &backends, &por_defecto) {
+        match parse_with(&self.nombre(), &yaml, &self.senales, &backends, &por_defecto) {
             Ok(_) => Validez::valido(),
             Err(e) => Validez::invalido(e.to_string(), nodo_de(&e)),
         }
@@ -729,5 +737,25 @@ outputs:
         borrador.campo("risks", &Campo::RouteWhen(1), "answers.risks.destructive >=").unwrap();
         assert!(!borrador.validez.ok);
         assert_eq!(borrador.validez.nodo.as_deref(), Some("risks.route"));
+    }
+
+    #[test]
+    fn el_borrador_se_juzga_con_el_catalogo_de_senales() {
+        let flujo = "start: g
+nodes:
+  g: { type: rule, when: 'signals.root', out: { \"true\": a, \"false\": b } }
+outputs:
+  a: { outcome: ok }
+  b: { outcome: ok }
+";
+        let (_tmp, mut borrador) = borrador(flujo, "guarda.yaml");
+        assert_eq!(borrador.validez.error.as_deref(), Some("g: señal desconocida \"root\""));
+        assert_eq!(borrador.validez.nodo.as_deref(), Some("g"));
+        let raiz = jevalan_flow::parse_signal("root", "type: rule
+when: 'input.x == 1'
+").unwrap();
+        borrador.senales(jevalan_flow::Signals::from([("root".to_string(), raiz)]));
+        borrador.revisar();
+        assert!(borrador.validez.ok, "{:?}", borrador.validez.error);
     }
 }
