@@ -279,7 +279,7 @@ fn local_verdict(input: &Value, risk_max: f64) -> Local {
     Local::Batch(verdict)
 }
 
-/// Las dos reglas fijas del flujo local (`rm_root` y `pipe_sh`), calcadas de `flows/tool-risk-local.yaml`.
+/// Las dos reglas fijas del flujo local (`rm_root` y `pipe_sh`), calcadas de `signals/rm_root.yaml` y `signals/pipe_sh.yaml`.
 /// Si allí cambian, aquí también.
 fn fixed_rule(command: &str) -> bool {
     static RULES: OnceLock<(Regex, Regex)> = OnceLock::new();

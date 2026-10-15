@@ -95,6 +95,7 @@ async fn demo_hub_daemon() -> String {
     let addr = listener.local_addr().unwrap();
     let (mut cfg, _switches) = jevalan_daemon::mock::demo_config(addr, 7, specialist).await.unwrap();
     cfg.flows_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flows");
+    cfg.hub.signals_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../signals");
     let state = AppState::new(cfg);
     let (flows, caps) = (state.load_flows().unwrap(), state.load_capabilities().unwrap());
     tokio::spawn(async move {
