@@ -323,6 +323,9 @@ mod node_audit_tests {
         let kind = EventKind::NodeAudit { flow: "f".into(), node: "n".into(), signals: Map::new(), rule: None };
         assert_eq!(kind.name(), "NODE_AUDIT");
         let v = serde_json::to_value(new_event("t", 1, "s", kind)).unwrap();
-        assert_eq!((v["type"].clone(), v["payload"].clone()), (json!("NODE_AUDIT"), json!({ "flow": "f", "node": "n" })));
+        assert_eq!(
+            (v["type"].clone(), v["payload"].clone()),
+            (json!("NODE_AUDIT"), json!({ "flow": "f", "node": "n" }))
+        );
     }
 }

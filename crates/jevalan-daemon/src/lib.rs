@@ -12,8 +12,8 @@ pub mod hub;
 pub mod mock;
 pub mod probe;
 pub mod proxy;
-pub mod signals;
 mod rng;
+pub mod signals;
 pub mod simulate;
 pub mod ws;
 

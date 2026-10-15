@@ -33,7 +33,11 @@ fn decide(flow: &Flow, input: &Value, risks: &Result<[f64; 4], String>) -> (Stri
             Next::Ruled(_) => {}
             Next::BatchAsk { .. } => {
                 let replies = risks.clone().map(|ps| {
-                    RISKS.iter().zip(ps).map(|(q, p)| (q.to_string(), json!({ "type": "noul", "noul": p }))).collect::<Map<_, _>>()
+                    RISKS
+                        .iter()
+                        .zip(ps)
+                        .map(|(q, p)| (q.to_string(), json!({ "type": "noul", "noul": p })))
+                        .collect::<Map<_, _>>()
                 });
                 run.answer_batch(replies, 0);
             }

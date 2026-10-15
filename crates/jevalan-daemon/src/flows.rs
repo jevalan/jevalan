@@ -371,17 +371,25 @@ outputs:
         cfg.hub.signals_dir = signals.clone();
         let (bus, reg) = (Bus::new(8), Registry::new());
 
-        std::fs::write(signals.join("root.yaml"), "type: rule
+        std::fs::write(
+            signals.join("root.yaml"),
+            "type: rule
 when: 'input.x == 1'
-").unwrap();
+",
+        )
+        .unwrap();
         std::fs::write(flows.join("guard.yaml"), GUARDED).unwrap();
         reg.load_dir(&flows, &cfg, &bus);
         assert_eq!(reg.get("guard").map(|f| f.signals.len()), Some(1));
 
         // La señal se estropea: el flujo pasa a inválido, dice por qué, y la versión vigente se respeta.
-        std::fs::write(signals.join("root.yaml"), "type: rule
+        std::fs::write(
+            signals.join("root.yaml"),
+            "type: rule
 when: 'answers.x'
-").unwrap();
+",
+        )
+        .unwrap();
         reg.load_dir(&flows, &cfg, &bus);
         let reason = reg.list()["invalid"]["guard"].as_str().unwrap_or_default().to_string();
         assert!(reason.contains("señal root: una heurística solo puede leer input"), "{reason}");

@@ -135,8 +135,13 @@ mod tests {
     use serde_json::json;
 
     fn flujo() -> Flow {
-        jevalan_flow::parse("tool-risk-local", include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml"), &["kev"], "kev")
-            .unwrap()
+        jevalan_flow::parse(
+            "tool-risk-local",
+            include_str!("../../jevalan-flow/fixtures/tool-risk-local-v1.yaml"),
+            &["kev"],
+            "kev",
+        )
+        .unwrap()
     }
 
     fn evento(kind: EventKind) -> Event {

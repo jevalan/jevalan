@@ -3,10 +3,10 @@ use crate::{DEFAULT_MIN_CONFIDENCE, DEFAULT_THRESHOLD, ERROR, LOW_CONFIDENCE};
 
 /// Nombre reservado: el TUI lo usa como puerto fijo del tráfico sin flujo.
 const PASSTHROUGH: &str = "passthrough";
+use crate::signals::Signals;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
-use crate::signals::Signals;
 
 /// Flujo validado, con los valores por defecto ya aplicados.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

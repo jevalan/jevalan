@@ -128,7 +128,13 @@ impl Borrador {
     fn juzgar(&self) -> Validez {
         if !self.backends.is_empty() {
             let backends: Vec<&str> = self.backends.iter().map(String::as_str).collect();
-            return match parse_with(&self.nombre(), &self.doc.yaml(), &self.senales, &backends, &self.backend_por_defecto) {
+            return match parse_with(
+                &self.nombre(),
+                &self.doc.yaml(),
+                &self.senales,
+                &backends,
+                &self.backend_por_defecto,
+            ) {
                 Ok(_) => Validez::valido(),
                 Err(e) => Validez::invalido(e.to_string(), nodo_de(&e)),
             };
@@ -386,7 +392,9 @@ pub fn nodo_de(e: &FlowError) -> Option<String> {
         FlowError::Cycle(n) | FlowError::Unreachable(n) => n,
         FlowError::BadSignal { .. }
         | FlowError::Yaml(_)
-        | FlowError::BadName(_) | FlowError::NameClash(_) | FlowError::UnknownStart(_) => {
+        | FlowError::BadName(_)
+        | FlowError::NameClash(_)
+        | FlowError::UnknownStart(_) => {
             return None;
         }
     };
@@ -751,9 +759,13 @@ outputs:
         let (_tmp, mut borrador) = borrador(flujo, "guarda.yaml");
         assert_eq!(borrador.validez.error.as_deref(), Some("g: señal desconocida \"root\""));
         assert_eq!(borrador.validez.nodo.as_deref(), Some("g"));
-        let raiz = jevalan_flow::parse_signal("root", "type: rule
+        let raiz = jevalan_flow::parse_signal(
+            "root",
+            "type: rule
 when: 'input.x == 1'
-").unwrap();
+",
+        )
+        .unwrap();
         borrador.senales(jevalan_flow::Signals::from([("root".to_string(), raiz)]));
         borrador.revisar();
         assert!(borrador.validez.ok, "{:?}", borrador.validez.error);

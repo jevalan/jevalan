@@ -29,7 +29,12 @@ pub struct Hub {
 
 impl Default for Hub {
     fn default() -> Self {
-        Self { capabilities_dir: PathBuf::from("./capabilities"), allow_exec: false, signals_dir: PathBuf::from("./signals"), dotenv: BTreeMap::new() }
+        Self {
+            capabilities_dir: PathBuf::from("./capabilities"),
+            allow_exec: false,
+            signals_dir: PathBuf::from("./signals"),
+            dotenv: BTreeMap::new(),
+        }
     }
 }
 
