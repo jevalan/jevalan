@@ -215,6 +215,7 @@ impl Store {
             EventKind::Lagged { dropped } => self.lagged += *dropped,
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
+            | EventKind::NodeAudit { .. }
             | EventKind::PassthroughDone { .. }
             | EventKind::Backends { .. }
             | EventKind::FlowLoaded { .. }

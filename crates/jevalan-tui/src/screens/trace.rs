@@ -38,6 +38,15 @@ pub fn answer_text(answer: &Value) -> String {
     }
 }
 
+/// Lo que cuenta un `NODE_AUDIT`: las heurísticas evaluadas y la regla `route` que ganó (1 es la primera).
+fn audit_text(signals: &serde_json::Map<String, Value>, rule: Option<u32>) -> String {
+    let mut parts: Vec<String> = signals.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    if let Some(r) = rule {
+        parts.push(format!("regla {}", r + 1));
+    }
+    parts.join(" · ")
+}
+
 pub fn detail(kind: &EventKind) -> String {
     match kind {
         EventKind::RequestReceived { client, endpoint, flow, backend } => {
@@ -52,6 +61,7 @@ pub fn detail(kind: &EventKind) -> String {
         EventKind::NodeEnd { node, answer, confidence, port, .. } => {
             format!("{node} · {} · conf {confidence:.2} · → {port}", answer_text(answer))
         }
+        EventKind::NodeAudit { node, signals, rule, .. } => format!("{node} · {}", audit_text(signals, *rule)),
         EventKind::DecisionMade { outcome, path_len, duration_ms, .. } => {
             format!("{outcome} · {path_len} pasos · {duration_ms} ms")
         }
@@ -82,7 +92,7 @@ pub fn detail(kind: &EventKind) -> String {
 /// Columna «nodo»: el nodo, backend o flujo al que se refiere el evento.
 fn subject(kind: &EventKind) -> &str {
     match kind {
-        EventKind::NodeStart { node, .. } | EventKind::NodeEnd { node, .. } => node,
+        EventKind::NodeStart { node, .. } | EventKind::NodeEnd { node, .. } | EventKind::NodeAudit { node, .. } => node,
         EventKind::BackendRequest { backend, .. }
         | EventKind::BackendResponse { backend, .. }
         | EventKind::PassthroughDone { backend, .. } => backend,
@@ -161,6 +171,9 @@ fn path_lines(events: &[(Instant, Event)]) -> Vec<(String, Style)> {
                 if let Some(n) = open.take() {
                     lines.push(node_line(&n, Some((answer, *confidence, port, *at))));
                 }
+            }
+            EventKind::NodeAudit { signals, rule, .. } => {
+                lines.push((format!("  ↳ {}", audit_text(signals, *rule)), theme::text()));
             }
             EventKind::DecisionMade { outcome, path_len, duration_ms, .. } => {
                 lines.push((format!("{outcome} · {path_len} pasos · {duration_ms} ms"), theme::outcome(outcome)));
@@ -348,6 +361,13 @@ impl Screen for TraceScreen {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn node_audit_cuenta_senales_y_regla() {
+        let signals = serde_json::Map::from_iter([("rm_root".to_string(), Value::Bool(false))]);
+        let kind = EventKind::NodeAudit { flow: "f".into(), node: "risks".into(), signals, rule: Some(1) };
+        assert_eq!(detail(&kind), "risks · rm_root=false · regla 2");
+    }
+
     use super::*;
     use crate::fx::FxMode;
     use crate::screen::Ctx;

@@ -174,6 +174,7 @@ impl Topology {
             }
             EventKind::NodeStart { .. }
             | EventKind::NodeEnd { .. }
+            | EventKind::NodeAudit { .. }
             | EventKind::FlowInvalid { .. }
             | EventKind::Lagged { .. } => {}
         }

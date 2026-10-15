@@ -26,6 +26,7 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
     loop {
         match run.next() {
             Next::Ruled(step) => {
+                let audited = audit(name, &step);
                 tracer.emit(EventKind::NodeStart {
                     flow: name.into(),
                     node: step.node.clone(),
@@ -40,6 +41,9 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                     confidence: step.confidence.unwrap_or(1.0),
                     port: step.port,
                 });
+                if let Some(event) = audited {
+                    tracer.emit(event);
+                }
             }
             Next::Ask { node, backend, model, question } => {
                 tracer.emit(EventKind::NodeStart {
@@ -109,6 +113,9 @@ pub async fn run_flow(state: &AppState, name: &str, flow: &Flow, input: &Value, 
                         confidence: step.confidence.unwrap_or(0.0),
                         port: step.port.clone(),
                     });
+                    if let Some(event) = audit(name, &step) {
+                        tracer.emit(event);
+                    }
                 }
             }
             Next::Outcome { outcome, data } => {
@@ -235,6 +242,16 @@ fn judge_value(
     parsed.map_err(|e| format!("respuesta no JSON: {e}"))
 }
 
+/// `NODE_AUDIT` de un paso que leyó heurísticas o ganó por una regla `route`; nada si no hay qué contar.
+fn audit(flow: &str, step: &PathStep) -> Option<EventKind> {
+    (!step.signals.is_empty() || step.rule.is_some()).then(|| EventKind::NodeAudit {
+        flow: flow.into(),
+        node: step.node.clone(),
+        signals: step.signals.clone(),
+        rule: step.rule.map(|r| r as u32),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +274,34 @@ mod tests {
         assert_eq!(given_probability("choice", &with, &reply(json!("b"), 0.4)), 0.7);
         assert_eq!(given_probability("choice", &json!({}), &reply(json!("b"), 0.4)), 0.4);
         assert_eq!(given_probability("score", &with, &reply(json!(0.5), 0.6)), 0.6);
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    fn step(signals: Map<String, Value>, rule: Option<usize>) -> PathStep {
+        PathStep {
+            node: "risks".into(),
+            backend: "kev".into(),
+            model: "m".into(),
+            answer: Value::Null,
+            confidence: None,
+            port: "ask".into(),
+            duration_ms: 0,
+            signals,
+            rule,
+        }
+    }
+
+    #[test]
+    fn solo_se_audita_lo_que_hay_que_contar() {
+        assert_eq!(audit("f", &step(Map::new(), None)), None);
+        let signals = Map::from_iter([("rm_root".to_string(), Value::Bool(false))]);
+        assert_eq!(
+            audit("f", &step(signals.clone(), Some(1))),
+            Some(EventKind::NodeAudit { flow: "f".into(), node: "risks".into(), signals, rule: Some(1) })
+        );
     }
 }

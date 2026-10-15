@@ -66,6 +66,16 @@ pub enum EventKind {
         confidence: f64,
         port: String,
     },
+    /// Lo que decidió un paso sin preguntar a nadie: las heurísticas que leyó y la regla `route` que ganó.
+    /// Solo nombres y booleanos, nunca la entrada.
+    NodeAudit {
+        flow: String,
+        node: String,
+        #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+        signals: serde_json::Map<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<u32>,
+    },
     DecisionMade {
         flow: String,
         outcome: String,
@@ -151,6 +161,7 @@ impl EventKind {
             Self::BackendRequest { .. } => "BACKEND_REQUEST",
             Self::BackendResponse { .. } => "BACKEND_RESPONSE",
             Self::NodeEnd { .. } => "NODE_END",
+            Self::NodeAudit { .. } => "NODE_AUDIT",
             Self::DecisionMade { .. } => "DECISION_MADE",
             Self::PassthroughDone { .. } => "PASSTHROUGH_DONE",
             Self::Backends { .. } => "BACKENDS",
@@ -298,5 +309,19 @@ mod tests {
     fn rfc3339_formats_a_known_instant() {
         let t = UNIX_EPOCH + Duration::from_secs(1_791_374_400);
         assert_eq!(rfc3339(t), "2026-10-07T12:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod node_audit_tests {
+    use super::*;
+    use serde_json::{Map, json};
+
+    #[test]
+    fn node_audit_viaja_sin_campos_vacios() {
+        let kind = EventKind::NodeAudit { flow: "f".into(), node: "n".into(), signals: Map::new(), rule: None };
+        assert_eq!(kind.name(), "NODE_AUDIT");
+        let v = serde_json::to_value(new_event("t", 1, "s", kind)).unwrap();
+        assert_eq!((v["type"].clone(), v["payload"].clone()), (json!("NODE_AUDIT"), json!({ "flow": "f", "node": "n" })));
     }
 }
