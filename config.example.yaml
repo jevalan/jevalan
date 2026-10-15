@@ -9,4 +9,5 @@ default_backend: ollama
 flows_dir: ./flows
 hub:
   capabilities_dir: ./capabilities
+  signals_dir: ./signals   # heuristics and learned signals the flows name; resolved like flows_dir
   allow_exec: false   # exec providers launch local processes; opt in explicitly

@@ -45,6 +45,8 @@ pub fn parse_signal(name: &str, yaml: &str) -> Result<NodeDef, FlowError> {
             Ok(def)
         }
         _ if def.when.is_some() => Err(bad("when solo vale para una heurística (type: rule)")),
+        // Sin pregunta, el modelo contestaría a nada y esa respuesta podría acabar en `allow` (spec §3.1).
+        _ if def.instructions.trim().is_empty() => Err(bad("una señal aprendida necesita instructions")),
         _ => Ok(def),
     }
 }

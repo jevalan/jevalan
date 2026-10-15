@@ -215,12 +215,13 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    const FIXTURES: [&str; 18] = [
+    const FIXTURES: [&str; 19] = [
         "request_received",
         "node_start",
         "backend_request",
         "backend_response",
         "node_end",
+        "node_audit",
         "decision_made",
         "passthrough_done",
         "backends",

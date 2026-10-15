@@ -188,10 +188,12 @@ impl Run<'_> {
             signals: Map::new(),
             rule: None,
         };
-        let fail = |run: &mut Self, e: String| {
+        // `rule`: el fallo viene de una regla o heurística, cuyo error puede citar la entrada; el daemon
+        // publica entonces una frase genérica. Una respuesta que falta o no vale es fallo del backend.
+        let fail = |run: &mut Self, e: String, rule: bool| {
             run.pos = match node.out.get(ERROR) {
                 Some(target) => Pos::At(target.clone()),
-                None => Pos::Failed(name.clone(), e, false),
+                None => Pos::Failed(name.clone(), e, rule),
             };
         };
         // Falta una respuesta o viene inservible: jamás se decide con lo que llegue (D6).
@@ -214,7 +216,7 @@ impl Run<'_> {
         let (values, confidence) = match given {
             Ok(given) => given,
             Err(e) => {
-                fail(self, e);
+                fail(self, e, false);
                 self.path.push(step(Value::Null, None, ERROR));
                 return self.path.last();
             }
@@ -224,7 +226,7 @@ impl Run<'_> {
             Ok((Some((i, target)), signals)) => (Some(target), Some(i), signals),
             Ok((None, signals)) => (node.else_branch.clone(), None, signals),
             Err(e) => {
-                fail(self, e);
+                fail(self, e, true);
                 (None, None, Map::new())
             }
         };

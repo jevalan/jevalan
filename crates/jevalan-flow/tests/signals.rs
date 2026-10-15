@@ -103,6 +103,9 @@ fn una_senal_dice_que_se_pregunta_y_nada_mas() {
     assert!(mal("root", "type: rule\n").contains("necesita when"));
     assert!(mal("b", "type: batch\n").contains("no puede ser batch"));
     assert!(mal("d", &format!("{DESTRUCTIVE}when: 'true'\n")).contains("when solo vale"));
+    // C1: una aprendida sin pregunta mandaría al modelo una pregunta vacía; no se carga.
+    assert!(mal("d", "type: noul\n").contains("necesita instructions"));
+    assert!(mal("d", "type: noul\ninstructions: \"  \"\n").contains("necesita instructions"));
 }
 
 // --- Ejecución (Tarea 3) ---
@@ -171,5 +174,6 @@ fn un_batch_que_no_puede_evaluar_su_heuristica_falla() {
     run.next();
     let step = run.answer_batch(Ok(noul(0.6)), 0).unwrap().clone();
     assert_eq!(step.port, "error");
-    assert!(matches!(run.next(), Next::Failed { .. }));
+    // I2: el error de una heurística es de regla: el daemon publica la frase genérica, no la CEL con la entrada.
+    assert!(matches!(run.next(), Next::Failed { rule: true, .. }));
 }

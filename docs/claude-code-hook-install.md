@@ -61,6 +61,8 @@ cargo build --release -p jevalan
 ./scripts/update-installed-binary.ps1
 ```
 
+Hay que recompilar y reinstalar la copia estable (`cargo build --release -p jevalan` y `./scripts/update-installed-binary.ps1`) siempre que `flows/` use algo que el binario instalado no conoce — por ejemplo `signals:`, desde la capa de señales. Un binario anterior conserva la versión del flujo que ya tenía cargada, pero tras un reinicio marca ese flujo como inválido y deja de servirlo.
+
 ### Si falla con «el proceso no tiene acceso al archivo porque está siendo utilizado por otro proceso»
 
 Windows no deja sobrescribir un `.exe` que se está ejecutando, y la copia estable la usan **el daemon** (siempre) y **el hook** (un instante en cada herramienta). El script ya lo resuelve; a mano es:

@@ -95,6 +95,7 @@ Copy [`.env.example`](../.env.example) to `.env` for local secrets.
 | Default backend | `default_backend` | `JEVALAN_DEFAULT_BACKEND` | `ollama` |
 | Flows directory | `flows_dir` | `JEVALAN_FLOWS_DIR` | `./flows` |
 | Capabilities directory | `hub.capabilities_dir` | `JEVALAN_CAPABILITIES_DIR` | `./capabilities` |
+| Signals directory | `hub.signals_dir` | `JEVALAN_SIGNALS_DIR` | `./signals` |
 | Allow `exec` providers | `hub.allow_exec` | `JEVALAN_ALLOW_EXEC` | `false` |
 | Config file path | `--config` | `JEVALAN_CONFIG` | none |
 
@@ -252,7 +253,9 @@ risks:
 ```
 
 Only the heuristics a `when` names are evaluated, and only when that `when` is reached. A heuristic that fails
-sends the node to its `error` port; it is never read as `false`. Each step that read heuristics, or that a `route`
+sends the node to its `error` port; it is never read as `false`. The heuristics a `when` names are evaluated before
+the expression runs, without CEL short-circuiting, so `has(x) && signals.y` does not protect `signals.y` from
+failing; a failing heuristic fails the node. Each step that read heuristics, or that a `route`
 rule decided, emits a `NODE_AUDIT` event with their values and the rule's index; the trace view shows it under the
 node. `signals_dir` is watched: changing a signal reloads every flow, and a flow whose signal is missing or broken
 keeps its current version and is listed as invalid with the reason. `jevalan edit` reads the same catalogue
