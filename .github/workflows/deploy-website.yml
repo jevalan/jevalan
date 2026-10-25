@@ -25,6 +25,7 @@ jobs:
           path: docs/site
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
