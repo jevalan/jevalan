@@ -10,11 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.89.0
       - name: Check tag matches package version
+        shell: bash
         run: test "$GITHUB_REF_NAME" = "v$(cargo pkgid -p jevalan --offline | sed 's/.*#//')"
       - run: cargo test --workspace --locked
 
