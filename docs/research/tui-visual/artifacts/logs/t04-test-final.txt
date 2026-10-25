@@ -1,0 +1,16 @@
+Command: `cargo test --manifest-path target/debug/tui-visual-lab/Cargo.toml`
+Exit code: 0
+
+Result: 8 passed, 0 failed; 3 test targets completed.
+
+Own tests:
+- duplicate_key_text_has_distinct_full_routes
+- fixture_switch_resets_tree_selection_and_scroll
+- f01_keeps_null_false_zero_and_empty_string_distinct
+- f01_target_uses_the_complete_object_and_array_route
+- f02_retains_every_unicode_scalar
+- f03_uses_node_audit_data_and_stored_rule_index
+- renders_both_modes_in_tiny_backends_without_panicking
+- scroll_bounds_handle_empty_short_and_long_content
+
+The render test covers F01/F02/F03 in JSON and tree modes at 0x0, 1x1, 2x2, and 80x24. Main and doc test targets report 0 tests.

@@ -1,0 +1,6 @@
+Command, from target/debug: `cargo run --manifest-path target/debug/tui-visual-lab/Cargo.toml`
+Backend: Crossterm through Ratatui 0.30.2, launched with `exec_command(tty: true)`; no GUI.
+Observed key sequence: initial JSON F01; Tab switched to F01 tree; `]` switched to F02; `q` exited with code 0 and restored the alternate screen.
+Observed output included F01 NODE_END / synthetic-f01 / seq 1, the expanded tree root, and F02's `ñ漢🙂` prefix followed by repeated `x` characters.
+
+This smoke run occurred before the final header/footer height adjustment. It is terminal-interaction evidence only: no screenshot was captured, no exact dimensions were recorded, F01 target traversal/F02 final scalar/F03 lookup were not completed, no resize was checked, and no human legibility feedback was collected.

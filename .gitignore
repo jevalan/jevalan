@@ -1,0 +1,41 @@
+# Build artifacts
+/jevalan
+/jevalan.exe
+.local/
+*.test
+*.out
+
+# Node / TS SDK
+node_modules/
+src/sdk-ts/dist/
+/docs/site/dist/
+/docs/site/.astro/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# Local config / secrets
+config.local.yaml
+.env
+.env.*
+!.env.example
+
+# Rust
+/target
+
+# Andamiaje de la sesión: artefactos de compilación y copias de permisos.
+# El primero es un enlace a G:\dev\targets; sin esta línea, un `git add .`
+# se llevaría varios gigabytes de objetos.
+/.dsh-cargo-target/
+/.dsh-acl-recovery/
+
+# Laboratorio
+
+# Artefactos de insta: la salida de un test de instantanea que falla. No se commitean.
+*.snap.new
+
+# Temporales de los test (AGENTS.md §1).
+/.tmp-tests/

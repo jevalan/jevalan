@@ -1,0 +1,7 @@
+Command: `cargo check --manifest-path target/debug/tui-visual-lab/Cargo.toml`
+Exit code: 0
+Result: passed.
+
+Command: `cargo fmt --manifest-path target/debug/tui-visual-lab/Cargo.toml -- --check`
+Exit code: 0
+Result: passed with no output.

@@ -1,0 +1,10 @@
+Command: `cargo test --offline --manifest-path target/debug/tui-visual-lab/Cargo.toml`
+Exit code: 1
+
+```text
+error: no matching package named `tui-tree-widget` found
+location searched: crates.io index
+required by package `jevalan-tui-visual-lab v0.1.0 (E:\workspace\personal\jevalan\target\debug\tui-visual-lab)`
+```
+
+No network or alternate download path was used. Cargo test stopped at dependency resolution; no Rust source compiled.
